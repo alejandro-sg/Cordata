@@ -542,6 +542,10 @@ impl CliWorker {
         if task.json_schema.is_some() && structured.is_none() {
             structured = prompting::parse_json_answer(&st.text);
         }
+        // H-10: the `harness.*` namespace is the harness's own; a worker's answer cannot set a field in it.
+        if let Some(answer) = structured.as_mut() {
+            harness_protocol::strip_harness_keys(answer);
+        }
         let mut error: Option<String> = None;
         let mut status;
         if cancelled {

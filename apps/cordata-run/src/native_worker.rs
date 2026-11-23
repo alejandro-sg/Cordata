@@ -207,6 +207,10 @@ impl Worker for NativeWorker {
                 && let Some(schema) = &task.json_schema
             {
                 r.structured = prompting::parse_json_answer(&text);
+                // H-10: the `harness.*` namespace is the harness's own; a worker's answer cannot set a field in it.
+                if let Some(answer) = r.structured.as_mut() {
+                    harness_protocol::strip_harness_keys(answer);
+                }
                 if let Some(problem) = schema_problem(r.structured.as_ref(), schema) {
                     (r.status, r.error_message) = ("failed".into(), Some(format!("the answer does not match the schema: {problem}")));
                 }

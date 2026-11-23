@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# The harness RFC's layer rules (03-architecture), checked offline with `cargo tree` and a source grep:
+#   1. An L0-L2 crate links no multi-thread async runtime, tree-sitter, rusqlite or model2vec, and spawns no process.
+#   2. L0 depends on serde and serde_json only.
+#   3. Edges between harness crates point down a layer or sideways, never up; an L0-L2 crate depends on no crate that
+#      has not been given a layer yet (the pre-harness crates are L3 or L4 until their milestone moves them).
+#   4. Every `crates/harness-*` crate has a layer here: a new crate fails until it is placed.
+# Exit 0 or fail. `scripts/check-layers.sh` from anywhere in the checkout.
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+cd "$ROOT"
+
+# crate -> layer (0-4; "dev" for tools that ship nowhere). Add each crate in the milestone that creates it.
+# (A case, not an associative array: macOS ships bash 3.2.)
+layer_of() {
+  case "$1" in
+    harness-protocol) echo 0 ;;
+    harness-bench) echo dev ;;
+    *) echo "" ;;
+  esac
+}
+PLACED=(harness-protocol harness-bench)
+
+fail=0
+bad() { err "$*"; fail=1; }
+
+for dir in crates/harness-*; do
+  name="$(basename "$dir")"
+  [[ -n "$(layer_of "$name")" ]] || bad "$name has no layer in scripts/check-layers.sh"
+done
+
+# `cargo tree` for one package; a failure stops the check with its message (never a silent pass).
+tree() {
+  local out
+  if ! out="$(cargo tree -q --offline -p "$@" 2>&1)"; then
+    err "cargo tree -p $* failed:"; printf '%s\n' "$out" >&2; exit 2
+  fi
+  printf '%s\n' "$out"
+}
+# Direct normal dependencies of a package, one name per line.
+deps() { tree "$1" -e normal --depth 1 --prefix none --format '{p}' | tail -n +2 | awk '{print $1}' | sort -u; }
+# Every package in its normal graph, with features, for rule 1.
+graph() { tree "$1" -e normal,features --prefix none --format '{p} {f}'; }
+
+for name in "${PLACED[@]}"; do
+  layer="$(layer_of "$name")"
+  [[ "$layer" == dev ]] && continue
+  [[ -d "crates/$name" ]] || { bad "$name has a layer but no crates/$name"; continue; }
+  if (( layer <= 2 )); then
+    g="$(graph "$name")" || exit 2
+    grep -Eq '^(tree-sitter[a-z-]*|rusqlite|libsqlite3-sys|model2vec-rs) ' <<<"$g" && bad "$name (L$layer) links a heavy native dependency: $(grep -Eo '^(tree-sitter[a-z-]*|rusqlite|libsqlite3-sys|model2vec-rs) ' <<<"$g" | sort -u | tr '\n' ' ')"
+    grep -Eq '^tokio .*rt-multi-thread' <<<"$g" && bad "$name (L$layer) links tokio's multi-thread runtime"
+    if grep -rEn 'std::process::Command|process::Command::new|tokio::process' "crates/$name/src" >/dev/null 2>&1; then
+      bad "$name (L$layer) spawns a process: $(grep -rEln 'std::process::Command|process::Command::new|tokio::process' "crates/$name/src" | tr '\n' ' ')"
+    fi
+  fi
+  direct="$(deps "$name")" || exit 2
+  for dep in $direct; do
+    if (( layer == 0 )); then
+      [[ "$dep" == serde || "$dep" == serde_json ]] || bad "$name (L0) depends on $dep; L0 is serde only"
+      continue
+    fi
+    dl="$(layer_of "$dep")"
+    if [[ -n "$dl" ]]; then
+      [[ "$dl" == dev ]] && { bad "$name depends on the dev crate $dep"; continue; }
+      (( dl <= layer )) || bad "$name (L$layer) depends on $dep (L$dl): edges point down or sideways"
+    elif (( layer <= 2 )) && [[ -d "crates/$dep" || -d "apps/$dep" ]]; then
+      bad "$name (L$layer) depends on $dep, which has no layer yet"
+    fi
+  done
+done
+
+if (( fail )); then
+  err "layer check failed"
+  exit 1
+fi
+ok "layers: ${#PLACED[@]} harness crate(s) placed, rules hold"

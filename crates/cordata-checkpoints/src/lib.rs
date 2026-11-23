@@ -4,8 +4,8 @@
 //! Before any step that may change files, the project is snapshotted into a **shadow git repository** under
 //! `~/.cordata/checkpoints/<key>/git` — never inside the project, so the project's own `.git` (commits, branches,
 //! index, hooks) is untouched, and it works in a folder that is not a git repository at all. Each snapshot is one commit
-//! whose message carries who asked for it. The layout, exclude list and commit-message format are the Python module's,
-//! so either implementation reads and restores the other's snapshots (`tests/python_compat.rs`).
+//! whose message carries who asked for it. The layout, exclude list and commit-message format are fixed: existing shadow
+//! repositories (including ones the retired Python module wrote) keep restoring (`tests/store.rs`).
 //!
 //! Covered: every file that is not git-ignored, not a dependency/build directory, not a secrets file and not over
 //! `max_file_mb`. Created files are removed on restore, deleted ones recreated. Not covered: ignored paths, `.env*` /

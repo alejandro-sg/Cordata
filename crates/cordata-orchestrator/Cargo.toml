@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 cordata-checkpoints = { path = "../cordata-checkpoints" }
+harness-protocol = { path = "../harness-protocol" }
 cordata-guard = { path = "../cordata-guard" }
 cordata-ledger = { path = "../cordata-ledger" }
 cordata-bus = { path = "../cordata-bus" }

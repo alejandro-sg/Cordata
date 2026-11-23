@@ -10,11 +10,13 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use harness_protocol::{ControlCommand, ControlLine, Decision};
 use serde_json::Value;
 
 /// Worker families `cordata-run` can drive (`--workers`).
 pub const FAMILIES: [&str; 3] = ["claude_code", "antigravity", "ollama"];
-const TERMINAL: [&str; 4] = ["done", "failed", "budget_exhausted", "cancelled"];
+/// States a run never leaves: the one list, in `harness-protocol` (B12).
+use harness_protocol::TERMINAL;
 /// Runs shown for a project: this many, newest first.
 pub const MAX_RUNS: usize = 2;
 
@@ -27,7 +29,7 @@ pub struct Step {
     pub worker: Option<String>,
     pub attempts: i64,
     pub scope: Vec<String>,
-    /// Ids of the steps that must finish first (`depends_on`). Empty everywhere: the plan runs top to bottom.
+    /// Ids of the steps that must finish first (`depends_on`); empty for a step that may start in the first wave.
     pub deps: Vec<String>,
     pub last_event_at: Option<f64>,
     pub blocked_reason: Option<String>,
@@ -286,7 +288,6 @@ pub fn control_file(home: &Path, run_id: &str) -> PathBuf {
 /// Ask a run to pause at its next safe point. The one line `cordata-run`'s `FileControls` reads; an id that is not
 /// a plain run id is refused so nothing here can name a path outside the run folder.
 pub fn request_hold(home: &Path, run_id: &str, by: &str) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
     if run_id.is_empty() || !run_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a run id"));
     }
@@ -294,17 +295,16 @@ pub fn request_hold(home: &Path, run_id: &str, by: &str) -> std::io::Result<()> 
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut out = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(path)?;
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    writeln!(out, "{}", serde_json::json!({"cmd": "pause", "now": false, "restore": false, "by": by, "at": at}))
+    append_line(&path, ControlCommand::Pause { now: false, restore: false, by: by.to_owned() })
 }
 
 /// Grant or deny permission to a blocked step (G3).
 ///
-/// The runner does not act on this line (it reads `allowed`, this writes `allow`, and nothing reads either: B1), so the
-/// window no longer calls it. Kept for compatibility until the typed `Permission` path of harness RFC M1b replaces it.
+/// The line is a typed `harness_protocol::ControlCommand::Permission`, so it can no longer be misspelled (B1). The runner
+/// still does not act on a permission, so the window does not call this; it comes back with the run kernel's permission
+/// path. Do not call it before then: the runner's safe points treat every request but `pause` as a cancel, so a
+/// permission line would end the run.
 pub fn request_permission(home: &Path, run_id: &str, step_id: &str, allow: bool) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
     if run_id.is_empty() || !run_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a run id"));
     }
@@ -312,9 +312,16 @@ pub fn request_permission(home: &Path, run_id: &str, step_id: &str, allow: bool)
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    let decision = if allow { Decision::Allow } else { Decision::Deny };
+    append_line(&path, ControlCommand::Permission { step: step_id.to_owned(), decision, by: "window".into() })
+}
+
+/// One `harness_protocol::ControlLine` appended to a control file (owner-only).
+fn append_line(path: &Path, command: ControlCommand) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
     let mut out = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(path)?;
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    writeln!(out, "{}", serde_json::json!({"cmd": "permission", "step": step_id, "allow": allow, "at": at}))
+    writeln!(out, "{}", ControlLine { command, at }.to_line())
 }
 
 #[cfg(test)]

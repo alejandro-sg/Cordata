@@ -21,6 +21,7 @@ cordata-checkpoints = { path = "../../crates/cordata-checkpoints" }
 cordata-doctor = { path = "../cordata-doctor" }
 cordata-ledger = { path = "../../crates/cordata-ledger" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
+harness-protocol = { path = "../../crates/harness-protocol" }
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true

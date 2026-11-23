@@ -279,7 +279,7 @@ impl<'a> StepExecutor<'a> {
         if let Some(last) = fresh.last() {
             *reported = last.seq;
             drop(reported);
-            self.emit("bus_messages", json!({"messages": fresh}));
+            self.emit(harness_protocol::RunEventKind::BusMessages, json!({"messages": fresh}));
         }
     }
 
@@ -308,7 +308,7 @@ impl<'a> StepExecutor<'a> {
         self.publish_plan();
         let event = json!({"step_id": step.step_id, "worker": worker, "why": why, "question": shown, "wait_s": wait, "until": until,
                            "answer": format!("cordata resume {} --direction \"…\"", self.run_id)});
-        self.emit("needs_you", event.clone());
+        self.emit(harness_protocol::RunEventKind::NeedsYou, event.clone());
         let mut durable = json!({"kind": "needs_you", "run_id": self.run_id});
         durable.as_object_mut().expect("object").extend(event.as_object().cloned().unwrap_or_default());
         let _ = self.ledger.append_event("orchestrator_event", &durable, Some(&self.run_id), Some("orchestrator"));
@@ -323,7 +323,7 @@ impl<'a> StepExecutor<'a> {
                         let text: String = req.text.as_deref().unwrap_or("").trim().chars().filter(|c| !c.is_control() || *c == '\n').take(2000).collect();
                         if !text.is_empty() {
                             self.update_step(index, |s| s.description = format!("{}\n\n{}", s.description, direction_line(&text)));
-                            self.emit("answered", json!({"step_id": step.step_id, "by": req.by}));
+                            self.emit(harness_protocol::RunEventKind::Answered, json!({"step_id": step.step_id, "by": req.by}));
                             break Parked::Answered;
                         }
                     }
@@ -363,13 +363,9 @@ impl<'a> StepExecutor<'a> {
         f(&mut self.out.lock().unwrap())
     }
 
-    fn emit(&self, kind: &str, payload: Value) {
+    fn emit(&self, kind: harness_protocol::RunEventKind, payload: Value) {
         if let Some(listener) = &self.cfg.on_event {
-            let mut event = json!({"kind": kind, "run_id": self.run_id});
-            if let (Some(e), Some(p)) = (event.as_object_mut(), payload.as_object()) {
-                e.extend(p.clone());
-            }
-            listener(event);
+            listener(harness_protocol::RunEvent::to_value(kind, &self.run_id, payload));
         }
     }
 
@@ -445,7 +441,7 @@ impl<'a> StepExecutor<'a> {
         ctx.last_packet = Some(packet.clone());
         self.out(|o| o.last_packet = Some(packet.clone()));
         self.fail_with(ctx, "paused by the person");
-        self.emit("paused", json!({"step_id": step.step_id, "handoff_id": packet.handoff_id, "reason": "user_pause"}));
+        self.emit(harness_protocol::RunEventKind::Paused, json!({"step_id": step.step_id, "handoff_id": packet.handoff_id, "reason": "user_pause"}));
         "paused"
     }
 
@@ -508,10 +504,10 @@ impl<'a> StepExecutor<'a> {
                     o.status = "failed".into();
                     o.reason = format!("dependency deadlock: no pending step has all of its depends_on completed ({})", ids.join(", "));
                 });
-                self.emit("deadlock", json!({"pending": ids}));
+                self.emit(harness_protocol::RunEventKind::Deadlock, json!({"pending": ids}));
                 return;
             }
-            self.emit("wave_start", json!({"steps": wave.iter().map(|s| s.step_id.clone()).collect::<Vec<_>>()}));
+            self.emit(harness_protocol::RunEventKind::WaveStart, json!({"steps": wave.iter().map(|s| s.step_id.clone()).collect::<Vec<_>>()}));
             let index_of: HashMap<String, usize> = self.plan.lock().unwrap().steps.iter().enumerate().map(|(i, s)| (s.step_id.clone(), i)).collect();
             let mut contexts: Vec<StepCtx> = Vec::new();
             for step in &wave {
@@ -535,7 +531,7 @@ impl<'a> StepExecutor<'a> {
                 && let Some(problem) = check(self.project.clone()).await
             {
                 self.tree_broken.store(true, std::sync::atomic::Ordering::Relaxed);
-                self.emit("wave_check", json!({"steps": wave.iter().map(|s| s.step_id.clone()).collect::<Vec<_>>(), "ok": false, "problem": problem.chars().take(600).collect::<String>()}));
+                self.emit(harness_protocol::RunEventKind::WaveCheck, json!({"steps": wave.iter().map(|s| s.step_id.clone()).collect::<Vec<_>>(), "ok": false, "problem": problem.chars().take(600).collect::<String>()}));
             }
             self.report_bus();
             if let Some(last) = contexts.iter().rev().find_map(|c| c.current.clone()) {
@@ -591,12 +587,12 @@ impl<'a> StepExecutor<'a> {
         let label: String = step.step_id.replace('/', "-").chars().take(24).collect();
         match isolation.create(&self.project, &label, &step.file_scope) {
             Ok(sb) => {
-                self.emit("sandbox", json!({"step_id": step.step_id, "root": sb.root, "id": sb.id}));
+                self.emit(harness_protocol::RunEventKind::Sandbox, json!({"step_id": step.step_id, "root": sb.root, "id": sb.id}));
                 ctx.sandbox = Some(sb);
             }
             Err(error) => {
                 ctx.isolated = false;
-                self.emit("sandbox", json!({"step_id": step.step_id, "root": null, "error": error}));
+                self.emit(harness_protocol::RunEventKind::Sandbox, json!({"step_id": step.step_id, "root": null, "error": error}));
             }
         }
     }
@@ -629,7 +625,7 @@ impl<'a> StepExecutor<'a> {
                 s.rollback_policy = "keep_partial".into();
             }
         });
-        self.emit("step_start", json!({"step_id": initial.step_id, "index": index, "checkpoint": self.step(index).checkpoint_hash}));
+        self.emit(harness_protocol::RunEventKind::StepStart, json!({"step_id": initial.step_id, "index": index, "checkpoint": self.step(index).checkpoint_hash}));
         let mut failures: Vec<String> = Vec::new();
         let mut excluded: HashSet<String> = HashSet::new();
         let mut failed: HashSet<String> = HashSet::new();
@@ -651,13 +647,13 @@ impl<'a> StepExecutor<'a> {
             let share_spent = ctx.share.0.is_some_and(|u| u <= 0.0) || ctx.share.1.is_some_and(|t| t <= 0);
             if share_spent && !envelope.exhausted {
                 self.update_step(index, |s| if s.status == "running" { s.status = "pending".into() });
-                self.emit("share_spent", json!({"step_id": step.step_id}));
+                self.emit(harness_protocol::RunEventKind::ShareSpent, json!({"step_id": step.step_id}));
                 return "deferred";
             }
             if envelope.exhausted {
                 self.update_step(index, |s| if s.status == "running" { s.status = "failed".into() });
                 self.fail_with(ctx, format!("the plan's budget envelope is spent (${:.4}, {} tokens)", envelope.spent_usd, envelope.spent_tokens));
-                self.emit("budget_exhausted", json!({"step_id": step.step_id, "envelope": envelope}));
+                self.emit(harness_protocol::RunEventKind::BudgetExhausted, json!({"step_id": step.step_id, "envelope": envelope}));
                 return "budget_exhausted";
             }
             // Only a worker whose pool still has room for a typical step: starting one that the limit cuts off halfway
@@ -678,7 +674,7 @@ impl<'a> StepExecutor<'a> {
                 self.out(|o| o.last_packet = Some(packet.clone()));
                 let why = if usage_low { usage_low_note(&step.step_id, &short) } else { "no worker has quota left; the run is paused at a safe point".to_owned() };
                 self.fail_with(ctx, why);
-                self.emit("paused", json!({"step_id": step.step_id, "handoff_id": packet.handoff_id, "reason": reason}));
+                self.emit(harness_protocol::RunEventKind::Paused, json!({"step_id": step.step_id, "handoff_id": packet.handoff_id, "reason": reason}));
                 return "paused";
             };
             if ctx.packet.is_none() && !self.out(|o| o.workers_used.is_empty())
@@ -709,7 +705,7 @@ impl<'a> StepExecutor<'a> {
             // A step whose share of this pool is spent waits for the next wave too, as for its share of the run.
             if ctx.wave > 1 && spent_here && (pool_usd.is_some_and(|u| u <= 0.0) || pool_tokens.is_some_and(|t| t <= 0)) {
                 self.update_step(index, |s| if s.status == "running" { s.status = "pending".into() });
-                self.emit("share_spent", json!({"step_id": step.step_id, "pool_id": pool}));
+                self.emit(harness_protocol::RunEventKind::ShareSpent, json!({"step_id": step.step_id, "pool_id": pool}));
                 return "deferred";
             }
             let (run_usd, run_tokens) = if ctx.wave > 1 { ctx.share } else { (envelope.remaining_usd, envelope.remaining_tokens) };
@@ -772,7 +768,7 @@ impl<'a> StepExecutor<'a> {
 
             let pool_id = self.pool_id(&candidate);
             self.emit(
-                "step_dispatch",
+                harness_protocol::RunEventKind::StepDispatch,
                 json!({"step_id": step.step_id, "worker": candidate.key(), "pool_id": pool_id, "complexity": step.complexity, "budget_usd": budget_usd,
                        "budget_tokens": task.budget_tokens, "handoff": ctx.packet.as_ref().map(|p| p.handoff_id.clone())}),
             );
@@ -799,7 +795,7 @@ impl<'a> StepExecutor<'a> {
                 }
                 if let Some(l) = &listener_for_sink {
                     l(json!({
-                        "kind": "worker",
+                        "kind": harness_protocol::RunEventKind::Worker.as_str(),
                         "run_id": run_id_for_sink,
                         "step_id": step_id_for_sink,
                         "event_type": event.event_type,
@@ -909,7 +905,7 @@ impl<'a> StepExecutor<'a> {
                 }));
             });
             self.emit(
-                "step_result",
+                harness_protocol::RunEventKind::StepResult,
                 json!({"step_id": step.step_id, "worker": candidate.key(), "status": result.status, "cost_usd": (result.cost_usd * 1e4).round() / 1e4,
                        "tokens_in": result.tokens_in, "tokens_out": result.tokens_out, "duration_s": (result.duration_s * 10.0).round() / 10.0,
                        "error": result.error_message, "files": result.files_changed.iter().take(50).collect::<Vec<_>>()}),
@@ -926,7 +922,7 @@ impl<'a> StepExecutor<'a> {
                 self.out(|o| {
                     o.results.entry(step.step_id.clone()).or_default().push(json!({"worker": candidate.key(), "worker_done": done.body}));
                 });
-                self.emit("worker_done", json!({"step_id": step.step_id, "worker": candidate.key(), "evidence": done.body, "verified": false}));
+                self.emit(harness_protocol::RunEventKind::WorkerDone, json!({"step_id": step.step_id, "worker": candidate.key(), "evidence": done.body, "verified": false}));
             }
             // A worker that said it is blocked, or that stopped on an action it was refused with no rule to grant it
             // (it made no change), does not burn its attempts: the step parks, the rest of its wave goes on, and the
@@ -969,7 +965,7 @@ impl<'a> StepExecutor<'a> {
                 && let Some(check) = &self.cfg.step_check {
                     let at = ctx.sandbox.as_ref().filter(|_| ctx.isolated).map_or_else(|| self.project.clone(), |sb| sb.root.clone());
                     let problem = check(at).await;
-                    self.emit("step_check", json!({"step_id": step.step_id, "worker": candidate.key(), "ok": problem.is_none(), "problem": problem.as_deref().map(|p| p.chars().take(600).collect::<String>())}));
+                    self.emit(harness_protocol::RunEventKind::StepCheck, json!({"step_id": step.step_id, "worker": candidate.key(), "ok": problem.is_none(), "problem": problem.as_deref().map(|p| p.chars().take(600).collect::<String>())}));
                     if let Some(problem) = problem {
                         result.status = "failed".into();
                         result.error_message = Some(format!("the change does not build; fix these errors, do not start over blindly:\n{problem}"));
@@ -978,7 +974,7 @@ impl<'a> StepExecutor<'a> {
             if result.status == "completed" && result.out_of_scope.is_empty() && ctx.isolated
                 && let (Some(sandbox), Some(isolation)) = (&ctx.sandbox, &self.cfg.isolation) {
                     let taken = isolation.harvest(sandbox, &result.files_changed, &step.file_scope);
-                    self.emit("harvest", json!({"step_id": step.step_id, "written": taken.written.iter().take(50).collect::<Vec<_>>(), "deleted": taken.deleted.iter().take(50).collect::<Vec<_>>(),
+                    self.emit(harness_protocol::RunEventKind::Harvest, json!({"step_id": step.step_id, "written": taken.written.iter().take(50).collect::<Vec<_>>(), "deleted": taken.deleted.iter().take(50).collect::<Vec<_>>(),
                                                 "conflicts": taken.conflicts.iter().take(50).collect::<Vec<_>>(), "skipped": taken.skipped.iter().take(50).collect::<Vec<_>>()}));
                     self.out(|o| {
                         o.harvested.extend(taken.written.iter().chain(&taken.deleted).cloned());
@@ -1034,7 +1030,7 @@ impl<'a> StepExecutor<'a> {
                     // The cut-off was the plan's own envelope, not the pool: no other worker may spend more on it.
                     self.update_step(index, |s| s.status = if keep { "partial" } else { "pending" }.into());
                     self.fail_with(ctx, format!("the plan's budget envelope is spent (${:.4}, {} tokens)", envelope.spent_usd, envelope.spent_tokens));
-                    self.emit("budget_exhausted", json!({"step_id": step.step_id, "envelope": envelope}));
+                    self.emit(harness_protocol::RunEventKind::BudgetExhausted, json!({"step_id": step.step_id, "envelope": envelope}));
                     return "budget_exhausted";
                 }
                 failures.push(format!("{} stopped: {}", candidate.key(), result.error_message.clone().unwrap_or_else(|| reason.to_owned())));
@@ -1043,7 +1039,7 @@ impl<'a> StepExecutor<'a> {
                 let packet = self.packet_for(index, &step, reason, Some(&candidate), next.as_ref(), &failures, keep, Some(&result));
                 ctx.packet = Some(packet.clone());
                 self.out(|o| o.handoffs.push(packet.clone()));
-                self.emit("handoff", json!({"step_id": step.step_id, "handoff_id": packet.handoff_id, "reason": reason, "from_worker": candidate.key(), "to_worker": next.as_ref().map(Runnable::key)}));
+                self.emit(harness_protocol::RunEventKind::Handoff, json!({"step_id": step.step_id, "handoff_id": packet.handoff_id, "reason": reason, "from_worker": candidate.key(), "to_worker": next.as_ref().map(Runnable::key)}));
                 self.update_step(index, |s| s.status = if keep { "partial" } else { "pending" }.into());
                 continue;
             }
@@ -1083,14 +1079,14 @@ impl<'a> StepExecutor<'a> {
         let Some(hash) = &step.checkpoint_hash else { return };
         let report = if scoped {
             let Some(paths) = diff_paths(&step.file_scope) else {
-                self.emit("rollback", json!({"step_id": step.step_id, "checkpoint": hash, "ok": false, "files": [], "skipped": true}));
+                self.emit(harness_protocol::RunEventKind::Rollback, json!({"step_id": step.step_id, "checkpoint": hash, "ok": false, "files": [], "skipped": true}));
                 return;
             };
             self.checkpoints.restore(&self.project, hash, Some(&paths), &self.run_id)
         } else {
             self.checkpoints.restore(&self.project, hash, None, &self.run_id)
         };
-        self.emit("rollback", json!({"step_id": step.step_id, "checkpoint": hash, "ok": report.ok, "files": report.files.iter().take(50).collect::<Vec<_>>()}));
+        self.emit(harness_protocol::RunEventKind::Rollback, json!({"step_id": step.step_id, "checkpoint": hash, "ok": report.ok, "files": report.files.iter().take(50).collect::<Vec<_>>()}));
     }
 
     #[allow(clippy::too_many_arguments)]

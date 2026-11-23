@@ -40,7 +40,8 @@ use crate::plan::{self, Options, Plan, PlanError, Step};
 use crate::secrets;
 use crate::worker::{EventSink, TaskPacket, WorkerEvent, WorkerResult};
 
-pub const TERMINAL: [&str; 4] = ["done", "failed", "budget_exhausted", "cancelled"];
+/// States a run never leaves: the one list, in `harness-protocol` (B12).
+pub use harness_protocol::TERMINAL;
 
 pub const PLAN_BRIEF: &str = "Plan the work below for this project. Steps must be small and ordered; each lists exactly the files it may create or change (file_scope, project-relative). Acceptance criteria must be checkable without judgement: a command or test with its expected exit code, a file that must exist or must not change, or 'path::regex'. To require that something is gone, use the regex_absent type ('path::regex', where path is a file or a directory): it passes when nothing there matches or the path no longer exists; never use regex_match on a file the plan deletes. Every verifier command must exit 0 exactly when the work is right: a bare grep for text that should be absent exits 1 on success, so write `! grep ...` or use regex_absent, and never end a command with `; echo ...` or `|| true`. Prefer the project's own test command as a criterion. For every step also give `behavior` (what a person can observe once the step is done, in plain words, no file names) and `because` (the problem it removes).";
 
@@ -475,7 +476,7 @@ impl Roster for DispatchRoster<'_> {
     }
 }
 
-/// The verified research brief (`research.py`): kept in Python until ported.
+/// The verified research brief (`research::verify_brief`).
 pub struct Verified {
     pub brief: Value,
     pub refused: bool,
@@ -660,20 +661,19 @@ impl<'a> Machine<'a> {
         let mut payload = json!({"run_id": self.record.run_id});
         payload.as_object_mut().expect("object").extend(entry.as_object().cloned().unwrap_or_default());
         let _ = self.ledger.append_event("orchestrator", &payload, Some(&self.record.run_id), Some("orchestrator"));
-        self.emit("state", entry);
+        self.emit(harness_protocol::RunEventKind::State, entry);
         self.write_artifacts();
         if matches!(state, "done" | "failed") {
             self.credit(state == "done");
         }
     }
 
-    fn emit(&self, kind: &str, payload: Value) {
-        let mut event = json!({"kind": kind, "run_id": self.record.run_id});
-        event.as_object_mut().expect("object").extend(payload.as_object().cloned().unwrap_or_default());
+    fn emit(&self, kind: harness_protocol::RunEventKind, payload: Value) {
+        let event = harness_protocol::RunEvent::to_value(kind, &self.record.run_id, payload);
         if let Some(listener) = &self.on_event {
             listener(event.clone());
         }
-        if !matches!(kind, "worker" | "state" | "usage") {
+        if kind.durable() {
             // Durable: dispatches, step results, handoffs, rollbacks, waves.
             let scrubbed = secrets::scrub(&event.to_string()).0;
             if let Ok(value) = serde_json::from_str::<Value>(&scrubbed) {
@@ -688,7 +688,7 @@ impl<'a> Machine<'a> {
         let cost: f64 = rows.iter().map(|r| r.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0)).sum::<f64>() + 0.0;
         let envelope = self.ledger.envelope(&self.record.run_id, Some(self.config.max_usd), self.config.max_tokens);
         self.emit(
-            "usage",
+            harness_protocol::RunEventKind::Usage,
             json!({"pods": rows, "totals": {"tokens_in": sum_i("tokens_in"), "tokens_out": sum_i("tokens_out"), "cost_usd": (cost * 1e4).round() / 1e4, "calls": sum_i("calls")},
                    "pools": self.ledger.states(), "envelope": envelope}),
         );
@@ -805,7 +805,7 @@ impl<'a> Machine<'a> {
         task.effort = candidate.candidate.effort.clone();
         task.json_schema = schema;
         let pool = self.pool_id(candidate);
-        self.emit("dispatch", json!({"role": label, "worker": candidate.key(), "pool_id": pool}));
+        self.emit(harness_protocol::RunEventKind::Dispatch, json!({"role": label, "worker": candidate.key(), "pool_id": pool}));
         let art_dir = artifacts_dir(&self.home, &self.record.run_id);
         let tape = Arc::new(crate::tape::StepTape::new(&art_dir, &self.record.run_id, label, 1, None, None));
         tape.record_prompt(&task.prompt, &task.task_id, task.model.as_deref(), &task.role);
@@ -820,7 +820,7 @@ impl<'a> Machine<'a> {
                 let payload = serde_json::from_str::<Value>(&secrets::scrub(&event.payload.to_string()).0).unwrap_or(json!({}));
                 tape_ref.record_worker_event(&event.event_type, &payload);
                 if let Some(l) = &listener {
-                    l(json!({"kind": "worker", "run_id": run_id, "step_id": label_str, "role": label_str, "worker": key, "pool_id": pool, "event_type": event.event_type, "payload": payload}));
+                    l(json!({"kind": harness_protocol::RunEventKind::Worker.as_str(), "run_id": run_id, "step_id": label_str, "role": label_str, "worker": key, "pool_id": pool, "event_type": event.event_type, "payload": payload}));
                 }
             })
         };
@@ -952,7 +952,7 @@ impl<'a> Machine<'a> {
             let command = cordata_bus::binary()?;
             match cordata_bus::Bus::start(&self.home.join("bus"), &self.record.run_id, &command) {
                 Ok(bus) => self.bus = Some(Arc::new(bus)),
-                Err(error) => self.emit("bus_unavailable", json!({"error": error.to_string()})),
+                Err(error) => self.emit(harness_protocol::RunEventKind::BusUnavailable, json!({"error": error.to_string()})),
             }
         }
         self.bus.clone()
@@ -971,7 +971,7 @@ impl<'a> Machine<'a> {
                 self.record.warnings.push(format!("per-step build check off: the project did not pass `{cmd}` before the first step ({first})"));
                 command = None;
             }
-            self.emit("step_check", json!({"command": command}));
+            self.emit(harness_protocol::RunEventKind::StepCheck, json!({"command": command}));
             self.step_check_command = Some(command);
         }
         let command = self.step_check_command.clone().flatten()?;
@@ -1315,7 +1315,7 @@ impl<'a> Machine<'a> {
         problems.extend(self.combined_build_problem().await);
         while !problems.is_empty() && self.record.synth_fixes < self.config.max_synth_fixes {
             self.record.synth_fixes += 1;
-            self.emit("synthesis", json!({"problems": problems.iter().take(30).collect::<Vec<_>>(), "fix": self.record.synth_fixes}));
+            self.emit(harness_protocol::RunEventKind::Synthesis, json!({"problems": problems.iter().take(30).collect::<Vec<_>>(), "fix": self.record.synth_fixes}));
             let step = Step {
                 step_id: format!("synth-{}", self.record.synth_fixes),
                 name: "Make the parallel steps fit together".into(),
@@ -1426,7 +1426,7 @@ impl<'a> Machine<'a> {
         if req.kind == "pause" {
             self.record.resume_state = Some(self.record.state.clone());
             self.record.reason = "paused by the person".into();
-            self.emit("paused", json!({"reason": "user_pause", "state": self.record.state}));
+            self.emit(harness_protocol::RunEventKind::Paused, json!({"reason": "user_pause", "state": self.record.state}));
             let (resume, by) = (self.record.resume_state.clone(), req.by.clone());
             self.transition("paused", json!({"reason": "user_pause", "resume": resume, "by": (!by.is_empty()).then_some(by)}));
             if let Some(c) = &self.controls {

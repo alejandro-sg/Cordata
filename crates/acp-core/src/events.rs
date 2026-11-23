@@ -33,6 +33,53 @@ impl ToolKind {
             ToolKind::Other => "other",
         }
     }
+
+    /// The policy kind (`harness_protocol::ToolKind`) by the fixed C-2 table of the harness RFC. This enum stays the
+    /// display vocabulary (its nine labels); the guard and policy reason about the seven protocol kinds.
+    pub fn protocol(self) -> harness_protocol::ToolKind {
+        use harness_protocol::ToolKind as P;
+        match self {
+            ToolKind::Read => P::Read,
+            ToolKind::Search => P::Search,
+            ToolKind::Edit | ToolKind::Delete | ToolKind::Move => P::Edit,
+            ToolKind::Execute => P::Execute,
+            // Thinking has no side effect.
+            ToolKind::Think => P::Read,
+            ToolKind::Fetch => P::Network,
+            // Unknown always asks first.
+            ToolKind::Other => P::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
+mod toolkind_tests {
+    use super::ToolKind;
+    use harness_protocol::ToolKind as P;
+
+    /// C-2: every one of the nine display kinds maps onto exactly the protocol kind the RFC's table names.
+    #[test]
+    fn toolkind_mapping() {
+        let table = [
+            (ToolKind::Read, P::Read),
+            (ToolKind::Edit, P::Edit),
+            (ToolKind::Delete, P::Edit),
+            (ToolKind::Move, P::Edit),
+            (ToolKind::Search, P::Search),
+            (ToolKind::Execute, P::Execute),
+            (ToolKind::Think, P::Read),
+            (ToolKind::Fetch, P::Network),
+            (ToolKind::Other, P::Unknown),
+        ];
+        for (old, new) in table {
+            assert_eq!(old.protocol(), new, "{}", old.label());
+            // An exhaustive match: a tenth display kind fails to compile here until it is added to the table.
+            match old {
+                ToolKind::Read | ToolKind::Edit | ToolKind::Delete | ToolKind::Move | ToolKind::Search | ToolKind::Execute | ToolKind::Think | ToolKind::Fetch | ToolKind::Other => {}
+            }
+        }
+        assert_eq!(table.len(), 9);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

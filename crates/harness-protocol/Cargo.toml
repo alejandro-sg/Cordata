@@ -1,0 +1,13 @@
+[package]
+name = "harness-protocol"
+description = "L0 protocol types every Cordata crate and front end agrees on: run events, control commands, tool kinds (harness RFC M1b)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Serde only (harness RFC layer rule for L0): no runtime, no I/O, no other Cordata crate.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

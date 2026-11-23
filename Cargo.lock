@@ -59,6 +59,7 @@ dependencies = [
  "cordata-repomap",
  "futures",
  "genai",
+ "harness-protocol",
  "ignore",
  "libc",
  "regex",
@@ -1372,6 +1373,7 @@ dependencies = [
  "cordata-ledger",
  "cordata-repomap",
  "futures",
+ "harness-protocol",
  "jsonschema",
  "libc",
  "regex",
@@ -1412,6 +1414,7 @@ dependencies = [
  "cordata-doctor",
  "cordata-ledger",
  "cordata-orchestrator",
+ "harness-protocol",
  "libc",
  "serde",
  "serde_json",
@@ -1430,6 +1433,7 @@ version = "0.5.0"
 dependencies = [
  "acp-core",
  "crossterm",
+ "harness-protocol",
  "regex",
  "serde_json",
  "tempfile",
@@ -3622,6 +3626,14 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "harness-protocol"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
