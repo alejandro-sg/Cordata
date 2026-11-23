@@ -1,6 +1,6 @@
 [package]
 name = "harness-orchestra"
-description = "L2 sans-I/O orchestrator contracts: Role, StepStatus, RunState, Extensions, Worker, Transport, RunHandle, RunRecord, QuotaLedger (harness RFC M6a)"
+description = "L2 sans-I/O orchestrator kernel: contracts, DAG plan, StepExecutor, RunKernel, Observer, StepTape, Handoff, Ensure, Epoch, Recovery (harness RFC M6a, M6b, M6c)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -11,10 +11,14 @@ publish = false
 [dependencies]
 futures.workspace = true
 harness-protocol = { path = "../harness-protocol" }
+harness-security = { path = "../harness-security" }
 harness-store = { path = "../harness-store" }
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
 thiserror.workspace = true
+tokio = { version = "1", default-features = false, features = ["time", "macros"] }
 
 [dev-dependencies]
 tempfile.workspace = true

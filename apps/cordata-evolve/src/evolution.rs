@@ -19,7 +19,9 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use crate::synthesizer;
+use cordata_orchestrator::synthesizer;
+use sandbox_seatbelt::chat::{available as seatbelt_works, quote as sb_string};
+use sandbox_seatbelt::worker::base_profile;
 
 /// Subsystems capable of undergoing recursive self-improvement.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -529,11 +531,11 @@ fn changed_between(sandbox: &Path, root: &Path) -> Vec<PathBuf> {
 /// read-only to it, so a mutator that names the project by absolute path still cannot change it.
 pub fn mutator_profile(sandbox: &Path, home: &str) -> String {
     let real = std::fs::canonicalize(sandbox).map_or_else(|_| sandbox.to_string_lossy().into_owned(), |p| p.to_string_lossy().into_owned());
-    let base = crate::scope::base_profile(home);
+    let base = base_profile(home);
     let (head, tail) = base.split_at(2);
     let rules = [
         "(deny file-write* (subpath \"/\"))".to_owned(),
-        format!("(allow file-write* (subpath {}))", crate::scope::sb_string(&real)),
+        format!("(allow file-write* (subpath {}))", sb_string(&real)),
         "(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))".to_owned(),
     ];
     head.iter().chain(rules.iter()).chain(tail.iter()).cloned().collect::<Vec<_>>().join("\n") + "\n"
@@ -542,7 +544,7 @@ pub fn mutator_profile(sandbox: &Path, home: &str) -> String {
 /// Runs the mutator in `sandbox`, confined by [`mutator_profile`], and returns the files it changed relative to `root`.
 /// The mutator's own exit status is not a verdict: a failing mutator that left edits behind is still judged by the gates.
 pub fn propose_changes(sandbox: &Path, root: &Path, cmd: &str, target: &EvolutionTarget, baseline: &FitnessScore) -> Result<Vec<PathBuf>, String> {
-    if !crate::workers::cli::seatbelt_works() {
+    if !seatbelt_works() {
         return Err("cannot run the mutator confined: the Seatbelt sandbox (sandbox-exec) cannot be applied here, so it would run unconfined".into());
     }
     let home = harness_security::env::var_home_text().unwrap_or_default();
@@ -744,7 +746,7 @@ mod tests {
             std::fs::write(dir.join("tests/eval.rs"), "eval").unwrap();
             std::fs::write(dir.join("lib.rs"), "v1").unwrap();
         }
-        if !crate::workers::cli::seatbelt_works() {
+        if !seatbelt_works() {
             return;
         }
         let guard = ImmutableGuard::snapshot(root.path());

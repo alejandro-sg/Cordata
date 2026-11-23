@@ -10,7 +10,7 @@ use cordata_orchestrator::audit::{AuditEnv, PatternGuard};
 use cordata_orchestrator::bandit::Bandit;
 use cordata_orchestrator::checkpoints::GitCheckpoints;
 use cordata_orchestrator::dispatch::Mode;
-use cordata_orchestrator::evolution::{EvolutionConfig, EvolutionTarget, run_evolution_cycle};
+use cordata_evolve::evolution::{EvolutionConfig, EvolutionTarget, run_evolution_cycle};
 use cordata_orchestrator::machine::{self, Machine, RunConfig, RunRecord, World};
 use cordata_orchestrator::plan::Plan;
 use cordata_orchestrator::research::FileResearch;
@@ -858,7 +858,7 @@ pub fn evolve_cmd(target: &str, threshold: f64, dry_run: bool, as_json: bool, cw
         mutate_cmd,
         propose: propose.and_then(|d| {
             let exe = std::env::current_exe().ok()?;
-            Some(cordata_orchestrator::evolution::ModelProposal { exe, direction: (!d.trim().is_empty()).then_some(d), max_usd: propose_usd, workers: propose_workers.clone() })
+            Some(cordata_evolve::evolution::ModelProposal { exe, direction: (!d.trim().is_empty()).then_some(d), max_usd: propose_usd, workers: propose_workers.clone() })
         }),
     };
     if !as_json {
