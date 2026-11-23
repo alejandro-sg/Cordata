@@ -1,0 +1,25 @@
+[package]
+name = "harness-mcp"
+description = "L3 Model Context Protocol (MCP) stdio client with SHA-256 launch-config pinning and Sandbox confinement (harness RFC M4b)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+harness-protocol = { path = "../harness-protocol" }
+harness-providers = { path = "../harness-providers" }
+harness-sandbox = { path = "../harness-sandbox" }
+harness-tools = { path = "../harness-tools" }
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+harness-security = { path = "../harness-security" }
+libc.workspace = true
+sandbox-seatbelt = { path = "../sandbox-seatbelt" }
+tempfile.workspace = true

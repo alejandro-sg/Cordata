@@ -163,12 +163,7 @@ impl StopReason {
 }
 
 /// One file an edit tool call changes. `old_text` is read from disk before the call runs (None: a new file).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileDiff {
-    pub path: String,
-    pub old_text: Option<String>,
-    pub new_text: String,
-}
+pub use harness_tools::FileDiff;
 
 #[derive(Debug, Clone)]
 pub struct ToolCallInfo {

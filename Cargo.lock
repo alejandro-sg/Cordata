@@ -58,9 +58,12 @@ dependencies = [
  "cordata-guard",
  "cordata-repomap",
  "futures",
+ "harness-mcp",
  "harness-protocol",
  "harness-providers",
+ "harness-sandbox",
  "harness-security",
+ "harness-tools",
  "ignore",
  "libc",
  "regex",
@@ -1328,6 +1331,7 @@ name = "cordata-economizer"
 version = "0.5.0"
 dependencies = [
  "ahash",
+ "harness-protocol",
  "harness-security",
  "regex",
  "serde",
@@ -3637,9 +3641,29 @@ version = "0.5.0"
 dependencies = [
  "cordata-economizer",
  "cordata-repomap",
+ "harness-protocol",
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "harness-mcp"
+version = "0.5.0"
+dependencies = [
+ "futures",
+ "harness-protocol",
+ "harness-providers",
+ "harness-sandbox",
+ "harness-security",
+ "harness-tools",
+ "libc",
+ "sandbox-seatbelt",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -3691,6 +3715,23 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "harness-tools"
+version = "0.5.0"
+dependencies = [
+ "cordata-repomap",
+ "futures",
+ "harness-protocol",
+ "harness-providers",
+ "harness-sandbox",
+ "harness-security",
+ "ignore",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

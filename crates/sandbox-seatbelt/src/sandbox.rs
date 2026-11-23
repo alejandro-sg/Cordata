@@ -1,10 +1,23 @@
 //! `SeatbeltSandbox`: `harness_sandbox::Sandbox` on macOS's `sandbox-exec`, with the chat profile.
 
-use harness_sandbox::{BoxFuture, Capabilities, Confinement, ExecPlan, Exit, Sandbox, SandboxError, Unavailable};
+use harness_sandbox::{BoxFuture, Capabilities, ConfinedChild, Confinement, ExecPlan, Exit, Sandbox, SandboxError, Unavailable};
 
 /// The Seatbelt backend. A failed probe refuses every command (H-01, fail closed).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SeatbeltSandbox;
+
+fn validate_plan(plan: &ExecPlan, confinement: &Confinement) -> Result<(), SandboxError> {
+    if plan.argv.is_empty() {
+        return Err(SandboxError::Spawn("nothing to run".into()));
+    }
+    // The plan says only where to start; what is writable is the confinement's alone. A folder outside the
+    // writable roots is refused rather than made writable (a tool's plan is not trusted to widen them).
+    let inside = |root: &std::path::Path| plan.cwd.starts_with(root) || real(&plan.cwd).starts_with(real(root));
+    if !inside(&confinement.project) && !confinement.write_roots.iter().any(|r| inside(r)) {
+        return Err(SandboxError::Spawn(format!("refused: {} is outside the confinement's writable folders", plan.cwd.display())));
+    }
+    Ok(())
+}
 
 impl Sandbox for SeatbeltSandbox {
     fn probe(&self) -> Result<Capabilities, Unavailable> {
@@ -17,17 +30,18 @@ impl Sandbox for SeatbeltSandbox {
 
     fn run<'a>(&'a self, plan: ExecPlan, confinement: &'a Confinement) -> BoxFuture<'a, Result<Exit, SandboxError>> {
         Box::pin(async move {
-            if plan.argv.is_empty() {
-                return Err(SandboxError::Spawn("nothing to run".into()));
-            }
-            // The plan says only where to start; what is writable is the confinement's alone. A folder outside the
-            // writable roots is refused rather than made writable (a tool's plan is not trusted to widen them).
-            let inside = |root: &std::path::Path| plan.cwd.starts_with(root) || real(&plan.cwd).starts_with(real(root));
-            if !inside(&confinement.project) && !confinement.write_roots.iter().any(|r| inside(r)) {
-                return Err(SandboxError::Spawn(format!("refused: {} is outside the confinement's writable folders", plan.cwd.display())));
-            }
+            validate_plan(&plan, confinement)?;
             let view = crate::chat::Confinement { project: &confinement.project, network: confinement.network, writable: &confinement.write_roots };
-            crate::chat::exec(&plan.argv, &plan.cwd, &view, confinement.timeout).await
+            let timeout = plan.timeout.map_or(confinement.timeout, |t| t.min(confinement.timeout));
+            crate::chat::exec(&plan.argv, &plan.cwd, &plan.env, &view, timeout).await
+        })
+    }
+
+    fn spawn_stdio<'a>(&'a self, plan: ExecPlan, confinement: &'a Confinement) -> BoxFuture<'a, Result<ConfinedChild, SandboxError>> {
+        Box::pin(async move {
+            validate_plan(&plan, confinement)?;
+            let view = crate::chat::Confinement { project: &confinement.project, network: confinement.network, writable: &confinement.write_roots };
+            crate::chat::spawn_stdio(&plan.argv, &plan.cwd, &plan.env, &view).await
         })
     }
 }

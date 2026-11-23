@@ -3,11 +3,26 @@
 //! [`check`] is the older text interface (no caller in this repository now; kept for hook scripts). Reads `{"tool": "...", "input": {...}}` for the engine's `edit_file` and `run_command`; a returned message means "block" (the binary
 //! exits 2 and the message goes back to the model).
 
+use std::path::Path;
 use std::sync::LazyLock;
 
 use harness_protocol::ToolKind;
 use regex::Regex;
 use serde_json::Value;
+
+const SECRET_TEMPLATES: &[&str] = &["example", "sample", "template", "dist"];
+
+/// `.env`, `.env.local`, … but not committed templates (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`).
+pub fn is_secret_path(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+    if name == ".env" {
+        return true;
+    }
+    match name.strip_prefix(".env.") {
+        Some(suffix) => !SECRET_TEMPLATES.contains(&suffix),
+        None => false,
+    }
+}
 
 static ENV_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|/)(\.env|\.env\..+)$").expect("env path"));
 static GIT_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|/)\.git(/|$)").expect("git path"));
