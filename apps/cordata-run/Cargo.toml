@@ -20,9 +20,12 @@ acp-core.workspace = true
 clap.workspace = true
 cordata-checkpoints = { path = "../../crates/cordata-checkpoints" }
 cordata-doctor = { path = "../cordata-doctor" }
-cordata-ledger = { path = "../../crates/cordata-ledger" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
+cordata-quota = { path = "../cordata-quota" }
+harness-orchestra = { path = "../../crates/harness-orchestra" }
 harness-protocol = { path = "../../crates/harness-protocol" }
+harness-store = { path = "../../crates/harness-store" }
+store-sqlite = { path = "../../crates/store-sqlite" }
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true

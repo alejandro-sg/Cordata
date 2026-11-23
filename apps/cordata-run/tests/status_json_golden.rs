@@ -8,8 +8,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cordata_ledger::Ledger;
+use harness_orchestra::HandoffStore;
+use harness_store::RunStore;
 use serde_json::{Value, json};
+use store_sqlite::SqliteStore;
 
 fn record() -> Value {
     json!({
@@ -88,9 +90,9 @@ fn status_and_show_json_keep_their_bytes() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(dir.path().join("work")).unwrap();
     {
-        let ledger = Ledger::open(&home.join("state.db"), Vec::new()).unwrap();
-        ledger.save_run(&record()).unwrap();
-        ledger.save_handoff(&handoff()).unwrap();
+        let store = SqliteStore::open(&home.join("state.db")).unwrap();
+        store.save_run("run-golden", &record(), None).unwrap();
+        store.save_handoff(&handoff()).unwrap();
     }
     check("status.json", &cordata_run(&home, &["status", "--json"]));
     check("show.json", &cordata_run(&home, &["show", "run-golden", "--json"]));

@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use cordata_checkpoints::Store;
 use cordata_doctor::Settings;
-use cordata_ledger::Ledger;
 use cordata_orchestrator::audit::{AuditEnv, PatternGuard};
 use cordata_orchestrator::bandit::Bandit;
 use cordata_orchestrator::checkpoints::GitCheckpoints;
@@ -16,6 +15,7 @@ use cordata_orchestrator::machine::{self, Machine, RunConfig, RunRecord, World};
 use cordata_orchestrator::plan::Plan;
 use cordata_orchestrator::research::FileResearch;
 use cordata_orchestrator::synthesizer::{CowIsolation, FileSynthesis};
+use cordata_quota::Ledger;
 use serde_json::{json, Value};
 
 use crate::config;
@@ -189,6 +189,7 @@ pub fn run_args_to_config(args: &RunArgs, base: RunConfig) -> RunConfig {
 /// What the ledger's `orch_outcome` events say each past decision earned, oldest first.
 fn logged_outcomes(ledger: &Ledger) -> Vec<cordata_orchestrator::dispatch::Logged> {
     let mut rows: Vec<cordata_orchestrator::dispatch::Logged> = ledger
+        .store()
         .recent_events("orch_outcome", 2000)
         .iter()
         .filter_map(|e| {
@@ -263,12 +264,12 @@ pub async fn run(args: RunArgs) -> i32 {
     };
     let mut notes = Vec::new();
     if config::setting(&settings, "orchestrator.pools").is_some() {
-        let bad = cordata_ledger::bad_pool_regexes(config::setting(&settings, "orchestrator.pools"));
+        let bad = cordata_quota::bad_pool_regexes(config::setting(&settings, "orchestrator.pools"));
         if !bad.is_empty() {
             notes.push(format!("orchestrator.pools: {} dropped, the regex does not compile; its models run under the default cap", bad.join(", ")));
         }
         let pooled = config::pools(&settings);
-        let added: Vec<String> = cordata_ledger::default_pools().into_iter().filter(|d| requested.contains(&d.family) && !pooled.iter().any(|p| p.pool_id == d.pool_id)).map(|d| d.pool_id).collect();
+        let added: Vec<String> = cordata_quota::default_pools().into_iter().filter(|d| requested.contains(&d.family) && !pooled.iter().any(|p| p.pool_id == d.pool_id)).map(|d| d.pool_id).collect();
         if !added.is_empty() {
             notes.push(format!("orchestrator.pools does not name {}: what it leaves out runs under those default caps (pass --workers to leave a family out)", added.join(", ")));
         }
@@ -322,7 +323,10 @@ pub async fn run(args: RunArgs) -> i32 {
     let controls = Some(Arc::new(FileControls::new(Some(machine::artifacts_dir(&home, &run_id).join("control.ndjson")))) as Arc<dyn machine::RunControls>);
     let world = World {
         roster: &mut roster,
-        ledger: &ledger,
+        runs: ledger.store(),
+        events: ledger.store(),
+        handoffs: ledger.store(),
+        quota: &ledger,
         checkpoints: &checkpoints,
         audit_env: AuditEnv { checkpoints: &checkpoints, guard: &PatternGuard, environ: environ.clone() },
         research: Some(&FileResearch),
@@ -353,7 +357,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
             return 2;
         }
     };
-    let Some(mut record) = machine::load(&probe, run_id) else {
+    let Some(mut record) = machine::load(probe.store(), run_id) else {
         eprintln!("no run {run_id}");
         return 2;
     };
@@ -448,7 +452,10 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
     let controls = Arc::new(FileControls::new(Some(control_file))) as Arc<dyn machine::RunControls>;
     let world = World {
         roster: &mut roster,
-        ledger: &ledger,
+        runs: ledger.store(),
+        events: ledger.store(),
+        handoffs: ledger.store(),
+        quota: &ledger,
         checkpoints: &checkpoints,
         audit_env: AuditEnv { checkpoints: &checkpoints, guard: &PatternGuard, environ },
         research: Some(&FileResearch),
@@ -563,7 +570,7 @@ pub fn show_cmd(run_id: &str, as_json: bool, step: Option<&str>, attempt: Option
         eprintln!("cannot open the ledger");
         return 2;
     };
-    let Some(record) = machine::load(&ledger, run_id) else {
+    let Some(record) = machine::load(ledger.store(), run_id) else {
         eprintln!("no run {run_id}");
         return 2;
     };

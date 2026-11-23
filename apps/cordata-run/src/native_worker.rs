@@ -103,7 +103,7 @@ impl Worker for NativeWorker {
                 model: Some(format!("{}::{model}", self.provider)),
                 history: false,
             });
-            events(WorkerEvent { event_type: "start".into(), payload: json!({"worker_id": self.id, "role": task.role, "model": model, "scope": scope}) });
+            events(WorkerEvent { event_type: "start".into(), payload: json!({"worker_id": self.id, "role": task.role.as_str(), "model": model, "scope": scope}) });
             let prompt = prompting::compose(&task, false, !scope.is_empty());
             let mut r = WorkerResult::new(&self.id, "failed");
             r.model = Some(model.clone());

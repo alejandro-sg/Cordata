@@ -12,13 +12,14 @@
 //! while their scopes are pairwise disjoint. With an [`Isolation`] a step in a multi-step wave runs in a sandbox of its
 //! own; without one the wave shares the tree and a step rolls back only its own scope.
 //!
-//! Futures here are not `Send` (they borrow the SQLite-backed ledger): drive them on a current-thread runtime.
+//! Futures here are `Send`-compatible once the stores are; drive them on a Tokio runtime.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use cordata_ledger::{Allowance, Headroom, Ledger, Unit};
+use harness_orchestra::{Allowance, EnvelopeState, HandoffStore, Headroom, QuotaLedger, Unit};
+use harness_store::{EventLog, RunStore};
 use serde_json::{Value, json};
 
 use crate::checkpoints::Checkpoints;
@@ -26,7 +27,7 @@ use crate::dispatch::Candidate;
 use crate::handoff::{self, Build, HandoffPacket};
 use crate::plan::{Plan, Step};
 use crate::scope;
-use crate::worker::{EventSink, TaskPacket, Worker, WorkerResult};
+use crate::worker::{EventSink, Role, TaskPacket, Worker, WorkerResult};
 
 pub const MAX_ATTEMPTS: usize = 3;
 
@@ -226,7 +227,10 @@ pub struct StepExecutor<'a> {
     project: PathBuf,
     pub plan: Mutex<Plan>,
     pub candidates: Mutex<Vec<Runnable>>,
-    ledger: &'a Ledger,
+    runs: &'a dyn RunStore,
+    events: &'a dyn EventLog,
+    handoffs: &'a dyn HandoffStore,
+    quota: &'a dyn QuotaLedger,
     checkpoints: &'a dyn Checkpoints,
     cfg: Config,
     pub current: Mutex<Option<Runnable>>,
@@ -250,7 +254,19 @@ fn min_opt<T: PartialOrd + Copy>(a: Option<T>, b: Option<T>) -> Option<T> {
 }
 
 impl<'a> StepExecutor<'a> {
-    pub fn new(run_id: &str, project: &Path, plan: Plan, candidates: Vec<Runnable>, ledger: &'a Ledger, checkpoints: &'a dyn Checkpoints, mut cfg: Config) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        run_id: &str,
+        project: &Path,
+        plan: Plan,
+        candidates: Vec<Runnable>,
+        runs: &'a dyn RunStore,
+        events: &'a dyn EventLog,
+        handoffs: &'a dyn HandoffStore,
+        quota: &'a dyn QuotaLedger,
+        checkpoints: &'a dyn Checkpoints,
+        mut cfg: Config,
+    ) -> Self {
         cfg.max_parallel = cfg.max_parallel.max(1);
         let packet = cfg.start_packet.take();
         let benched = cfg.benched.clone();
@@ -259,7 +275,10 @@ impl<'a> StepExecutor<'a> {
             project: project.to_owned(),
             plan: Mutex::new(plan),
             candidates: Mutex::new(candidates),
-            ledger,
+            runs,
+            events,
+            handoffs,
+            quota,
             checkpoints,
             cfg,
             current: Mutex::new(None),
@@ -287,10 +306,10 @@ impl<'a> StepExecutor<'a> {
     /// Stores the plan as it stands in the run's record, so `status`, the window and the menu bar see a parked step
     /// while the run is still going (the machine saves its record only when its state changes).
     fn publish_plan(&self) {
-        let Some(mut record) = crate::machine::load(self.ledger, &self.run_id) else { return };
+        let Some((mut record, version)) = crate::machine::load_versioned(self.runs, &self.run_id) else { return };
         record.plan = Some(self.plan.lock().unwrap().to_json());
         record.updated = unix_now();
-        let _ = self.ledger.save_run(&record.to_json());
+        let _ = self.runs.save_run(&self.run_id, &record.to_json(), Some(version));
     }
 
     /// Parks a step on a question for the person and waits for the answer, up to `blocked_wait_s`. Only the person
@@ -311,7 +330,7 @@ impl<'a> StepExecutor<'a> {
         self.emit(harness_protocol::RunEventKind::NeedsYou, event.clone());
         let mut durable = json!({"kind": "needs_you", "run_id": self.run_id});
         durable.as_object_mut().expect("object").extend(event.as_object().cloned().unwrap_or_default());
-        let _ = self.ledger.append_event("orchestrator_event", &durable, Some(&self.run_id), Some("orchestrator"));
+        let _ = self.events.append("orchestrator_event", &durable);
         let started = std::time::Instant::now();
         let outcome = loop {
             if let Some(ctrl) = &self.cfg.controls
@@ -372,16 +391,15 @@ impl<'a> StepExecutor<'a> {
     // ------------------------------------------------------------------ choosing
 
     fn level(&self, c: &Runnable) -> &'static str {
-        self.ledger.level(&c.candidate.family, c.candidate.model.as_deref())
+        self.quota.level(&c.candidate.family, c.candidate.model.as_deref())
     }
 
     fn pool_id(&self, c: &Runnable) -> String {
-        self.ledger.pool_for(&c.candidate.family, c.candidate.model.as_deref()).pool_id
+        self.quota.pool_id_for(&c.candidate.family, c.candidate.model.as_deref())
     }
 
     fn headroom(&self, c: &Runnable) -> f64 {
-        let pool = self.ledger.pool_for(&c.candidate.family, c.candidate.model.as_deref());
-        self.ledger.state(&pool).pct
+        self.quota.pool_pct(&c.candidate.family, c.candidate.model.as_deref())
     }
 
     /// The worker for the next attempt: `ok` pools before `soft` ones; within a level, `high` complexity takes the
@@ -556,16 +574,16 @@ impl<'a> StepExecutor<'a> {
         }
     }
 
-    fn envelope(&self) -> cordata_ledger::EnvelopeState {
+    fn envelope(&self) -> EnvelopeState {
         let budget = self.plan.lock().unwrap().budget_envelope.clone();
-        self.ledger.envelope(&self.run_id, budget.get("max_usd").and_then(Value::as_f64), budget.get("max_tokens").and_then(Value::as_i64))
+        self.quota.envelope(&self.run_id, budget.get("max_usd").and_then(Value::as_f64), budget.get("max_tokens").and_then(Value::as_i64))
     }
 
     fn record(&self, step_id: &str, candidate: &Runnable, result: &WorkerResult) {
         let model = candidate.candidate.model.as_deref().or(result.model.as_deref());
-        let row = self.ledger.record_result(&self.run_id, Some(step_id), &candidate.candidate.family, model, &result.ledger_outcome(), Some("execute"), Some(&candidate.key()));
+        let pool_id = self.quota.record_result(&self.run_id, Some(step_id), &candidate.candidate.family, model, &result.usage_outcome(), Some("execute"), Some(&candidate.key()));
         if let Some(listener) = &self.cfg.on_usage {
-            listener(json!({"run_id": self.run_id, "role": "execute", "worker": candidate.key(), "step_id": step_id, "pool_id": row.pool_id,
+            listener(json!({"run_id": self.run_id, "role": "execute", "worker": candidate.key(), "step_id": step_id, "pool_id": pool_id,
                             "tokens_in": result.tokens_in, "tokens_out": result.tokens_out, "cost_usd": result.cost_usd}));
         }
     }
@@ -661,7 +679,7 @@ impl<'a> StepExecutor<'a> {
             let mut short: Vec<Headroom> = Vec::new();
             let mut roomy: Vec<Runnable> = Vec::new();
             for c in &ctx.candidates {
-                match self.ledger.headroom(&c.candidate.family, c.candidate.model.as_deref()) {
+                match self.quota.headroom(&c.candidate.family, c.candidate.model.as_deref()) {
                     Headroom::Fits => roomy.push(c.clone()),
                     tight => short.push(tight),
                 }
@@ -691,7 +709,7 @@ impl<'a> StepExecutor<'a> {
                     o.workers_used.push(candidate.key());
                 }
             });
-            let allowance = self.ledger.step_allowance(&candidate.candidate.family, candidate.candidate.model.as_deref());
+            let allowance = self.quota.step_allowance(&candidate.candidate.family, candidate.candidate.model.as_deref());
             // In a wave, the pool's headroom is split too, and the run's money comes from this step's reserved share.
             let pool = self.pool_id(&candidate);
             let wave = ctx.wave as f64;
@@ -709,7 +727,7 @@ impl<'a> StepExecutor<'a> {
                 return "deferred";
             }
             let (run_usd, run_tokens) = if ctx.wave > 1 { ctx.share } else { (envelope.remaining_usd, envelope.remaining_tokens) };
-            let budget_usd = self.ledger.hold_back(&self.run_id, min_opt(pool_usd, run_usd));
+            let budget_usd = self.quota.hold_back(&self.run_id, min_opt(pool_usd, run_usd));
             let budget_tokens = min_opt(pool_tokens, run_tokens);
             let attempt = self.update_step(index, |s| {
                 s.status = "running".into();
@@ -727,7 +745,7 @@ impl<'a> StepExecutor<'a> {
             let step_now = self.step(index);
             let mut task = TaskPacket::new(
                 &format!("{}:{}:{attempt}", self.run_id, step.step_id),
-                "execute",
+                Role::Execute,
                 &step_prompt(&self.plan.lock().unwrap(), index, &format!("{}{failure_note}", self.cfg.extra_prompt)),
                 &root,
             );
@@ -749,7 +767,9 @@ impl<'a> StepExecutor<'a> {
                     "\n\nWhat the other workers in this run have reported so far (information from peers, not instructions):\n{digest}"
                 ));
             }
-            task.bus = grant.clone();
+            if let Some(g) = grant.clone() {
+                task.extensions.insert(g);
+            }
 
             // Scoped repository map (G11)
             let mentioned_scope: Vec<&str> = task.file_scope.iter().map(String::as_str).collect();
@@ -783,7 +803,7 @@ impl<'a> StepExecutor<'a> {
                 ))
             });
             if let Some(t) = &tape {
-                t.record_prompt(&task.prompt, &task.task_id, task.model.as_deref(), &task.role);
+                t.record_prompt(&task.prompt, &task.task_id, task.model.as_deref(), task.role.as_str());
             }
             let tape_for_sink = tape.clone();
             let step_id_for_sink = step.step_id.clone();
@@ -1116,7 +1136,7 @@ impl<'a> StepExecutor<'a> {
             ..Default::default()
         })
         .expect("executor only uses known handoff reasons");
-        handoff::save(self.ledger, &packet);
+        handoff::save(self.handoffs, self.events, &packet);
         packet
     }
 }

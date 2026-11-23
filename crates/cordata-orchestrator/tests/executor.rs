@@ -6,29 +6,31 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use cordata_ledger::{Ledger, Outcome, Pool, Unit};
 use cordata_orchestrator::executor::{Config, Controls, ExecResult, Runnable, StepExecutor, form_wave};
 use cordata_orchestrator::handoff;
 use cordata_orchestrator::plan::{self, Options, Plan};
-use cordata_orchestrator::testkit::{CopyCheckpoints, ScriptedWorker, runnable};
+use cordata_orchestrator::testkit::{CopyCheckpoints, PoolQuota, ScriptedWorker, TestPool, runnable};
 use cordata_orchestrator::worker::{TaskPacket, WorkerResult};
+use harness_orchestra::{QuotaLedger, Unit, UsageOutcome};
 use serde_json::{Value, json};
+use store_sqlite::SqliteStore;
 
 struct Env {
     _dir: tempfile::TempDir,
     project: PathBuf,
     store: PathBuf,
-    ledger: Ledger,
+    db: SqliteStore,
+    quota: PoolQuota,
     events: Arc<Mutex<Vec<Value>>>,
 }
 
-fn env(pools: Vec<Pool>) -> Env {
+fn env(pools: Vec<TestPool>) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("proj");
     std::fs::create_dir_all(project.join("calc")).unwrap();
     std::fs::write(project.join("calc/base.txt"), "base\n").unwrap();
-    let ledger = Ledger::open(&dir.path().join("state.db"), pools).unwrap();
-    Env { project, store: dir.path().join("cp"), ledger, events: Arc::default(), _dir: dir }
+    let db = SqliteStore::open(&dir.path().join("state.db")).unwrap();
+    Env { project, store: dir.path().join("cp"), db, quota: PoolQuota::new(pools), events: Arc::default(), _dir: dir }
 }
 
 fn draft(n: usize, policy: &str) -> Value {
@@ -74,7 +76,7 @@ fn limited(id: &str, rate_limited: bool) -> WorkerResult {
 fn exec<'a>(env: &'a Env, plan: Plan, candidates: Vec<Runnable>, cp: &'a CopyCheckpoints, mut cfg: Config) -> StepExecutor<'a> {
     let events = env.events.clone();
     cfg.on_event = Some(Arc::new(move |e| events.lock().unwrap().push(e)));
-    StepExecutor::new("run-t", &env.project, plan, candidates, &env.ledger, cp, cfg)
+    StepExecutor::new("run-t", &env.project, plan, candidates, &env.db, &env.db, &env.db, &env.quota, cp, cfg)
 }
 
 fn kinds(env: &Env, kind: &str) -> Vec<Value> {
@@ -85,8 +87,8 @@ fn read(env: &Env, file: &str) -> Option<String> {
     std::fs::read_to_string(env.project.join(file)).ok()
 }
 
-fn two_pools(limit_a: f64) -> Vec<Pool> {
-    vec![Pool::new("pa", "claude_code").limit(limit_a), Pool::new("pb", "antigravity").limit(100_000.0)]
+fn two_pools(limit_a: f64) -> Vec<TestPool> {
+    vec![TestPool::new("pa", "claude_code").limit(limit_a), TestPool::new("pb", "antigravity").limit(100_000.0)]
 }
 
 #[tokio::test]
@@ -124,9 +126,9 @@ async fn a_provider_limit_at_step_2_of_5_rolls_back_hands_off_and_finishes_elsew
     assert_eq!(packet.to_worker.as_deref(), Some("b:gemini"));
     let resumed: Vec<TaskPacket> = b.calls.lock().unwrap().iter().filter(|t| t.task_id.starts_with("run-t:s2:")).cloned().collect();
     assert_eq!(resumed[0].handoff_context.as_ref().unwrap()["reason"], "provider_rate_limit", "the second worker got step 2 with the packet");
-    assert!(handoff::load(&e.ledger, &packet.handoff_id).is_some(), "the packet is in state.db");
-    assert_eq!(e.ledger.state_of("pa").level, "exhausted");
-    assert_eq!(e.ledger.state_of("pb").level, "ok");
+    assert!(handoff::load(&e.db, &packet.handoff_id).is_some(), "the packet is in state.db");
+    assert_eq!(e.quota.state_of("pa").level, "exhausted");
+    assert_eq!(e.quota.state_of("pb").level, "ok");
     for i in 1..=5 {
         assert_eq!(read(&e, &format!("calc/s{i}.txt")).unwrap(), format!("ok s{i}"), "no half-written file survives");
     }
@@ -340,10 +342,10 @@ async fn a_worker_that_gives_up_after_a_refusal_is_not_retried_and_is_benched_fo
 
 #[tokio::test]
 async fn a_run_stops_at_a_step_boundary_when_the_pool_has_no_room_for_a_typical_step() {
-    let e = env(vec![Pool::new("pa", "claude_code").unit(Unit::Usd).limit(10.0)]);
+    let e = env(vec![TestPool::new("pa", "claude_code").unit(Unit::Usd).limit(10.0)]);
     // History: a step on this pool costs about $2.
     for step in ["h1", "h2", "h3"] {
-        e.ledger.record_result("old-run", Some(step), "claude_code", None, &Outcome { cost_usd: 2.0, ..Default::default() }, Some("execute"), None);
+        e.quota.record_result("old-run", Some(step), "claude_code", None, &UsageOutcome { cost_usd: 2.0, ..Default::default() }, Some("execute"), None);
     }
     let w = worker("w", 1, 2.0, |_, _| None);
     let cp = CopyCheckpoints::new(&e.store);
@@ -362,7 +364,7 @@ async fn a_run_stops_at_a_step_boundary_when_the_pool_has_no_room_for_a_typical_
 
 #[tokio::test]
 async fn complexity_routes_high_steps_to_the_strongest_tier_and_low_to_the_cheapest() {
-    let e = env(vec![Pool::new("pa", "claude_code").limit(100_000.0), Pool::new("pb", "antigravity").limit(100_000.0)]);
+    let e = env(vec![TestPool::new("pa", "claude_code").limit(100_000.0), TestPool::new("pb", "antigravity").limit(100_000.0)]);
     let strong = worker("strong", 1, 0.0, |_, _| None);
     let cheap = worker("cheap", 1, 0.0, |_, _| None);
     let cp = CopyCheckpoints::new(&e.store);
@@ -566,7 +568,7 @@ async fn an_unprotected_step_keeps_partial_work_rather_than_claiming_a_rollback(
     }
     let e = env(two_pools(100_000.0));
     let a = worker("a", 1, 0.0, |_, _| None);
-    let ex = StepExecutor::new("run-t", &e.project, plan_of(1, "rollback_checkpoint", 2.0), vec![runnable(&a, "m", "claude_code", "anthropic")], &e.ledger, &NoSnapshots, Config::default());
+    let ex = StepExecutor::new("run-t", &e.project, plan_of(1, "rollback_checkpoint", 2.0), vec![runnable(&a, "m", "claude_code", "anthropic")], &e.db, &e.db, &e.db, &e.quota, &NoSnapshots, Config::default());
     let out: ExecResult = ex.run().await;
     assert_eq!(out.status, "completed");
     let step = ex.plan.lock().unwrap().steps[0].clone();
@@ -582,7 +584,7 @@ fn waves_take_disjoint_scopes_in_plan_order_up_to_the_limit() {
     let wave = form_wave(&steps, &HashSet::new(), 3);
     assert_eq!(wave.iter().map(|s| s.step_id.as_str()).collect::<Vec<_>>(), ["s1", "s3", "s4"], "s2 overlaps s1 and waits");
     assert_eq!(form_wave(&steps, &HashSet::new(), 1).len(), 1);
-    let _ = Outcome::default();
+    let _ = UsageOutcome::default();
 }
 
 #[tokio::test]
@@ -609,7 +611,7 @@ async fn the_fault_injection_scenario_also_holds_on_the_real_shadow_git_store() 
     let cands = vec![runnable(&a, "sonnet", "claude_code", "anthropic"), runnable(&b, "gemini", "antigravity", "google")];
     let events = e.events.clone();
     let cfg = Config { on_event: Some(Arc::new(move |ev| events.lock().unwrap().push(ev))), ..Default::default() };
-    let ex = StepExecutor::new("run-git", &e.project, plan_of(3, "rollback_checkpoint", 2.0), cands, &e.ledger, &git, cfg);
+    let ex = StepExecutor::new("run-git", &e.project, plan_of(3, "rollback_checkpoint", 2.0), cands, &e.db, &e.db, &e.db, &e.quota, &git, cfg);
     let out = ex.run().await;
     assert_eq!(out.status, "completed", "{}", out.reason);
     assert!(kinds(&e, "rollback").iter().all(|r| r["ok"] == true) && kinds(&e, "rollback").len() == 1);
@@ -632,7 +634,7 @@ async fn the_fault_injection_scenario_also_holds_on_the_real_shadow_git_store() 
     let b2 = worker("b", 10, 0.0, |_, _| None);
     let git2 = GitCheckpoints::new(cordata_checkpoints::Store::new(e2.store.parent().unwrap().join("shadow-home")));
     let cands = vec![runnable(&a2, "sonnet", "claude_code", "anthropic"), runnable(&b2, "gemini", "antigravity", "google")];
-    let ex = StepExecutor::new("run-git2", &e2.project, plan_of(1, "keep_partial", 2.0), cands, &e2.ledger, &git2, Config::default());
+    let ex = StepExecutor::new("run-git2", &e2.project, plan_of(1, "keep_partial", 2.0), cands, &e2.db, &e2.db, &e2.db, &e2.quota, &git2, Config::default());
     let out = ex.run().await;
     assert_eq!(out.status, "completed", "{}", out.reason);
     let packet = &out.handoffs[0];

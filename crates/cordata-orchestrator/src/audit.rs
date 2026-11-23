@@ -36,7 +36,7 @@ use crate::executor::Runnable;
 use crate::plan::{Plan, Step};
 use crate::scope;
 use crate::secrets;
-use crate::worker::{EventSink, TaskPacket, WorkerResult};
+use crate::worker::{EventSink, Role, TaskPacket, WorkerResult};
 
 pub const GUARD_REFUSE: f64 = 0.8;
 pub const MAX_OUTPUT: usize = 4000;
@@ -189,7 +189,7 @@ impl CommandGuard for ScreenedGuard<'_> {
 
 /// Asks `candidate` to screen `commands`. The result goes to the ledger like any worker call.
 pub async fn screen(goal: &str, commands: &[String], root: &str, candidate: &Runnable, run_id: &str, timeout_s: f64) -> (Screen, WorkerResult) {
-    let mut task = TaskPacket::new(&format!("{run_id}:screen:{}", crate::executor::unix_seconds()), "audit", &screen_prompt(goal, commands), root);
+    let mut task = TaskPacket::new(&format!("{run_id}:screen:{}", crate::executor::unix_seconds()), Role::Audit, &screen_prompt(goal, commands), root);
     task.timeout_s = timeout_s;
     task.model = candidate.candidate.model.clone();
     task.effort = candidate.candidate.effort.clone();
@@ -570,7 +570,7 @@ pub fn tier2_prompt(plan: &Plan, report: &AuditReport, diff: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 pub async fn tier2(plan: &Plan, mut report: AuditReport, root: &str, start_checkpoint: Option<&str>, candidate: &Runnable, run_id: &str, timeout_s: f64, checkpoints: &dyn Checkpoints) -> AuditReport {
     let diff = start_checkpoint.map(|id| checkpoints.diff_since(Path::new(root), id, None).0).unwrap_or_default();
-    let mut task = TaskPacket::new(&format!("{run_id}:audit:{}", crate::executor::unix_seconds()), "audit", &tier2_prompt(plan, &report, &diff), root);
+    let mut task = TaskPacket::new(&format!("{run_id}:audit:{}", crate::executor::unix_seconds()), Role::Audit, &tier2_prompt(plan, &report, &diff), root);
     task.timeout_s = timeout_s;
     task.model = candidate.candidate.model.clone();
     task.effort = candidate.candidate.effort.clone();

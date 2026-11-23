@@ -104,8 +104,8 @@ pub fn run_config(settings: &Settings) -> RunConfig {
     }
 }
 
-pub fn pools(settings: &Settings) -> Vec<cordata_ledger::Pool> {
-    cordata_ledger::pools_from_settings(setting(settings, "orchestrator.pools"))
+pub fn pools(settings: &Settings) -> Vec<cordata_quota::Pool> {
+    cordata_quota::pools_from_settings(setting(settings, "orchestrator.pools"))
 }
 
 /// The specs for `families` that this binary can run, in roster order.

@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cordata_ledger::Ledger;
+use harness_orchestra::HandoffStore;
+use harness_store::EventLog;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -136,8 +137,8 @@ pub fn build(b: Build) -> Result<HandoffPacket, UnknownReason> {
 }
 
 /// Persists the packet and a `handoff` event. Returns whether the packet row was written.
-pub fn save(ledger: &Ledger, packet: &HandoffPacket) -> bool {
-    if ledger.save_handoff(&packet.to_json()).is_err() {
+pub fn save(handoffs: &dyn HandoffStore, events: &dyn EventLog, packet: &HandoffPacket) -> bool {
+    if handoffs.save_handoff(&packet.to_json()).is_err() {
         return false;
     }
     let json = packet.to_json();
@@ -145,16 +146,16 @@ pub fn save(ledger: &Ledger, packet: &HandoffPacket) -> bool {
         .iter()
         .map(|k| ((*k).to_owned(), json[*k].clone()))
         .collect();
-    let _ = ledger.append_event("handoff", &Value::Object(summary), Some(&packet.session_id), Some("orchestrator"));
+    let _ = events.append("handoff", &Value::Object(summary));
     true
 }
 
-pub fn load(ledger: &Ledger, handoff_id: &str) -> Option<HandoffPacket> {
-    HandoffPacket::from_json(&ledger.load_handoff(handoff_id)?)
+pub fn load(handoffs: &dyn HandoffStore, handoff_id: &str) -> Option<HandoffPacket> {
+    HandoffPacket::from_json(&handoffs.load_handoff(handoff_id)?)
 }
 
-pub fn for_session(ledger: &Ledger, session_id: &str) -> Vec<HandoffPacket> {
-    ledger.handoffs_for_session(session_id).iter().filter_map(HandoffPacket::from_json).collect()
+pub fn for_session(handoffs: &dyn HandoffStore, session_id: &str) -> Vec<HandoffPacket> {
+    handoffs.handoffs_for_session(session_id).iter().filter_map(HandoffPacket::from_json).collect()
 }
 
 #[cfg(test)]
@@ -172,11 +173,11 @@ mod tests {
         assert!(!packet.to_json().to_string().contains(&secret), "every free-text field is scrubbed");
         assert!(packet.diff_patch.chars().count() < 31_000 && packet.diff_patch.contains("truncated"));
         let dir = tempfile::tempdir().unwrap();
-        let ledger = Ledger::open(&dir.path().join("s.db"), vec![]).unwrap();
-        assert!(save(&ledger, &packet));
-        assert_eq!(load(&ledger, &packet.handoff_id).unwrap(), packet);
-        assert_eq!(for_session(&ledger, "run-p"), vec![packet.clone()]);
-        assert_eq!(ledger.recent_events("handoff", 5)[0]["handoff_id"], packet.handoff_id.as_str());
+        let store = store_sqlite::SqliteStore::open(&dir.path().join("s.db")).unwrap();
+        assert!(save(&store, &store, &packet));
+        assert_eq!(load(&store, &packet.handoff_id).unwrap(), packet);
+        assert_eq!(for_session(&store, "run-p"), vec![packet.clone()]);
+        assert_eq!(store.recent_events("handoff", 5)[0]["handoff_id"], packet.handoff_id.as_str());
     }
 
     #[test]

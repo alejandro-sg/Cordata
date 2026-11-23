@@ -92,7 +92,7 @@ pub fn attach(run_id: &str) -> i32 {
     let mut pos = 0u64;
     let mut idle_after_stop = 0;
     loop {
-        let state = cordata_ledger::Ledger::open_default(Vec::new()).ok().and_then(|l| machine::load(&l, run_id)).map(|r| r.state);
+        let state = store_sqlite::SqliteStore::open_default().ok().and_then(|s| machine::load(&s, run_id)).map(|r| r.state);
         let Some(state) = state else {
             eprintln!("no run {run_id}");
             return 2;

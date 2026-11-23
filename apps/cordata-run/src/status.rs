@@ -1,9 +1,10 @@
 //! Where the orchestrator stands: read from `state.db`, no model call, no tokens. Each
 //! pool's headroom, the recent runs and the recent handoffs.
 
-use cordata_ledger::Ledger;
 use cordata_orchestrator::handoff::HandoffPacket;
 use cordata_orchestrator::machine;
+use cordata_quota::Ledger;
+use harness_orchestra::HandoffStore as _;
 use serde_json::{Value, json};
 
 use crate::local_time;
@@ -18,7 +19,7 @@ pub fn usage_totals(rows: &[Value]) -> Value {
 }
 
 pub fn status_data(ledger: &Ledger, limit: usize) -> Value {
-    let runs: Vec<Value> = machine::recent(ledger, limit)
+    let runs: Vec<Value> = machine::recent(ledger.store(), limit)
         .iter()
         .map(|r| {
             let usage = if r.usage.is_empty() { ledger.run_usage(&r.run_id) } else { r.usage.clone() };
@@ -31,6 +32,7 @@ pub fn status_data(ledger: &Ledger, limit: usize) -> Value {
         })
         .collect();
     let handoffs: Vec<Value> = ledger
+        .store()
         .recent_handoffs(limit)
         .iter()
         .filter_map(HandoffPacket::from_json)

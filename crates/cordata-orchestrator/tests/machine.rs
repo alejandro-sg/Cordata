@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use cordata_checkpoints::Store;
-use cordata_ledger::{Ledger, Pool};
 use cordata_orchestrator::audit::{AuditEnv, PatternGuard};
 use cordata_orchestrator::checkpoints::GitCheckpoints;
 use cordata_orchestrator::machine::{self, ControlRequest, Machine, Research, RunConfig, RunControls, StaticRoster, Synthesis, Verified, World};
-use cordata_orchestrator::testkit::{ScriptedWorker, runnable};
+use cordata_orchestrator::testkit::{PoolQuota, ScriptedWorker, TestPool, runnable};
 use cordata_orchestrator::worker::{TaskPacket, WorkerResult};
 use serde_json::{Value, json};
+use store_sqlite::SqliteStore;
 
 /// Answers the machine's calls by role / label. Queues let a test script successive verdicts.
 #[derive(Default)]
@@ -34,7 +34,8 @@ struct Rig {
     _dir: tempfile::TempDir,
     project: PathBuf,
     home: PathBuf,
-    ledger: Ledger,
+    store: SqliteStore,
+    quota: PoolQuota,
     checkpoints: GitCheckpoints,
     script: Arc<Mutex<Script>>,
     events: Arc<Mutex<Vec<Value>>>,
@@ -104,7 +105,8 @@ fn rig(script: Script) -> Rig {
     std::fs::create_dir_all(project.join("calc")).unwrap();
     std::fs::write(project.join("calc/base.txt"), "base\n").unwrap();
     let home = dir.path().join("home");
-    let ledger = Ledger::open(&dir.path().join("state.db"), vec![Pool::new("cc", "claude_code").limit(1_000_000.0), Pool::new("agy", "antigravity").limit(1_000_000.0)]).unwrap();
+    let store = SqliteStore::open(&dir.path().join("state.db")).unwrap();
+    let quota = PoolQuota::new(vec![TestPool::new("cc", "claude_code").limit(1_000_000.0), TestPool::new("agy", "antigravity").limit(1_000_000.0)]);
     let checkpoints = GitCheckpoints::new(Store::new(home.join("cp")));
     let script = Arc::new(Mutex::new(script));
     let project_real = std::fs::canonicalize(&project).unwrap();
@@ -117,7 +119,7 @@ fn rig(script: Script) -> Rig {
     roster.roles.insert("execute".into(), vec![a.clone()]);
     roster.roles.insert("harden".into(), vec![g.clone(), a.clone()]);
     roster.roles.insert("audit".into(), vec![g, a]);
-    Rig { project, home, ledger, checkpoints, script, events: Arc::default(), roster, _dir: dir }
+    Rig { project, home, store, quota, checkpoints, script, events: Arc::default(), roster, _dir: dir }
 }
 
 impl Rig {
@@ -125,7 +127,10 @@ impl Rig {
         let events = self.events.clone();
         World {
             roster: &mut self.roster,
-            ledger: &self.ledger,
+            runs: &self.store,
+            events: &self.store,
+            handoffs: &self.store,
+            quota: &self.quota,
             checkpoints: &self.checkpoints,
             audit_env: AuditEnv { checkpoints: &self.checkpoints, guard: &PatternGuard, environ: harness_security::env::vars() },
             research,
@@ -177,9 +182,9 @@ async fn the_happy_path_plans_executes_hardens_audits_and_records_everything() {
     assert!(record.start_checkpoint.is_some());
 
     // Persisted, loadable, resumable by id; artifacts written privately.
-    let loaded = machine::load(&r.ledger, "run-happy").unwrap();
+    let loaded = machine::load(&r.store, "run-happy").unwrap();
     assert_eq!((loaded.state.as_str(), loaded.goal.as_str()), ("done", "write the files"));
-    assert_eq!(machine::recent(&r.ledger, 5).len(), 1);
+    assert_eq!(machine::recent(&r.store, 5).len(), 1);
     let dir = machine::artifacts_dir(&r.home, "run-happy");
     let walk = std::fs::read_to_string(dir.join("walkthrough.md")).unwrap();
     assert!(walk.contains("**Outcome:** done") && walk.contains("[completed] **write a**") && walk.contains("deterministic checks: passed; reviewer verdict: accept"), "{walk}");
@@ -187,7 +192,7 @@ async fn the_happy_path_plans_executes_hardens_audits_and_records_everything() {
     assert!(!record.usage.is_empty() && record.usage.iter().any(|u| u["role"] == "execute"));
     let kinds: Vec<String> = r.events.lock().unwrap().iter().map(|e| e["kind"].as_str().unwrap().to_owned()).collect();
     assert!(kinds.contains(&"dispatch".to_owned()) && kinds.contains(&"usage".to_owned()) && kinds.contains(&"step_result".to_owned()), "{kinds:?}");
-    assert!(!r.ledger.recent_events("orchestrator", 50).is_empty());
+    assert!(!r.store.recent_events("orchestrator", 50).is_empty());
     // Rewards: every role that touched the change earned the verdict.
     let credited: Vec<&str> = r.roster.observed.iter().map(|o| o.0.as_str()).collect();
     for role in ["plan", "execute", "harden", "audit"] {

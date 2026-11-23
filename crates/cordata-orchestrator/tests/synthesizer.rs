@@ -5,16 +5,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use cordata_checkpoints::Store;
-use cordata_ledger::{Ledger, Pool};
 use cordata_orchestrator::audit::{AuditEnv, PatternGuard};
 use cordata_orchestrator::checkpoints::GitCheckpoints;
 use cordata_orchestrator::executor::{Config, StepExecutor};
 use cordata_orchestrator::machine::{Machine, RunConfig, StaticRoster, World};
 use cordata_orchestrator::plan::{self, Options};
 use cordata_orchestrator::synthesizer::{self, CowIsolation, FileSynthesis, check, create, harvest, sweep};
-use cordata_orchestrator::testkit::{ScriptedWorker, runnable};
+use cordata_orchestrator::testkit::{PoolQuota, ScriptedWorker, TestPool, runnable};
 use cordata_orchestrator::worker::WorkerResult;
 use serde_json::{Value, json};
+use store_sqlite::SqliteStore;
 
 fn write(root: &Path, rel: &str, text: &str) {
     let path = root.join(rel);
@@ -209,7 +209,8 @@ fn check_finds_the_drift_two_agents_writing_two_sides_of_an_interface_produce() 
 struct Rig {
     _dir: tempfile::TempDir,
     project: PathBuf,
-    ledger: Ledger,
+    store: SqliteStore,
+    quota: PoolQuota,
     checkpoints: GitCheckpoints,
     events: Arc<Mutex<Vec<Value>>>,
 }
@@ -217,9 +218,10 @@ struct Rig {
 fn rig() -> Rig {
     let (dir, project) = project();
     write(&project, "calc/base.txt", "base\n");
-    let ledger = Ledger::open(&dir.path().join("state.db"), vec![Pool::new("cc", "claude_code").limit(1_000_000.0)]).unwrap();
+    let store = SqliteStore::open(&dir.path().join("state.db")).unwrap();
+    let quota = PoolQuota::new(vec![TestPool::new("cc", "claude_code").limit(1_000_000.0)]);
     let checkpoints = GitCheckpoints::new(Store::new(dir.path().join("cp")));
-    Rig { _dir: dir, project, ledger, checkpoints, events: Arc::default() }
+    Rig { _dir: dir, project, store, quota, checkpoints, events: Arc::default() }
 }
 
 fn step_draft(files: &[&str], deps: &[(&str, &[&str])]) -> Value {
@@ -258,7 +260,7 @@ async fn parallel_steps_run_in_their_own_sandboxes_and_are_harvested_into_the_pr
     let plan = plan::from_draft(&step_draft(&["a.txt", "b.txt", "c.txt"], &[("s3", &["s1", "s2"])]), "/x", Options::default(), None).unwrap();
     let sink = r.events.clone();
     let cfg = Config { isolation: Some(Arc::new(CowIsolation::default())), on_event: Some(Arc::new(move |e| sink.lock().unwrap().push(e))), ..Default::default() };
-    let ex = StepExecutor::new("run-iso", &r.project, plan, vec![runnable(&worker, "m", "claude_code", "anthropic")], &r.ledger, &r.checkpoints, cfg);
+    let ex = StepExecutor::new("run-iso", &r.project, plan, vec![runnable(&worker, "m", "claude_code", "anthropic")], &r.store, &r.store, &r.store, &r.quota, &r.checkpoints, cfg);
     let out = ex.run().await;
     assert_eq!(out.status, "completed", "{}", out.reason);
     assert_eq!(read(&r.project, "calc/a.txt").unwrap(), "ok s1");
@@ -301,7 +303,7 @@ async fn a_harvest_conflict_fails_the_attempt_and_the_retry_builds_on_what_chang
     write(&r.project, "calc/a.txt", "start");
     let plan = plan::from_draft(&step_draft(&["a.txt", "b.txt", "c.txt"], &[("s3", &["s1", "s2"])]), "/x", Options::default(), None).unwrap();
     let cfg = Config { isolation: Some(Arc::new(CowIsolation::default())), ..Default::default() };
-    let ex = StepExecutor::new("run-conflict", &r.project, plan, vec![runnable(&worker, "m", "claude_code", "anthropic")], &r.ledger, &r.checkpoints, cfg);
+    let ex = StepExecutor::new("run-conflict", &r.project, plan, vec![runnable(&worker, "m", "claude_code", "anthropic")], &r.store, &r.store, &r.store, &r.quota, &r.checkpoints, cfg);
     let out = ex.run().await;
     assert_eq!(out.status, "completed", "{}", out.reason);
     assert_eq!(out.conflicts, ["calc/a.txt"], "the first attempt hit the person's edit and was not allowed to overwrite it");
@@ -334,7 +336,7 @@ async fn too_large_a_project_runs_the_wave_shared_instead_of_failing() {
     plan.steps[2].file_scope = vec!["calc/c.txt".into()];
     plan.steps[2].depends_on = vec!["s1".into()];
     let cfg = Config { isolation: Some(Arc::new(CowIsolation::default().max_files(0))), ..Default::default() };
-    let ex = StepExecutor::new("run-big", &r.project, plan, vec![runnable(&worker, "m", "claude_code", "anthropic")], &r.ledger, &r.checkpoints, cfg);
+    let ex = StepExecutor::new("run-big", &r.project, plan, vec![runnable(&worker, "m", "claude_code", "anthropic")], &r.store, &r.store, &r.store, &r.quota, &r.checkpoints, cfg);
     let out = ex.run().await;
     assert_eq!(out.status, "completed", "{}", out.reason);
     let project_s = r.project.to_string_lossy().into_owned();
@@ -394,7 +396,10 @@ async fn the_machine_synthesizes_a_parallel_wave_and_runs_a_fix_pass_for_drift()
     let events = r.events.clone();
     let world = World {
         roster: &mut roster,
-        ledger: &r.ledger,
+        runs: &r.store,
+        events: &r.store,
+        handoffs: &r.store,
+        quota: &r.quota,
         checkpoints: &r.checkpoints,
         audit_env: AuditEnv { checkpoints: &r.checkpoints, guard: &PatternGuard, environ: harness_security::env::vars() },
         research: None,

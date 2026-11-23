@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use cordata_bus::{Bus, mcp};
-use cordata_orchestrator::worker::{EventSink, TaskPacket, Worker, WorkerEvent};
+use cordata_orchestrator::worker::{EventSink, Role, TaskPacket, Worker, WorkerEvent};
 use cordata_orchestrator::workers::claude;
 use cordata_orchestrator::workers::cli::Seatbelt;
 use cordata_orchestrator::workers::vault::Egress;
@@ -54,7 +54,7 @@ async fn a_real_claude_code_worker_talks_through_the_bus() {
     let said = call(&peer, "post", json!({"topic": "run", "kind": "finding", "body": "the service listens on port 8080"})).await;
     assert_eq!(said["ok"], true, "{said}");
 
-    let mut task = TaskPacket::new("live:s1:1", "execute", "", &project.path().to_string_lossy());
+    let mut task = TaskPacket::new("live:s1:1", Role::Execute, "", &project.path().to_string_lossy());
     task.file_scope = vec!["notes.txt".into()];
     task.timeout_s = 240.0;
     task.model = Some("haiku".into());
@@ -65,7 +65,7 @@ async fn a_real_claude_code_worker_talks_through_the_bus() {
 4) reply with exactly the body of the message from step s0."
         .into();
     let grant = bus.grant("s1", "execute", "claude:haiku", &task.file_scope).unwrap();
-    task.bus = Some(grant.clone());
+    task.extensions.insert(grant.clone());
 
     let worker = claude::worker(Arc::new(Direct)).environ(environ).seatbelt(Seatbelt::Auto);
     let seen = Arc::new(Mutex::new(Vec::<WorkerEvent>::new()));
@@ -115,7 +115,7 @@ async fn a_real_antigravity_worker_communicates_via_the_bus() {
     let said = call(&peer, "post", json!({"topic": "run", "kind": "finding", "body": "the service listens on port 8080"})).await;
     assert_eq!(said["ok"], true, "{said}");
 
-    let mut task = TaskPacket::new("live:s1:1", "execute", "", &project.path().to_string_lossy());
+    let mut task = TaskPacket::new("live:s1:1", Role::Execute, "", &project.path().to_string_lossy());
     task.file_scope = vec!["notes.txt".into()];
     task.timeout_s = 240.0;
     task.model = Some("gemini-3.8-flash-low".into());

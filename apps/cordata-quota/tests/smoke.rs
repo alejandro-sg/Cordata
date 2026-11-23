@@ -1,11 +1,11 @@
-//! The Python smoke test's ledger scenario, step for step.
+//! Quota pool, rolling-window, headroom, and envelope scenarios (ported from `cordata-ledger`).
 
 use std::sync::{Arc, Mutex};
 
-use cordata_ledger::{Allowance, Headroom, Ledger, Outcome, Pool, UsageRow, Unit, pools_from_settings};
+use cordata_quota::{Allowance, Headroom, Ledger, Outcome, Pool, Unit, UsageRow, pools_from_settings};
 use serde_json::json;
 
-fn clock() -> (Arc<Mutex<f64>>, impl Fn() -> f64 + Send + 'static) {
+fn clock() -> (Arc<Mutex<f64>>, impl Fn() -> f64 + Send + Sync + 'static) {
     let now = Arc::new(Mutex::new(1_800_000_000.0));
     let handle = now.clone();
     (now, move || *handle.lock().unwrap())
@@ -140,10 +140,8 @@ fn headroom_compares_what_is_left_with_what_a_step_usually_takes() {
     let (now, read) = clock();
     let l = Ledger::open(&dir.path().join("state.db"), vec![Pool::new("cc", "claude_code").unit(Unit::Usd).limit(10.0)]).unwrap().with_clock(read);
     let pool = l.pool_for("claude_code", None);
-    // No history: no guess, so nothing is held back.
     assert_eq!(l.typical_step(&pool), None);
     assert_eq!(l.headroom("claude_code", None), Headroom::Fits);
-    // Old steps (long out of the window) still teach what a step costs; two attempts at one step are one step.
     for (step, usd) in [("a", 0.5), ("b", 1.0), ("c", 1.5), ("d", 2.0)] {
         l.record_result("old-run", Some(step), "claude_code", None, &spend(usd), Some("execute"), None);
     }
@@ -152,7 +150,6 @@ fn headroom_compares_what_is_left_with_what_a_step_usually_takes() {
     assert_eq!(l.typical_step(&pool), Some(1.5), "p75 of 0.75, 1.0, 1.5, 2.0");
     *now.lock().unwrap() += 10.0 * 3600.0;
     l.record_result("run", Some("x"), "claude_code", None, &spend(8.2), Some("execute"), None);
-    // 9.5 hard line - 8.2 = 1.3 left; with this step a sample too, a step takes ~2.0 (p75): stop before the next.
     match l.headroom("claude_code", None) {
         Headroom::Short { pool_id, left, typical, resets_at, .. } => {
             assert_eq!(pool_id, "cc");
@@ -174,7 +171,7 @@ fn a_pool_list_that_leaves_out_claude_code_keeps_its_default_cap() {
     let l = Ledger::open(&dir.path().join("c.db"), bad).unwrap();
     assert_eq!(l.pool_for("claude_code", Some("opus")).window_limit, Some(20.0), "a pool whose regex does not compile is dropped");
     let raw = json!([{"pool_id": "typo", "family": "claude_code", "model_regex": "(", "unit": "usd"}]);
-    assert_eq!(cordata_ledger::bad_pool_regexes(Some(&raw)), ["typo (model_regex `(`)"]);
+    assert_eq!(cordata_quota::bad_pool_regexes(Some(&raw)), ["typo (model_regex `(`)"]);
     let l = Ledger::open(&dir.path().join("b.db"), vec![Pool::new("mine", "ollama").model(r".*:local").unit(Unit::Requests)]).unwrap();
     assert_eq!((l.pool_for("ollama", Some("kimi-k3")).pool_id.as_str(), l.pool_for("ollama", Some("x:local")).pool_id.as_str()), ("ollama_cloud", "mine"));
 }
@@ -198,8 +195,9 @@ fn spend_the_database_refuses_still_counts() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("state.db");
     let l = Ledger::open(&db, vec![Pool::new("cc", "claude_code").unit(Unit::Usd).limit(10.0)]).unwrap();
-    let other = rusqlite::Connection::open(&db).unwrap();
-    other.execute_batch("CREATE TRIGGER refuse BEFORE INSERT ON quota_usage BEGIN SELECT RAISE(ABORT, 'disk says no'); END;").unwrap();
+    l.store().with_conn(|other| {
+        other.execute_batch("CREATE TRIGGER refuse BEFORE INSERT ON quota_usage BEGIN SELECT RAISE(ABORT, 'disk says no'); END;").unwrap();
+    });
     l.record_result("run-x", Some("a"), "claude_code", None, &spend(4.0), Some("execute"), None);
     let env = l.envelope("run-x", Some(5.0), None);
     assert!((env.spent_usd - 4.0).abs() < 1e-9 && !env.exhausted, "{env:?}");

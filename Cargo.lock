@@ -1360,30 +1360,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "cordata-ledger"
-version = "0.5.0"
-dependencies = [
- "harness-security",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "cordata-orchestrator"
 version = "0.5.0"
 dependencies = [
  "cordata-bus",
  "cordata-checkpoints",
  "cordata-guard",
- "cordata-ledger",
  "cordata-repomap",
  "futures",
+ "harness-orchestra",
  "harness-protocol",
  "harness-security",
+ "harness-store",
  "jsonschema",
  "libc",
  "regex",
@@ -1392,12 +1380,28 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "sha1",
+ "store-sqlite",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "toml 0.8.23",
  "tree-sitter",
  "tree-sitter-python 0.25.0",
+]
+
+[[package]]
+name = "cordata-quota"
+version = "0.5.0"
+dependencies = [
+ "harness-orchestra",
+ "harness-store",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "store-sqlite",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1424,14 +1428,17 @@ dependencies = [
  "clap",
  "cordata-checkpoints",
  "cordata-doctor",
- "cordata-ledger",
  "cordata-orchestrator",
+ "cordata-quota",
+ "harness-orchestra",
  "harness-protocol",
  "harness-security",
+ "harness-store",
  "libc",
  "serde",
  "serde_json",
  "sha1",
+ "store-sqlite",
  "tempfile",
  "tokio",
 ]
@@ -3640,6 +3647,20 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "harness-orchestra"
+version = "0.5.0"
+dependencies = [
+ "futures",
+ "harness-protocol",
+ "harness-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -7870,6 +7891,19 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "store-sqlite"
+version = "0.5.0"
+dependencies = [
+ "harness-orchestra",
+ "harness-security",
+ "harness-store",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "str_indices"
