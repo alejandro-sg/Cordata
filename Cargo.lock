@@ -7411,6 +7411,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sandbox-linux"
+version = "0.5.0"
+dependencies = [
+ "harness-sandbox",
+ "harness-security",
+ "libc",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "sandbox-seatbelt"
 version = "0.5.0"
 dependencies = [

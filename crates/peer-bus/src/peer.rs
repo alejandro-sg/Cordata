@@ -1,9 +1,10 @@
-//! Who is on the other end of a unix socket: the same user (`getpeereid`), and which process (`LOCAL_PEERPID`), so
-//! the bus can insist the caller descends from the worker its token was issued to.
+//! Who is on the other end of a unix socket:
+//! * macOS: `getpeereid` + `LOCAL_PEERPID` + `proc_pidinfo`
+//! * Linux: `SO_PEERCRED` (`getsockopt` -> `libc::ucred`) + `/proc/<pid>/stat` parent lookup
+//! * Other OSes: fail closed (`Unsupported`)
 //!
-//! [`LocalPeerAuth`] is `harness_sandbox::PeerAuth` for macOS. Elsewhere it answers `Unsupported`, so the bus compiles
-//! and refuses every caller until the Linux `SO_PEERCRED` implementation lands (harness RFC M2b gates the call, B13;
-//! R0a adds Linux).
+//! [`LocalPeerAuth`] implements `harness_sandbox::PeerAuth` so the bus can verify the caller is the same user and
+//! descends from the worker process its token was issued to (harness RFC M2b/M6d/R0a).
 
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream as StdStream;
@@ -25,10 +26,40 @@ impl PeerAuth for LocalPeerAuth {
         Ok(PeerId { uid, pid: peer_pid(&socket) })
     }
 
-    #[cfg(not(target_os = "macos"))]
-    fn peer(&self, _socket: std::os::fd::BorrowedFd<'_>) -> std::io::Result<PeerId> {
-        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "peer credentials are macOS-only until R0a"))
+    #[cfg(target_os = "linux")]
+    fn peer(&self, socket: std::os::fd::BorrowedFd<'_>) -> std::io::Result<PeerId> {
+        let cred = peer_ucred(socket.as_raw_fd())?;
+        let pid = (cred.pid > 0).then_some(cred.pid as u32);
+        Ok(PeerId { uid: cred.uid, pid })
     }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    fn peer(&self, _socket: std::os::fd::BorrowedFd<'_>) -> std::io::Result<PeerId> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "peer credentials are only implemented on macOS and Linux",
+        ))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn peer_ucred(fd: std::os::fd::RawFd) -> std::io::Result<libc::ucred> {
+    let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: SO_PEERCRED writes one `libc::ucred` into `cred`; `len` gives its buffer capacity.
+    let rc = unsafe {
+        libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, (&mut cred as *mut libc::ucred).cast(), &mut len)
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if len as usize != std::mem::size_of::<libc::ucred>() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "SO_PEERCRED returned unexpected credential size",
+        ));
+    }
+    Ok(cred)
 }
 
 /// The peer runs as this process's user. A socket's file mode is advisory on macOS; the credentials are not.
@@ -47,7 +78,12 @@ pub fn peer_pid(fd: &impl AsRawFd) -> Option<u32> {
     (rc == 0 && pid > 0).then_some(pid as u32)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub fn peer_pid(fd: &impl AsRawFd) -> Option<u32> {
+    peer_ucred(fd.as_raw_fd()).ok().and_then(|c| (c.pid > 0).then_some(c.pid as u32))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn peer_pid(_fd: &impl AsRawFd) -> Option<u32> {
     None
 }
@@ -62,9 +98,24 @@ fn parent(pid: u32) -> Option<u32> {
     (got == size && info.pbi_ppid > 0).then_some(info.pbi_ppid)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn parent(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_proc_stat_ppid(&stat)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn parent(_pid: u32) -> Option<u32> {
     None
+}
+
+/// Parses `ppid` from Linux `/proc/<pid>/stat`, handling spaces and parentheses inside `(comm)`.
+pub fn parse_proc_stat_ppid(stat: &str) -> Option<u32> {
+    let rparen = stat.rfind(')')?;
+    let rest = stat.get(rparen + 1..)?.trim_start();
+    // Fields after `(comm)`: state (0), ppid (1), ...
+    let ppid: u32 = rest.split_whitespace().nth(1)?.parse().ok()?;
+    (ppid > 0).then_some(ppid)
 }
 
 /// `pid` is `root` or one of its descendants (the MCP server a worker's CLI started, a tool it ran).
@@ -102,12 +153,19 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn a_socket_pair_reports_this_user_and_process() {
         let (a, _b) = StdStream::pair().unwrap();
         assert!(same_user(&a));
-        if cfg!(target_os = "macos") {
-            assert_eq!(std_peer_pid(&a), Some(std::process::id()));
-        }
+        assert_eq!(std_peer_pid(&a), Some(std::process::id()));
+        let peer = LocalPeerAuth.peer(a.as_fd()).unwrap();
+        assert_eq!(peer.pid, Some(std::process::id()));
+    }
+
+    #[test]
+    fn parses_linux_proc_stat_ppid_with_parens_and_spaces() {
+        let stat = "1234 (my (weird) proc) S 567 1234 567 0 -1 4194304 0 0 0 0";
+        assert_eq!(parse_proc_stat_ppid(stat), Some(567));
+        assert_eq!(parse_proc_stat_ppid("1 (systemd) S 0 1 1"), None);
     }
 }

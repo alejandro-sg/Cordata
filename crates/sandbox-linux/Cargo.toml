@@ -1,0 +1,20 @@
+[package]
+name = "sandbox-linux"
+description = "The Linux bubblewrap + seccomp + best-effort Landlock + cgroup/netns backend of the Cordata harness (harness RFC R0a)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+harness-sandbox = { path = "../harness-sandbox" }
+harness-security = { path = "../harness-security" }
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

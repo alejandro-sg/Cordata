@@ -38,17 +38,38 @@ fn digest(path: &Path) -> Option<String> {
     Some(Sha1::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Copies one file, copy-on-write via `clonefile(2)` when the filesystem can. `true` when it was a clone.
-pub fn copy_file(src: &Path, dst: &Path, use_clonefile: bool) -> std::io::Result<bool> {
+/// Copies one file, copy-on-write via `clonefile(2)` (macOS) or `ioctl(FICLONE)` (Linux XFS/btrfs) when enabled.
+/// Returns `true` when the copy used CoW cloning, `false` when it fell back to byte copying.
+pub fn copy_file(src: &Path, dst: &Path, use_cow: bool) -> std::io::Result<bool> {
     #[cfg(target_os = "macos")]
-    if use_clonefile {
+    if use_cow {
         let (s, d) = (CString::new(src.as_os_str().as_bytes())?, CString::new(dst.as_os_str().as_bytes())?);
         // SAFETY: both pointers are valid NUL-terminated strings for the call; CLONE_NOFOLLOW (1) never follows a symlink.
         if unsafe { libc::clonefile(s.as_ptr(), d.as_ptr(), 1) } == 0 {
             return Ok(true);
         }
     }
-    let _ = (use_clonefile, CString::new(""), OsStrExt::as_bytes(src.as_os_str()));
+    #[cfg(target_os = "linux")]
+    if use_cow {
+        use std::os::fd::AsRawFd;
+        // Linux `<linux/fs.h>`: `_IOW(0x94, 9, int)` = `0x40049409`.
+        const FICLONE: libc::Ioctl = 0x4004_9409u32 as libc::Ioctl;
+        if let (Ok(src_file), Ok(dst_file)) = (
+            std::fs::File::open(src),
+            std::fs::OpenOptions::new().write(true).create_new(true).open(dst),
+        ) {
+            // SAFETY: FICLONE takes `src_fd` by value; both descriptors are open regular files.
+            if unsafe { libc::ioctl(dst_file.as_raw_fd(), FICLONE, src_file.as_raw_fd()) } == 0 {
+                if let Ok(meta) = src_file.metadata() {
+                    let _ = std::fs::set_permissions(dst, meta.permissions());
+                }
+                return Ok(true);
+            }
+            drop(dst_file);
+            let _ = std::fs::remove_file(dst);
+        }
+    }
+    let _ = (use_cow, CString::new(""), OsStrExt::as_bytes(src.as_os_str()));
     std::fs::copy(src, dst)?;
     Ok(false)
 }
@@ -65,6 +86,184 @@ impl CowCopy for ClonefileCopy {
     fn clone_tree(&self, src: &Path, dst: &Path) -> std::io::Result<()> {
         copy_tree_with(src, dst, cfg!(target_os = "macos"), MAX_FILES).map(|_| ())
     }
+}
+
+/// Linux `ioctl(FICLONE)` [`CowCopy`] backend (XFS with `reflink=1`, btrfs), falling back per-file to plain copies.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FicloneCopy;
+
+impl CowCopy for FicloneCopy {
+    fn backend(&self) -> CowBackend {
+        if cfg!(target_os = "linux") { CowBackend::Ficlone } else { CowBackend::Copy }
+    }
+
+    fn clone_tree(&self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        copy_tree_with(src, dst, cfg!(target_os = "linux"), MAX_FILES).map(|_| ())
+    }
+}
+
+/// `git worktree add` [`CowCopy`] backend: shares tracked `HEAD` objects without copying them, then overlays
+/// dirty/untracked files and links dependency directories. Falls back to [`copy_tree_with`] outside git repos.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct GitWorktreeCopy;
+
+impl CowCopy for GitWorktreeCopy {
+    fn backend(&self) -> CowBackend {
+        CowBackend::GitWorktree
+    }
+
+    fn clone_tree(&self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        if is_git_repo_with_head(src) {
+            clone_via_git_worktree(src, dst)
+        } else {
+            copy_tree_with(src, dst, cfg!(target_os = "linux") || cfg!(target_os = "macos"), MAX_FILES).map(|_| ())
+        }
+    }
+}
+
+/// Probes whether `ioctl(FICLONE)` succeeds in `dir` (Linux XFS/btrfs only).
+pub fn ficlone_supported(dir: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        const FICLONE: libc::Ioctl = 0x4004_9409u32 as libc::Ioctl;
+        let nonce = format!(".cordata-ficlone-probe-{}", std::process::id());
+        let src = dir.join(format!("{nonce}.src"));
+        let dst = dir.join(format!("{nonce}.dst"));
+        let ok = (|| -> Option<bool> {
+            std::fs::write(&src, b"probe").ok()?;
+            let src_file = std::fs::File::open(&src).ok()?;
+            let dst_file = std::fs::OpenOptions::new().write(true).create_new(true).open(&dst).ok()?;
+            // SAFETY: valid open file descriptors for FICLONE capability probe.
+            Some(unsafe { libc::ioctl(dst_file.as_raw_fd(), FICLONE, src_file.as_raw_fd()) } == 0)
+        })()
+        .unwrap_or(false);
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_file(&dst);
+        ok
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = dir;
+        false
+    }
+}
+
+/// Probes the project filesystem and returns the best [`CowCopy`] backend for this host.
+pub fn probe_cow_copy(project: &Path) -> Arc<dyn CowCopy> {
+    if cfg!(target_os = "macos") {
+        Arc::new(ClonefileCopy)
+    } else if cfg!(target_os = "linux") {
+        if ficlone_supported(project) {
+            Arc::new(FicloneCopy)
+        } else if is_git_repo_with_head(project) {
+            Arc::new(GitWorktreeCopy)
+        } else {
+            Arc::new(PlainCopy)
+        }
+    } else {
+        Arc::new(PlainCopy)
+    }
+}
+
+fn is_git_repo_with_head(dir: &Path) -> bool {
+    let Ok(top) = std::process::Command::new("git").args(["-C"]).arg(dir).args(["rev-parse", "--show-toplevel"]).output() else {
+        return false;
+    };
+    if !top.status.success() {
+        return false;
+    }
+    let head = std::process::Command::new("git").args(["-C"]).arg(dir).args(["rev-parse", "--verify", "HEAD"]).output();
+    let Ok(head) = head else { return false };
+    if !head.status.success() {
+        return false;
+    }
+    let top_path = PathBuf::from(String::from_utf8_lossy(&top.stdout).trim());
+    std::fs::canonicalize(&top_path).ok() == std::fs::canonicalize(dir).ok()
+}
+
+fn clone_via_git_worktree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    // `create_with_copy` creates `dst` before calling `clone_tree`; remove it if empty so `git worktree add` succeeds.
+    if dst.exists() {
+        let _ = std::fs::remove_dir(dst);
+    }
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(src)
+        .args(["worktree", "add", "--detach"])
+        .arg(dst)
+        .arg("HEAD")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output()?;
+    if !status.status.success() {
+        return Err(std::io::Error::other(format!(
+            "git worktree add failed: {}",
+            String::from_utf8_lossy(&status.stderr).trim()
+        )));
+    }
+
+    // Overlay working-tree changes (dirty tracked files, deleted tracked files, untracked files).
+    let diff = std::process::Command::new("git")
+        .arg("-C")
+        .arg(src)
+        .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+        .output()?;
+    if !diff.status.success() {
+        return Err(std::io::Error::other("git status failed during worktree sync"));
+    }
+    let mut entries = diff.stdout.split(|b| *b == 0).filter(|e| !e.is_empty());
+    while let Some(entry) = entries.next() {
+        if entry.len() < 4 {
+            continue;
+        }
+        let code = &entry[..2];
+        let rel = String::from_utf8_lossy(&entry[3..]).into_owned();
+        if code[0] == b'R' || code[0] == b'C' {
+            // Rename/copy emits the source path as the next NUL-separated record.
+            if let Some(old_raw) = entries.next()
+                && code[0] == b'R'
+            {
+                let old_rel = String::from_utf8_lossy(old_raw).into_owned();
+                let _ = std::fs::remove_file(dst.join(old_rel));
+            }
+        }
+        if SKIP.iter().any(|s| rel == *s || rel.starts_with(&format!("{s}/"))) {
+            continue;
+        }
+        let src_path = src.join(&rel);
+        let dst_path = dst.join(&rel);
+        if code == b" D" || code == b"D " || code == b"DD" {
+            let _ = std::fs::remove_file(&dst_path);
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&src_path) else {
+            let _ = std::fs::remove_file(&dst_path);
+            continue;
+        };
+        if let Some(parent) = dst_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if meta.file_type().is_symlink() {
+            let _ = std::fs::remove_file(&dst_path);
+            if let Ok(target) = std::fs::read_link(&src_path) {
+                let _ = std::os::unix::fs::symlink(target, &dst_path);
+            }
+        } else if meta.is_file() {
+            let _ = std::fs::remove_file(&dst_path);
+            let _ = copy_file(&src_path, &dst_path, cfg!(target_os = "linux") || cfg!(target_os = "macos"));
+        }
+    }
+
+    // Symlink top-level dependency directories if absent in the worktree (matches `copy_tree_with`).
+    for dep in DEPENDENCY_DIRS {
+        let src_dep = src.join(dep);
+        let dst_dep = dst.join(dep);
+        if src_dep.exists() && !dst_dep.exists() {
+            let _ = std::os::unix::fs::symlink(src_dep, dst_dep);
+        }
+    }
+    Ok(())
 }
 
 /// Plain byte-copy [`CowCopy`] backend.
@@ -419,5 +618,60 @@ mod tests {
         assert_eq!(PlainCopy.backend(), CowBackend::Copy);
         PlainCopy.clone_tree(&src, &plain_dst).unwrap();
         assert_eq!(std::fs::read_to_string(plain_dst.join("a.txt")).unwrap(), "hello");
+
+        let ficlone_dst = dir.path().join("ficlone");
+        let ficlone = FicloneCopy;
+        #[cfg(target_os = "linux")]
+        assert_eq!(ficlone.backend(), CowBackend::Ficlone);
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(ficlone.backend(), CowBackend::Copy);
+        ficlone.clone_tree(&src, &ficlone_dst).unwrap();
+        assert_eq!(std::fs::read_to_string(ficlone_dst.join("a.txt")).unwrap(), "hello");
+    }
+
+    #[test]
+    fn git_worktree_copy_clones_tracked_dirty_untracked_and_deletions() {
+        if std::process::Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("repo");
+        std::fs::create_dir_all(&src).unwrap();
+        let run_git = |args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(&src).args(args).output().unwrap();
+            assert!(out.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
+        };
+        run_git(&["init", "-q"]);
+        run_git(&["config", "user.name", "Test"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+        std::fs::write(src.join("keep.txt"), "v1\n").unwrap();
+        std::fs::write(src.join("edit.txt"), "v1\n").unwrap();
+        std::fs::write(src.join("gone.txt"), "v1\n").unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-qm", "init"]);
+
+        // Make dirty edit, deletion, and untracked file.
+        std::fs::write(src.join("edit.txt"), "v2-dirty\n").unwrap();
+        std::fs::remove_file(src.join("gone.txt")).unwrap();
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("sub/new.txt"), "untracked\n").unwrap();
+
+        let dst = dir.path().join("wt");
+        std::fs::create_dir_all(&dst).unwrap();
+        assert_eq!(GitWorktreeCopy.backend(), CowBackend::GitWorktree);
+        GitWorktreeCopy.clone_tree(&src, &dst).unwrap();
+
+        assert_eq!(std::fs::read_to_string(dst.join("keep.txt")).unwrap(), "v1\n");
+        assert_eq!(std::fs::read_to_string(dst.join("edit.txt")).unwrap(), "v2-dirty\n");
+        assert!(!dst.join("gone.txt").exists());
+        assert_eq!(std::fs::read_to_string(dst.join("sub/new.txt")).unwrap(), "untracked\n");
+
+        // Non-git folder falls back cleanly.
+        let plain_src = dir.path().join("plain_src");
+        let plain_dst = dir.path().join("plain_dst");
+        std::fs::create_dir_all(&plain_src).unwrap();
+        std::fs::write(plain_src.join("f.txt"), "ok").unwrap();
+        GitWorktreeCopy.clone_tree(&plain_src, &plain_dst).unwrap();
+        assert_eq!(std::fs::read_to_string(plain_dst.join("f.txt")).unwrap(), "ok");
     }
 }
