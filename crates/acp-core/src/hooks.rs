@@ -13,68 +13,8 @@
 //! - `PostToolUse`: Evaluated after tool execution. Can `Allow`, `Block { reason }`, or `Feedback { note }`.
 
 use std::path::{Path, PathBuf};
-use serde::{Deserialize, Serialize};
 
-/// Decision returned by a lifecycle hook.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(tag = "decision", rename_all = "lowercase")]
-pub enum HookDecision {
-    #[default]
-    Allow,
-    Block {
-        #[serde(default)]
-        reason: String,
-    },
-    Feedback {
-        #[serde(default)]
-        reason: String,
-    },
-}
-
-/// A hook action to execute.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum HookAction {
-    /// Execute an external command. Tool call JSON is passed on stdin; exit code and stdout determine decision.
-    Command {
-        command: String,
-        #[serde(default)]
-        timeout_secs: Option<u64>,
-    },
-    /// Built-in native check: verify that test assertions or required checks are not stripped.
-    CheckAssertions,
-    /// Built-in native check: verify syntax of written files (JSON, TOML, Rust).
-    CheckSyntax,
-}
-
-/// A rule binding a tool matcher to one or more hook actions.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HookRule {
-    /// Tool name to match, or `"*"` to match all tools.
-    #[serde(default = "default_matcher")]
-    pub matcher: String,
-    #[serde(default)]
-    pub hooks: Vec<HookAction>,
-}
-
-fn default_matcher() -> String {
-    "*".to_string()
-}
-
-/// File schema for `.cordata/hooks.json`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct HooksConfig {
-    #[serde(default)]
-    pub hooks: HooksMap,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct HooksMap {
-    #[serde(rename = "PreToolUse", default)]
-    pub pre_tool_use: Vec<HookRule>,
-    #[serde(rename = "PostToolUse", default)]
-    pub post_tool_use: Vec<HookRule>,
-}
+pub use harness_security::policy::hooks::{HookAction, HookDecision, HookRule, HooksConfig, HooksMap, matches_matcher, project_approval};
 
 /// Active registry that loads and evaluates lifecycle hooks.
 #[derive(Debug, Clone, Default)]
@@ -241,33 +181,6 @@ impl HooksRegistry {
     }
 }
 
-/// The `mcp.approved` entry that lets a project's hooks run: `<folder>|.cordata/hooks.json|sha256:<digest>`. The digest
-/// covers the file and every project file its commands name (`./scripts/check.sh`), so editing a called script also
-/// needs a new approval.
-pub fn project_approval(cwd: &Path, content: &str, config: &HooksConfig) -> String {
-    use sha2::{Digest as _, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(content.as_bytes());
-    let rules = config.hooks.pre_tool_use.iter().chain(&config.hooks.post_tool_use);
-    let commands = rules.flat_map(|r| &r.hooks).filter_map(|h| if let HookAction::Command { command, .. } = h { Some(command) } else { None });
-    for word in commands.flat_map(|c| c.split_whitespace()).map(|w| w.trim_matches(['\'', '"'])) {
-        let path = cwd.join(word);
-        // Regular files only (never a FIFO or device), and not huge.
-        if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 4 * 1024 * 1024)
-            && let Ok(bytes) = std::fs::read(&path)
-        {
-            hasher.update(word.as_bytes());
-            hasher.update(Sha256::digest(&bytes));
-        }
-    }
-    let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    let folder = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    format!("{}|.cordata/hooks.json|sha256:{hex}", folder.display())
-}
-
-fn matches_matcher(matcher: &str, tool_name: &str) -> bool {
-    matcher == "*" || matcher.eq_ignore_ascii_case(tool_name)
-}
 
 /// A hook gets this long when it names no `timeout_secs`; then it is killed and the call is blocked.
 const DEFAULT_HOOK_TIMEOUT_SECS: u64 = 30;

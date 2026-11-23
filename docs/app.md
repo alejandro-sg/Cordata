@@ -73,6 +73,8 @@ There is no thread list or transcript here; `⌘1` goes back to them, and clicki
   behavior under its name (its tooltip too), and an Approve and build button where a held run has Resume. The menu bar
   item offers the same. Nothing is built until you press it.
 - **The rail** holds what needs you (the exact command and Allow or Reject; a high-risk call says to open the thread),
+  and a run step that is blocked with the command that answers it (there is no Allow for a run step until the runner can
+  act on one),
   what is ready to review (files, +/−, check result; a click opens the change sheet) and the components two threads both
   write. Each fact is in one place.
 - **Runs** come from `cordata-run status --json` and `show --json` (found in `CORDATA_RUN_BIN`, `PATH`, or this

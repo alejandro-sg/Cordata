@@ -49,5 +49,7 @@ pub fn profile(home: &str, root: &str, scope_rules: &[String], bus_socket: Optio
     if let Some(socket) = bus_socket {
         sockets.push(format!("(allow network-outbound (remote unix-socket (path-literal {})))", quote(socket)));
     }
-    head.iter().chain(scope_rules.iter()).chain(tail.iter()).chain(sockets.iter()).cloned().collect::<Vec<_>>().join("\n") + "\n"
+    // A relocated Cordata home (`CORDATA_HOME`) is denied like `~/.cordata`: empty for the default home.
+    let relocated = crate::chat::relocated_home_rules();
+    head.iter().chain(scope_rules.iter()).chain(tail.iter()).chain(relocated.iter()).chain(sockets.iter()).cloned().collect::<Vec<_>>().join("\n") + "\n"
 }

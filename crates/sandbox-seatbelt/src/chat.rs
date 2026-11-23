@@ -141,6 +141,32 @@ pub fn profile(home: &str, confinement: &Confinement<'_>) -> String {
     lines.join("\n") + "\n"
 }
 
+/// When this process's Cordata home is not `~/.cordata` (`CORDATA_HOME`), the rules that keep a confined command out of
+/// it: no read or write (its settings, hooks, kill switch, ledger), and read-only on its offloaded outputs, as for the
+/// default home. Empty for the default home (the denials above already cover it).
+pub fn relocated_home_rules() -> Vec<String> {
+    let Some(cordata) = harness_security::env::cordata_home_override() else { return Vec::new() };
+    let resolved = real(&cordata);
+    let default = harness_security::env::user_home().map(|h| h.join(".cordata"));
+    if default.is_some_and(|d| real(&d) == resolved || d == cordata) {
+        return Vec::new();
+    }
+    vec![
+        format!("(deny file-read* file-write* (subpath {}))", quote(&resolved)),
+        format!("(allow file-read* (subpath {}))", quote(&format!("{resolved}/offloaded"))),
+    ]
+}
+
+/// [`profile`] plus [`relocated_home_rules`], appended last so they win: what this process actually applies.
+pub fn process_profile(home: &str, confinement: &Confinement<'_>) -> String {
+    let mut text = profile(home, confinement);
+    for line in relocated_home_rules() {
+        text.push_str(&line);
+        text.push('\n');
+    }
+    text
+}
+
 pub const MDNS_SOCKET: &str = "/private/var/run/mDNSResponder";
 /// launchd's per-login sockets (ssh-agent's among them) live under `/private/tmp`, a writable root.
 pub const LAUNCHD_SOCKETS_DENY: &str = r#"(deny network-outbound (remote unix-socket (path-regex #"^/private/tmp/com\.apple\.launchd\.[^/]+/")))"#;
@@ -158,7 +184,7 @@ pub fn hook_command(cmd: &str, project: &Path) -> Option<std::process::Command> 
     let home = harness_security::env::var_home_text().unwrap_or_default();
     let confinement = Confinement { project, network: false, writable: &[] };
     let mut command = std::process::Command::new(SANDBOX_EXEC);
-    command.args(["-p", &profile(&home, &confinement), "/bin/sh", "-c", cmd]).env_clear().envs(scrubbed_env());
+    command.args(["-p", &process_profile(&home, &confinement), "/bin/sh", "-c", cmd]).env_clear().envs(scrubbed_env());
     Some(command)
 }
 
@@ -200,7 +226,7 @@ pub(crate) async fn exec(argv: &[String], cwd: &Path, confinement: &Confinement<
     let home = harness_security::env::var_home_text().unwrap_or_default();
     let mut child = Command::new(SANDBOX_EXEC)
         .arg("-p")
-        .arg(profile(&home, confinement))
+        .arg(process_profile(&home, confinement))
         .args(argv)
         .env_clear()
         .envs(scrubbed_env())

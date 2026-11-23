@@ -38,7 +38,10 @@ process.
 | `crates/cordata-repomap` | the ranked repository map behind the `code_map` tool and the workers' task packets |
 | `apps/cordata-floorplan` | `cordata floorplan`: an architectural map of a project with the files being worked on, in the terminal or as HTML |
 | `apps/cordata-doctor` | `cordata doctor`, including `--docs` (which doc sections are stale) |
-| `crates/cordata-guard` | `cordata-secrets` (no credential in git), the pre-tool guard the chat engine calls, and credential masking (`redact`) |
+| `crates/cordata-guard` | `cordata-secrets` (no credential in git); re-exports the guard and masking now in `harness-security` |
+| `crates/harness-security` | L1: the environment and home validation, the one redactor, credentials and the Keychain, the guard by `ToolKind`, the person's policy, the auto judge, the hooks spec and the kill switch (harness RFC M2a, M3a) |
+| `crates/harness-protocol` | L0: run events, control lines, tool kinds every crate agrees on (harness RFC M1b) |
+| `crates/harness-sandbox`, `crates/sandbox-seatbelt` | the Sandbox, CowCopy and PeerAuth traits (L1), and the one Seatbelt profile builder for chat and workers (L3; harness RFC M2b) |
 | `crates/cordata-view`, `cordata-theme`, `cordata-app` | state and palette shared by both front ends; the native window, its field view and its menu bar item (`cordata-view`'s `field`, `runs` and `tray` are the pure models) |
 
 ## A turn

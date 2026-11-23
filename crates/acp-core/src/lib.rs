@@ -2,14 +2,14 @@
 //! `AppEvent`, so the engine, its tools and the approval round-trip exist exactly once.
 
 pub mod acp_registry;
-pub mod auto;
+/// The person's rules and the auto judge now live in `harness_security::policy` (harness RFC M3a).
+pub use harness_security::policy::{self, auto};
 pub mod error;
 pub mod events;
 pub mod history;
 pub mod hooks;
 pub mod native;
 pub mod permission;
-pub mod policy;
 pub mod session;
 pub mod transport;
 

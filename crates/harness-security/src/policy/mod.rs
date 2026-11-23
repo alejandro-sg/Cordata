@@ -13,6 +13,8 @@
 //! redirects or substitutes (`; & | $ \` < > ( )`, a backslash or a newline), and never a command that asks for the
 //! network: those always ask. A deny rule is checked against every segment of a chained command as well as the whole.
 
+//! Also here (harness RFC M3a): the auto judge ([`auto`]), the hooks spec ([`hooks`]) and the kill switch ([`halted`]).
+
 use std::path::{Component, Path, PathBuf};
 
 use regex::Regex;
@@ -87,14 +89,33 @@ impl Default for Policy {
     }
 }
 
-/// `$CORDATA_HOME`, or `~/.cordata`.
-/// Drops a `CORDATA_HOME` the current repository could have chosen (`cordata_guard::home`). First thing in `main`.
-pub use cordata_guard::home::enforce as enforce_cordata_home;
+/// Refuses a `CORDATA_HOME` the current repository could have chosen (`crate::env::enforce`). First thing in `main`.
+pub use crate::env::enforce as enforce_cordata_home;
 
 pub fn cordata_home() -> Option<PathBuf> {
-    harness_security::env::var_cordata_home()
+    crate::env::var_cordata_home()
         .map(PathBuf::from)
-        .or_else(|| harness_security::env::var_home().map(|h| PathBuf::from(h).join(".cordata")))
+        .or_else(|| crate::env::var_home().map(|h| PathBuf::from(h).join(".cordata")))
+}
+
+pub mod auto;
+pub mod hooks;
+
+/// The kill switch file: `$CORDATA_HOME/HALT` (`~/.cordata/HALT` by default). Every sandbox profile denies the Cordata
+/// home, relocated or not (`sandbox_seatbelt::chat::relocated_home_rules`), so nothing a command or a
+/// worker runs can create or remove it; only the person can (`touch ~/.cordata/HALT`, `rm ~/.cordata/HALT`).
+pub const HALT_FILE: &str = "HALT";
+
+/// `Some(reason)` while the kill switch is set (H-12): every chat tool call is refused, and every orchestrated run parks at
+/// its next safe point (between phases: a phase already running finishes). Read every time, never cached.
+pub fn halted() -> Option<String> {
+    halted_in(&cordata_home()?)
+}
+
+/// [`halted`] for an explicit Cordata home.
+pub fn halted_in(home: &Path) -> Option<String> {
+    let path = home.join(HALT_FILE);
+    path.exists().then(|| format!("refused: the harness is halted ({} exists; remove it to resume)", path.display()))
 }
 
 const TOOLS: [&str; 5] = ["read_file", "edit_file", "run_command", "code_search", "code_outline"];
@@ -295,7 +316,7 @@ impl Policy {
                 policy.allow.extend(rules("chat.allow", warnings));
                 for raw in strings(lookup(doc, "chat.writable"), "chat.writable", file, warnings) {
                     let expanded = match raw.strip_prefix("~/") {
-                        Some(rest) => harness_security::env::var_home().map(|h| PathBuf::from(h).join(rest)),
+                        Some(rest) => crate::env::var_home().map(|h| PathBuf::from(h).join(rest)),
                         None => Some(PathBuf::from(&raw)),
                     };
                     match expanded.filter(|p| p.is_absolute()) {

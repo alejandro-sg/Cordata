@@ -34,3 +34,12 @@ fn worker_profiles_keep_their_bytes() {
     }
     assert_eq!(worker::agy_home_rules("/Users/golden").join("\n") + "\n", golden("worker-agy.sb"));
 }
+
+/// With the default home there is nothing extra: the goldens above are what a process applies.
+#[test]
+fn the_default_home_adds_no_rules() {
+    if harness_security::env::var_cordata_home().is_some() {
+        return eprintln!("skipped: CORDATA_HOME is set for this test run");
+    }
+    assert!(chat::relocated_home_rules().is_empty());
+}

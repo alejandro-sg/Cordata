@@ -112,7 +112,7 @@ The coding CLIs' traffic goes through the Agent Vault proxy, or the run is refus
 ## Tool hooks (`hooks.json`)
 
 The chat engine runs hooks around each tool call. It reads `.cordata/hooks.json` in the project when you have approved
-that exact file, otherwise `~/.cordata/hooks.json` (`$CORDATA_HOME/hooks.json`; the two are not merged). Code: `crates/acp-core/src/hooks.rs`.
+that exact file, otherwise `~/.cordata/hooks.json` (`$CORDATA_HOME/hooks.json`; the two are not merged). Code: `crates/acp-core/src/hooks.rs` (the runner) and `crates/harness-security/src/policy/hooks.rs` (the file format). `cordata doctor` lists your own hook commands.
 
 ```json
 { "hooks": {
@@ -137,11 +137,16 @@ that exact file, otherwise `~/.cordata/hooks.json` (`$CORDATA_HOME/hooks.json`; 
   malformed project file does not run, and the chat says so.
 
 ## Built-in guard
-<!-- covers: crates/cordata-guard @ 43483bb -->
+<!-- covers: crates/cordata-guard, crates/harness-security/src/guard.rs, crates/harness-security/src/policy/mod.rs @ 43483bb -->
 
 Before the approval prompt, the chat engine refuses (without asking) edits to `.env` files and inside `.git/`,
-recursive deletes of `/`, `~` or `..`, and shell redirects into `.env`. It is not configurable. The same rules live in
-`crates/cordata-guard`.
+recursive deletes of `/`, `~` or `..`, and shell redirects into `.env`. It is not configurable. It checks every tool by
+kind, MCP tools included; a tool of unknown kind also always asks. The rules live in
+`crates/harness-security/src/guard.rs` (`crates/cordata-guard` re-exports them for the `cordata-secrets` hook binary).
+
+**Kill switch.** `touch ~/.cordata/HALT` (`$CORDATA_HOME/HALT`) refuses every tool call and parks every orchestrated run at
+its next safe point, between phases; `rm ~/.cordata/HALT` lifts it (`cordata resume` continues a parked run). No
+sandboxed command or worker can write the Cordata home. `cordata doctor` shows whether it is set.
 
 ## The native app (`app.*`)
 

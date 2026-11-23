@@ -3661,9 +3661,12 @@ dependencies = [
 name = "harness-security"
 version = "0.5.0"
 dependencies = [
+ "harness-protocol",
  "regex",
  "security-framework",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 

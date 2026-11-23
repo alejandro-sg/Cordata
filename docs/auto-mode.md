@@ -1,10 +1,10 @@
 # Auto mode and the folded transcript
 
-Reference for what is built: `crates/acp-core/src/auto.rs` (the judge) and `crates/cordata-view/src/fold.rs`
+Reference for what is built: `crates/harness-security/src/policy/auto` (the judge) and `crates/cordata-view/src/fold.rs`
 (the folded transcript).
 
 ## Auto mode
-<!-- covers: crates/acp-core/src/auto.rs @ 43483bb -->
+<!-- covers: crates/harness-security/src/policy/auto @ 43483bb -->
 
 `chat.mode` is `ask` (the default) or `auto`. It is read from the user settings file only; a project or local value is
 ignored with a warning. In a session, ⇧⇥ cycles it (the app also has a chip in the composer footer), and the engine

@@ -113,6 +113,9 @@ Other `orchestrator.*` settings are in [`settings.md`](settings.md).
 After each step the sandboxed output is checked (syntax of changed Python, JSON, TOML and YAML files, and imports between
 project modules; Python is parsed with tree-sitter) before it is harvested into the project.
 
+Between phases the run checks the kill switch: while `~/.cordata/HALT` (`$CORDATA_HOME/HALT`) exists it parks as `paused`
+(reason `halted`), and `cordata resume` continues it once the file is gone. A phase already running finishes first.
+
 ## Quota and handoffs
 
 Each pool has a rolling window (5 h) and a weekly window with a soft line at 80 % and a hard line at 95 %. Usage is
@@ -200,7 +203,7 @@ and only the orchestrator takes them (`Bus::take_return`, once each).
 
 `crates/cordata-orchestrator`: `machine.rs` (the durable state machine in `state.db`), `research.rs`, `plan.rs`,
 `executor.rs`, `audit.rs`, `handoff.rs`, `dispatch.rs` and `bandit.rs`, `synthesizer.rs`, `scope.rs`, `checkpoints.rs`,
-and `workers/` (one streaming contract, adapters for `claude` and `agy`, the Seatbelt profile and the vault gate). The `ollama` worker is `apps/cordata-run/src/native_worker.rs`: it drives `acp-core` and answers the engine's approvals for the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
+and `workers/` (one streaming contract, adapters for `claude` and `agy`, the Seatbelt profile and the vault gate; the profile's denials and composition are `crates/sandbox-seatbelt`, shared with the chat engine). The `ollama` worker is `apps/cordata-run/src/native_worker.rs`: it drives `acp-core` and answers the engine's approvals for the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
 `apps/cordata-run` is the command (`detach.rs`: the detached run's log, `caffeinate`, notification and `attach`); `cordata-ledger` holds the quota pools and run records.
 
 ## What a project teaches

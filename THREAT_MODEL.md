@@ -18,11 +18,31 @@ that runs on a Mac, with no server: the only network traffic is to the model pro
 In the chat agent, `edit_file` and `run_command` ask before they run; `read_file`, `code_search`, `code_map` and
 `code_outline` do not. "Always allow" lasts for one session and is per tool; for `run_command` it never covers a call that asks for the
 network, which asks on its own. A pending approval that is never answered is denied when its sender drops. A built-in guard
-(`cordata-guard`) refuses, without asking, edits to `.env` files and inside `.git/`, recursive deletes of `/`, `~` or `..`,
-and shell redirects into `.env`.
+(`harness_security::guard`) refuses, without asking, edits to `.env` files and inside `.git/`, recursive deletes of `/`,
+`~` or `..`, and shell redirects into `.env`. It checks every call by its kind, MCP tools included: a tool Cordata does
+not know (an MCP tool) is checked on every field that names a file or holds a command, and then always asks; the auto
+judge and "always allow" never answer for it. A call whose input is not an object is refused when it would write or run.
+
+**Every call, in order** (`crates/acp-core/src/native/engine.rs`, `run_call`):
+
+1. **Kill switch.** While `$CORDATA_HOME/HALT` (`~/.cordata/HALT` by default) exists, every call is refused, and every
+   orchestrated run parks at its next safe point (between phases; a phase already running finishes). Every sandbox
+   profile denies the Cordata home, relocated or not, so only you can set or clear it.
+2. **Guard**, by kind, as above.
+3. **Pre-tool hooks** (yours unconfined, a project's confined and pinned; see Tool hooks).
+4. **Network off.** A command that asks for the network is refused while `chat.network` is off.
+5. **Deny rules** refuse, naming the rule.
+6. **Allow rules** let a call that would ask run without a card, saying so in the transcript.
+7. **Always allow** (this session) for an eligible call already allowed that way.
+8. **Auto judge** (`auto` mode only): allows what it can show is safe, else the card says why it asks.
+9. **The card**: you allow once, allow always, deny or say something instead.
+10. **Loop guard**: a call repeated too often is nudged, then refused.
+11. **Run**, confined (Boundary 2) for commands; then post-tool hooks.
+
+Reads and searches skip steps 6-9: they never ask.
 
 **Rules you write.** `chat.allow` lets named calls run without asking (`run_command(cargo test*)`, `edit_file(src/**)`);
-`chat.deny` refuses named calls without asking. The order is guard → deny → allow → ask. Only `~/.cordata/settings.json`
+`chat.deny` refuses named calls without asking. Only `~/.cordata/settings.json`
 may hold `chat.allow` (and `chat.writable`): a repository's own settings can add deny rules and switch the network or
 history off, never grant its agent anything; such keys are ignored and reported. An allow rule never matches a command
 that chains, pipes, redirects or substitutes (`; & | $ \` < > ( )`, backslash, newline), so `cargo test && curl … | sh`
@@ -135,7 +155,8 @@ sandbox as `run_command` (if the sandbox cannot be applied, they do not run). Li
 project MCP server it runs only as approved: an `mcp.approved` entry pins the folder and a SHA-256 of the file and of
 every file a hook command names by path, so a change to any of them holds it back. Code those scripts reach indirectly
 (a sourced file, a program on `PATH`) is not pinned, but stays confined by the sandbox. The approval is checked again before every hook call, so an edit mid-session blocks the next call. A hook runs in its own process group, and the whole group is killed after its timeout (default 30 s). Your own `~/.cordata/hooks.json` needs no approval and runs unconfined,
-with your rights.
+with your rights: it is trusted like your shell. `cordata doctor` lists every command it names ("user hooks"), and it never
+runs on a remote box.
 
 ## Saved sessions
 

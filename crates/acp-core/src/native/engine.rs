@@ -720,12 +720,22 @@ impl Agent<'_> {
             AppEvent::ToolCallUpdated(ToolCallPatch { id: call.id.clone(), status: Some(status), content, ..Default::default() })
         };
 
-        // The pre-tool guard refuses without asking: `.env` and `.git/` writes, recursive deletes, redirects into `.env`.
-        let payload = serde_json::json!({"tool": call.name, "input": call.args}).to_string();
-        if let Some(reason) = cordata_guard::guard::check(&payload) {
+        // The kill switch (H-12): `$CORDATA_HOME/HALT`, which no sandbox can write, stops every call.
+        if let Some(reason) = harness_security::policy::halted() {
             let _ = events.send(patch(ToolStatus::Failed, Some(reason.clone())));
             return Ok(reason);
         }
+        // The pre-tool guard, by kind (H-04, H-05): refuses without asking `.env` and `.git/` writes, recursive deletes
+        // and redirects into `.env`, for every tool, MCP included. A tool of unknown kind must reach a person.
+        let kind = tools::kind_of(&call.name).protocol();
+        let must_ask = match harness_security::guard::check_call(kind, &call.args) {
+            harness_security::guard::GuardVerdict::Refuse(reason) => {
+                let _ = events.send(patch(ToolStatus::Failed, Some(reason.clone())));
+                return Ok(reason);
+            }
+            harness_security::guard::GuardVerdict::Ask(_) => true,
+            harness_security::guard::GuardVerdict::Pass => false,
+        };
 
         // Lifecycle hooks ($c_8): pre-tool interceptor inside the tool loop.
         if let HookDecision::Block { reason } = self.hooks.evaluate_pre_tool_use(&call.name, &call.args) {
@@ -750,17 +760,19 @@ impl Agent<'_> {
         let key = approval::always_key(&call.name, &call.args);
         if tools::needs_approval(&call.name) && let policy::Verdict::Allow(rule) = &rule {
             let _ = events.send(AppEvent::Notice(format!("{} ran without asking: your rule `{rule}`", call.name)));
-        } else if tools::needs_approval(&call.name) && !(always_eligible && self.always.contains(&key)) {
-            // Auto mode answers first; a call it cannot show is safe goes to the card with the reason why.
+        } else if tools::needs_approval(&call.name) && (must_ask || !(always_eligible && self.always.contains(&key))) {
+            // Auto mode answers first; a call it cannot show is safe goes to the card with the reason why. A tool of
+            // unknown kind skips the judge: it goes to the person.
             let judged = match self.mode.get() {
                 Mode::Ask => None,
+                Mode::Auto if must_ask => None,
                 Mode::Auto => Some(auto::judge_with_scope(&call.name, &call.args, &self.cwd, &self.policy, &scope)),
             };
             if let Some(Judgement::Allow(reason)) = judged {
                 let _ = events.send(AppEvent::AutoAllowed { id: call.id.clone(), reason });
             } else {
                 let mut info = approval::request(&call.id, &call.name, &call.args);
-                if !always_eligible {
+                if !always_eligible || must_ask {
                     info.always_label = None;
                 }
                 if let Some(Judgement::Ask(reason)) = judged {

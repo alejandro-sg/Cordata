@@ -338,6 +338,24 @@ pub fn check_docs(repo: Option<&Path>) -> Option<Check> {
     })
 }
 
+/// The person's own hooks (H-16): listed, because they run unconfined with the person's rights and need no approval.
+pub fn check_user_hooks(home: &Path) -> Check {
+    match harness_security::policy::hooks::user_hook_commands(home) {
+        None => check("user hooks", Level::Ok, "none (~/.cordata/hooks.json absent)", ""),
+        Some(Ok(commands)) if commands.is_empty() => check("user hooks", Level::Ok, "hooks.json names no commands", ""),
+        Some(Ok(commands)) => check("user hooks", Level::Warn, format!("{} command(s) run unconfined, with your rights, before or after tool calls: {}", commands.len(), commands.join("; ")), "trusted like your shell; remove an entry from ~/.cordata/hooks.json to stop it"),
+        Some(Err(e)) => check("user hooks", Level::Fail, format!("~/.cordata/hooks.json does not parse ({e}), so none run"), "fix or remove the file"),
+    }
+}
+
+/// The kill switch (H-12): while `~/.cordata/HALT` exists, every tool call is refused and every run parks.
+pub fn check_halt(home: &Path) -> Check {
+    match harness_security::policy::halted_in(home) {
+        Some(why) => check("kill switch", Level::Warn, why, "rm ~/.cordata/HALT"),
+        None => check("kill switch", Level::Ok, "off (touch ~/.cordata/HALT refuses every tool call; runs park between phases)", ""),
+    }
+}
+
 pub fn run_checks(cwd: &Path) -> Vec<Check> {
     let repo = repo_root(cwd);
     let repo = repo.as_deref();
@@ -354,6 +372,8 @@ pub fn run_checks(cwd: &Path) -> Vec<Check> {
         check_pools(&settings),
         check_vault(&settings),
         check_settings(&settings),
+        check_user_hooks(&cordata_home()),
+        check_halt(&cordata_home()),
     ];
     checks.extend(check_docs(repo));
     checks
@@ -483,5 +503,22 @@ mod tests {
         let checks = vec![check("git", Level::Ok, "fine", ""), check("Ollama", Level::Warn, "down", "ollama serve")];
         assert_eq!(render(&checks, false), "cordata doctor\n  ✓ git     fine\n  ⚠ Ollama  down\n            → ollama serve\n\n0 problem(s), 1 to look at");
         assert!(render(&checks[..1], false).ends_with("everything this tool leans on is in place"));
+    }
+}
+
+#[cfg(test)]
+mod harness_checks {
+    use super::*;
+
+    #[test]
+    fn user_hooks_and_the_kill_switch_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(check_user_hooks(dir.path()).level, Level::Ok);
+        assert_eq!(check_halt(dir.path()).level, Level::Ok);
+        std::fs::write(dir.path().join("hooks.json"), r#"{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"notify-me"}]}]}}"#).unwrap();
+        let hooks = check_user_hooks(dir.path());
+        assert!(hooks.level == Level::Warn && hooks.detail.contains("notify-me") && hooks.detail.contains("unconfined"), "{hooks:?}");
+        std::fs::write(dir.path().join("HALT"), "").unwrap();
+        assert_eq!(check_halt(dir.path()).level, Level::Warn);
     }
 }

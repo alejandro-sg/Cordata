@@ -1422,6 +1422,16 @@ impl<'a> Machine<'a> {
 
     /// At the top of the loop, between phases: honour a pause or a cancel. True when the loop must stop.
     fn safe_point(&mut self) -> bool {
+        // The kill switch (H-12): a halted harness parks every run at its next safe point; `cordata resume` continues
+        // it once the person removes the file.
+        if let Some(why) = harness_security::policy::halted() {
+            self.record.resume_state = Some(self.record.state.clone());
+            self.record.reason = why;
+            self.emit(harness_protocol::RunEventKind::Paused, json!({"reason": "halted", "state": self.record.state}));
+            let resume = self.record.resume_state.clone();
+            self.transition("paused", json!({"reason": "halted", "resume": resume}));
+            return true;
+        }
         let Some(req) = self.controls.as_ref().and_then(|c| c.pending()) else { return false };
         if req.kind == "pause" {
             self.record.resume_state = Some(self.record.state.clone());
