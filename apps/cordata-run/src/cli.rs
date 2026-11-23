@@ -250,7 +250,7 @@ pub async fn run(args: RunArgs) -> i32 {
     let started = std::time::Instant::now();
     // Sandboxes a crashed run left behind; a day untouched is long past any live step.
     cordata_orchestrator::synthesizer::sweep(std::time::Duration::from_secs(24 * 3600), None);
-    let environ: HashMap<String, String> = std::env::vars().collect();
+    let environ: HashMap<String, String> = harness_security::env::vars();
     let cwd = std::fs::canonicalize(&args.cwd).unwrap_or_else(|_| args.cwd.clone());
     let settings = settings_for(&cwd);
     let mut environ = environ;
@@ -342,7 +342,7 @@ pub async fn run(args: RunArgs) -> i32 {
 
 pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, max_usd: Option<f64>, allow_weaker: bool, direction: Option<String>, redo_step: Option<String>, as_json: bool) -> i32 {
     let started = std::time::Instant::now();
-    let mut environ: HashMap<String, String> = std::env::vars().collect();
+    let mut environ: HashMap<String, String> = harness_security::env::vars();
     if allow_direct {
         environ.insert("CORDATA_VAULT_DIRECT".into(), "1".into());
     }
@@ -368,7 +368,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         && let Some(text) = direction.as_deref()
         && let Some(step) = live_parked_step(&record)
     {
-        let home = cordata_home(&std::env::vars().collect());
+        let home = cordata_home(&harness_security::env::vars());
         return match controls::answer(&machine::artifacts_dir(&home, run_id), &step, text.trim(), "person") {
             Ok(()) => {
                 eprintln!("cordata-run: {run_id} is still going and step {step} is waiting; your answer was sent to it");
@@ -599,7 +599,7 @@ pub fn show_cmd(run_id: &str, as_json: bool, step: Option<&str>, attempt: Option
 }
 
 pub fn show_step_tape(run_id: &str, step_id: &str, attempt: Option<usize>, follow: bool, as_json: bool) -> i32 {
-    let home = cordata_home(&std::env::vars().collect());
+    let home = cordata_home(&harness_security::env::vars());
     let art_dir = machine::artifacts_dir(&home, run_id);
     let path = cordata_orchestrator::tape::tape_path(&art_dir, step_id, attempt);
     if !path.exists() && !follow {
@@ -709,7 +709,7 @@ fn print_tape_event(ev: &Value) {
 }
 
 pub fn show_timeline(run_id: &str, as_json: bool) -> i32 {
-    let home = cordata_home(&std::env::vars().collect());
+    let home = cordata_home(&harness_security::env::vars());
     let art_dir = machine::artifacts_dir(&home, run_id);
     let steps_dir = art_dir.join("steps");
     let trace_id = cordata_orchestrator::tape::trace_id_for_run(run_id);
@@ -776,7 +776,7 @@ pub fn show_timeline(run_id: &str, as_json: bool) -> i32 {
 }
 
 pub fn export_cmd(run_id: &str, _otlp: bool) -> i32 {
-    let home = cordata_home(&std::env::vars().collect());
+    let home = cordata_home(&harness_security::env::vars());
     let art_dir = machine::artifacts_dir(&home, run_id);
     let trace_id = cordata_orchestrator::tape::trace_id_for_run(run_id);
     let root_span_id = trace_id[..16].to_string();

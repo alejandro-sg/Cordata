@@ -545,7 +545,7 @@ pub fn propose_changes(sandbox: &Path, root: &Path, cmd: &str, target: &Evolutio
     if !crate::workers::cli::seatbelt_works() {
         return Err("cannot run the mutator confined: the Seatbelt sandbox (sandbox-exec) cannot be applied here, so it would run unconfined".into());
     }
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = harness_security::env::var_home_text().unwrap_or_default();
     let tmp = sandbox.join(".cordata/tmp");
     std::fs::create_dir_all(&tmp).map_err(|e| format!("cannot prepare the mutator's temp dir: {e}"))?;
     let out = Command::new("/usr/bin/sandbox-exec")
@@ -589,6 +589,7 @@ pub fn proposal_goal(target: &EvolutionTarget, baseline: &FitnessScore, directio
 pub fn propose_with_model(sandbox: &Path, root: &Path, p: &ModelProposal, target: &EvolutionTarget, baseline: &FitnessScore) -> Result<Vec<PathBuf>, String> {
     let goal = proposal_goal(target, baseline, p.direction.as_deref());
     let mut cmd = Command::new(&p.exe);
+    harness_security::env::for_child(&mut cmd);
     cmd.args(["run", &goal, "--allow-direct", "--no-research", "--max-rounds", "1", "--max-usd", &p.max_usd.to_string()]);
     if let Some(workers) = &p.workers {
         cmd.args(["--workers", workers]);

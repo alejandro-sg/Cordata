@@ -50,11 +50,11 @@ fn on_path(name: &str) -> Option<PathBuf> {
 }
 
 fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+    PathBuf::from(harness_security::env::var_home().unwrap_or_default())
 }
 
 fn cordata_home() -> PathBuf {
-    std::env::var_os("CORDATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".cordata"))
+    harness_security::env::var_cordata_home().map(PathBuf::from).unwrap_or_else(|| home().join(".cordata"))
 }
 
 fn which(name: &str, env_var: &str, fallback: &str) -> Option<PathBuf> {
@@ -250,7 +250,7 @@ fn key_for(model: &str) -> Option<(&'static str, &'static str, Option<&'static s
 fn have_key(var: &str, service: Option<&str>) -> bool {
     std::env::var(var).is_ok_and(|v| !v.is_empty())
         || service.is_some_and(|service| {
-            Command::new("/usr/bin/security").args(["find-generic-password", "-s", service]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+            harness_security::credentials::keychain::exists(service)
         })
 }
 
@@ -268,12 +268,7 @@ pub fn check_model_key() -> Check {
     }
     if let Some(service) = service {
         // Only whether an entry exists: no -w / -g, so the secret itself is never read.
-        let found = Command::new("/usr/bin/security")
-            .args(["find-generic-password", "-s", service])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let found = harness_security::credentials::keychain::exists(service);
         if found {
             return check("model API key", Level::Ok, format!("{provider} key in the macOS Keychain ({service})"), "");
         }

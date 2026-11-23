@@ -70,7 +70,7 @@ fn parse_args() -> Args {
     if !args.cwd_given
         && let Ok(dir) = std::env::current_dir()
         && dir != std::path::Path::new("/")
-        && std::env::var_os("HOME").is_none_or(|home| dir != std::path::Path::new(&home))
+        && harness_security::env::var_home().is_none_or(|home| dir != std::path::Path::new(&home))
     {
         args.cwd_given = true;
     }
@@ -94,12 +94,12 @@ fn parse_cordata_url(url: &str, args: &mut Args) {
 fn default_cwd() -> PathBuf {
     match std::env::current_dir() {
         Ok(dir) if dir != std::path::Path::new("/") => dir,
-        _ => std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/")),
+        _ => harness_security::env::var_home().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/")),
     }
 }
 
 fn bootstrap_path() {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = harness_security::env::var_home_text().unwrap_or_default();
     let common = [
         format!("{home}/.local/bin"),
         format!("{home}/.cargo/bin"),

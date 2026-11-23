@@ -308,10 +308,10 @@ pub struct Store {
 }
 
 pub fn default_user_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("CORDATA_HOME").filter(|dir| !dir.is_empty()) {
+    if let Some(dir) = harness_security::env::var_cordata_home().filter(|dir| !dir.is_empty()) {
         return PathBuf::from(dir);
     }
-    match std::env::var_os("HOME") {
+    match harness_security::env::var_home() {
         Some(home) => PathBuf::from(home).join(".cordata"),
         None => PathBuf::from(".cordata"),
     }

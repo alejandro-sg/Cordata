@@ -396,7 +396,7 @@ async fn the_machine_synthesizes_a_parallel_wave_and_runs_a_fix_pass_for_drift()
         roster: &mut roster,
         ledger: &r.ledger,
         checkpoints: &r.checkpoints,
-        audit_env: AuditEnv { checkpoints: &r.checkpoints, guard: &PatternGuard, environ: std::env::vars().collect() },
+        audit_env: AuditEnv { checkpoints: &r.checkpoints, guard: &PatternGuard, environ: harness_security::env::vars() },
         research: None,
         synthesis: Some(&FileSynthesis),
         on_event: Some(Arc::new(move |e| events.lock().unwrap().push(e))),

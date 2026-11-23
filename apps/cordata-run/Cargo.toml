@@ -15,6 +15,7 @@ name = "cordata-run"
 path = "src/main.rs"
 
 [dependencies]
+harness-security = { path = "../../crates/harness-security" }
 acp-core.workspace = true
 clap.workspace = true
 cordata-checkpoints = { path = "../../crates/cordata-checkpoints" }

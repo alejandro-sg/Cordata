@@ -290,6 +290,7 @@ fn run_command_hook(cmd: &str, payload: &serde_json::Value, cwd: &Path, timeout_
     } else {
         let mut command = Command::new("/bin/sh");
         command.arg("-c").arg(cmd);
+        harness_security::env::for_child(&mut command);
         command
     };
     let mut child = match command.current_dir(cwd).process_group(0)

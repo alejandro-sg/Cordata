@@ -14,7 +14,7 @@ fn spans_width(spans: &[Span<'_>]) -> usize {
 
 /// `/Users/me/proj` → `~/proj`.
 pub fn short_path(path: &str) -> String {
-    match std::env::var("HOME") {
+    match harness_security::env::var_home_text() {
         Ok(home) if !home.is_empty() && path.starts_with(&home) => {
             format!("~{}", &path[home.len()..])
         }

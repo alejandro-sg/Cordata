@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 acp-core.workspace = true
+harness-security = { path = "../../crates/harness-security" }
 cordata-view.workspace = true
 cordata-theme.workspace = true
 gpui.workspace = true
@@ -53,5 +54,3 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger"] }
 block2 = "0.6"
 raw-window-handle = "0.6"
-# The API key lives in the login Keychain only (the backend reads the same item at start).
-security-framework = "3"

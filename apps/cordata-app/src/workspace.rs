@@ -357,7 +357,7 @@ struct SelfTest {
 /// `~/x` for a path under the home folder.
 pub fn tilde(path: &Path) -> String {
     let text = path.display().to_string();
-    match std::env::var("HOME") {
+    match harness_security::env::var_home_text() {
         Ok(home) if !home.is_empty() && text.starts_with(&home) => format!("~{}", &text[home.len()..]),
         _ => text,
     }
@@ -365,7 +365,7 @@ pub fn tilde(path: &Path) -> String {
 
 /// The harness's state folder.
 pub fn cordata_home() -> PathBuf {
-    std::env::var_os("CORDATA_HOME").map(PathBuf::from).unwrap_or_else(|| std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".cordata"))
+    harness_security::env::var_cordata_home().map(PathBuf::from).unwrap_or_else(|| harness_security::env::var_home().map(PathBuf::from).unwrap_or_default().join(".cordata"))
 }
 
 impl Workspace {

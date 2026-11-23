@@ -1,71 +1,26 @@
-//! API keys, from the login Keychain first, then the provider's usual environment variable.
-//! Same items the Python backend and `cordata-app` read (`scripts/store-key.sh`); nothing is ever
-//! written here, and the key never touches argv beyond the lookup's service name.
-
-use std::process::Command;
-
-/// Keychain service for a provider's key.
-pub(crate) fn keychain_service(provider: &str) -> Option<&'static str> {
-    match provider {
-        "anthropic" => Some("cordata-anthropic-api-key"),
-        "ollama" | "ollama_cloud" => Some("cordata-ollama-api-key"),
-        _ => None,
-    }
-}
-
-/// The environment variable `genai` itself would read for this provider.
-pub(crate) fn env_var(provider: &str) -> Option<&'static str> {
-    match provider {
-        "anthropic" => Some("ANTHROPIC_API_KEY"),
-        "openai" => Some("OPENAI_API_KEY"),
-        "gemini" => Some("GEMINI_API_KEY"),
-        "ollama_cloud" => Some("OLLAMA_API_KEY"),
-        _ => None,
-    }
-}
+//! API keys: the provider's usual environment variable first, then the login Keychain. The lookup itself is
+//! `harness_security::credentials` (one copy for the chat engine, `cordata doctor` and the app; harness RFC M2a).
+//! Nothing is ever written here, and the key never touches argv beyond the lookup's service name.
 
 /// Environment first (an explicit export is a deliberate override), then the Keychain.
 pub(crate) fn resolve(provider: &str) -> Option<String> {
-    if let Some(name) = env_var(provider)
-        && let Ok(value) = std::env::var(name)
-            && !value.trim().is_empty() {
-                return Some(value);
-            }
-    keychain(keychain_service(provider)?)
-}
-
-#[cfg(target_os = "macos")]
-fn keychain(service: &str) -> Option<String> {
-    let account = std::env::var("USER").ok()?;
-    let out = Command::new("/usr/bin/security")
-        .args(["find-generic-password", "-a", &account, "-s", service, "-w"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let key = String::from_utf8(out.stdout).ok()?.trim().to_owned();
-    (!key.is_empty()).then_some(key)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn keychain(_service: &str) -> Option<String> {
-    None
+    harness_security::credentials::resolve_provider(provider).map(harness_security::Secret::into_inner)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use harness_security::credentials::{ANTHROPIC_SERVICE, CredentialUri, OLLAMA_SERVICE, provider_uris};
 
     #[test]
     fn services_match_backend_items() {
-        assert_eq!(keychain_service("anthropic"), Some("cordata-anthropic-api-key"));
-        assert_eq!(keychain_service("ollama"), Some("cordata-ollama-api-key"));
-        assert_eq!(keychain_service("openai"), None);
+        assert!(provider_uris("anthropic").contains(&CredentialUri::Keychain(ANTHROPIC_SERVICE)));
+        assert_eq!(ANTHROPIC_SERVICE, "cordata-anthropic-api-key");
+        assert_eq!(OLLAMA_SERVICE, "cordata-ollama-api-key");
+        assert!(!provider_uris("openai").iter().any(|u| matches!(u, CredentialUri::Keychain(_))));
     }
 
     #[test]
     fn local_ollama_needs_no_key() {
-        assert_eq!(env_var("ollama"), None);
+        assert!(!provider_uris("ollama").iter().any(|u| matches!(u, CredentialUri::Env(_))));
     }
 }

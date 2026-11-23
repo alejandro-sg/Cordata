@@ -1,0 +1,19 @@
+[package]
+name = "harness-security"
+description = "L1 security primitives of the Cordata harness: the environment snapshot and home validation, the one redactor, credential sources (harness RFC M2a)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+regex.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The app's own Keychain item (store, forget, masked read), as cordata-app has always done it.
+security-framework = "3"
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true

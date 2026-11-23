@@ -419,7 +419,7 @@ mod tests {
             return;
         }
         let project = tempfile::Builder::new().prefix("sb").tempdir_in("/tmp").unwrap();
-        let outside = tempfile::Builder::new().prefix("so").tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let outside = tempfile::Builder::new().prefix("so").tempdir_in(harness_security::env::var_home_text().unwrap()).unwrap();
         let inside_sock = project.path().join("s.sock");
         let outside_sock = outside.path().join("s.sock");
         let _a = std::os::unix::net::UnixListener::bind(&inside_sock).unwrap();

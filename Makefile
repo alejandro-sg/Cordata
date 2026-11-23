@@ -3,9 +3,8 @@
 # One workspace (Cargo.toml at the root, harness RFC M1a). The old per-workspace targets keep their names as package
 # sets: "app" is the native app and what only it builds on, "tui" is everything else.
 APP_PKGS := -p cordata-app -p cordata-view -p cordata-theme
-TUI_PKGS := -p acp-core -p acp-tui -p cordata-bus -p cordata-checkpoints -p cordata-doctor -p cordata-economizer \
-            -p cordata-floorplan -p cordata-guard -p cordata-ledger -p cordata-orchestrator -p cordata-repomap -p cordata-run \
-            -p harness-bench
+# Everything else, so a new crate is in it the day it is added.
+TUI_PKGS := --workspace --exclude cordata-app --exclude cordata-view --exclude cordata-theme
 
 # One step for a fresh clone: release binaries, `cordata` on your PATH, then the environment check.
 install: tui-build cli

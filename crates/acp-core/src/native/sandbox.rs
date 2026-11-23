@@ -152,7 +152,7 @@ pub(crate) fn hook_command(cmd: &str, project: &Path) -> Option<std::process::Co
     if !available() {
         return None;
     }
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = harness_security::env::var_home_text().unwrap_or_default();
     let confinement = Confinement { project, network: false, writable: &[] };
     let mut command = std::process::Command::new(SANDBOX_EXEC);
     command.args(["-p", &profile(&home, &confinement), "/bin/sh", "-c", cmd]).env_clear().envs(scrubbed_env());
@@ -180,7 +180,7 @@ pub(crate) async fn run(cmd: &str, confinement: &Confinement<'_>, timeout: Durat
                     (a child process could read .env files)"
             .into());
     }
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = harness_security::env::var_home_text().unwrap_or_default();
     let mut child = Command::new(SANDBOX_EXEC)
         .args(["-p", &profile(&home, confinement), "/bin/zsh", "-c", cmd])
         .env_clear()
@@ -367,7 +367,7 @@ mod tests {
         }
         // Socket paths are capped at 104 bytes, so both live in short folders under /private/tmp.
         let project = tempfile::Builder::new().prefix("cdp").tempdir_in("/private/tmp").unwrap();
-        let outside = tempfile::Builder::new().prefix("cdo").tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let outside = tempfile::Builder::new().prefix("cdo").tempdir_in(harness_security::env::var_home_text().unwrap()).unwrap();
         let listen = |path: PathBuf| std::process::Command::new("/usr/bin/nc").arg("-lU").arg(path).stdout(Stdio::null()).spawn().unwrap();
         let (inside, away) = (project.path().join("s"), outside.path().join("s"));
         let mut servers = [listen(inside.clone()), listen(away.clone())];
@@ -424,7 +424,7 @@ mod tests {
             return;
         }
         let project = tempfile::tempdir().unwrap();
-        let elsewhere = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let elsewhere = tempfile::tempdir_in(harness_security::env::var_home_text().unwrap()).unwrap();
         let target = elsewhere.path().join("planted");
         let c = offline(project.path());
         run("echo ok > inside.txt", &c, Duration::from_secs(10)).await.unwrap();

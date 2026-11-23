@@ -42,7 +42,7 @@ async fn a_real_claude_code_worker_talks_through_the_bus() {
         eprintln!("skipped: build cordata-bus first (make tui-build)");
         return;
     };
-    let environ: HashMap<String, String> = std::env::vars().collect();
+    let environ: HashMap<String, String> = harness_security::env::vars();
     let project = tempfile::tempdir().unwrap();
     std::fs::write(project.path().join("notes.txt"), "notes\n").unwrap();
 
@@ -100,7 +100,7 @@ async fn a_real_antigravity_worker_communicates_via_the_bus() {
         eprintln!("skipped: build cordata-bus first (make tui-build)");
         return;
     };
-    let environ: HashMap<String, String> = std::env::vars().collect();
+    let environ: HashMap<String, String> = harness_security::env::vars();
     let worker = cordata_orchestrator::workers::agy::worker(Arc::new(Direct)).environ(environ).seatbelt(Seatbelt::Auto);
     if worker.find_binary().is_none() {
         eprintln!("skipped: agy CLI not found");
@@ -156,7 +156,7 @@ async fn the_shim_reaches_its_bus_from_inside_the_worker_sandbox_and_only_with_t
     }
     let project = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(project.path()).unwrap().to_string_lossy().into_owned();
-    let home = std::env::var("HOME").unwrap();
+    let home = harness_security::env::var_home_text().unwrap();
     let bus = Bus::start(&cordata_bus::default_root(), "shim", &command).unwrap();
     let socket = bus.socket().display().to_string();
     let peer = bus.grant("s0", "execute", "peer", &[]).unwrap();

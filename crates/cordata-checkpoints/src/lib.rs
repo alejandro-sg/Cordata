@@ -312,7 +312,7 @@ impl Git {
         let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_owned());
         let env = vec![
             ("PATH".into(), var("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")),
-            ("HOME".into(), var("HOME", "")),
+            ("HOME".into(), harness_security::env::user_home_text()),
             ("LC_ALL".into(), "C".into()),
             ("GIT_DIR".into(), dir.to_string_lossy().into_owned()),
             ("GIT_WORK_TREE".into(), project.to_owned()),
@@ -372,7 +372,7 @@ impl Store {
     }
 
     pub fn from_env() -> Self {
-        Self::new(std::env::var_os("CORDATA_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cordata")))
+        Self::new(harness_security::env::var_cordata_home().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(harness_security::env::var_home().unwrap_or_default()).join(".cordata")))
     }
 
     /// Where this project's snapshots live (the shadow repository's git directory is inside it).
@@ -435,7 +435,7 @@ impl Store {
         if let Some(cached) = VIABLE.lock().unwrap().get(project) {
             return cached.clone();
         }
-        let home = real(Path::new(&std::env::var("HOME").unwrap_or_default()));
+        let home = real(Path::new(&harness_security::env::var_home_text().unwrap_or_default()));
         let reason = if !Path::new(project).is_dir() {
             Some("the project directory does not exist".to_owned())
         } else if NEVER.contains(&project) || project == home {

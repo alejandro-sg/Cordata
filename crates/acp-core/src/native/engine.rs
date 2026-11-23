@@ -47,9 +47,9 @@ const MAX_INSTRUCTION_CHARS: usize = 20_000;
 /// Guidance files, broad to specific: yours everywhere, then the project's (the first of its candidates that exists),
 /// then this machine's. Each is capped so a huge one cannot eat the window.
 fn project_instructions(cwd: &std::path::Path) -> Option<String> {
-    let home = std::env::var_os("CORDATA_HOME")
+    let home = harness_security::env::var_cordata_home()
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cordata")));
+        .or_else(|| harness_security::env::var_home().map(|h| std::path::PathBuf::from(h).join(".cordata")));
     let groups: [(&str, Vec<std::path::PathBuf>); 3] = [
         ("yours", home.into_iter().map(|h| h.join("CORDATA.md")).collect()),
         (
@@ -1234,7 +1234,7 @@ mod tests {
     #[test]
     fn instructions_load_broad_to_specific_from_the_first_project_file_and_are_capped() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(project_instructions(dir.path()).is_none() || std::env::var_os("HOME").is_some());
+        assert!(project_instructions(dir.path()).is_none() || harness_security::env::var_home().is_some());
         std::fs::write(dir.path().join("CLAUDE.md"), "use tabs").unwrap();
         std::fs::write(dir.path().join("CORDATA.local.md"), "my machine").unwrap();
         let text = project_instructions(dir.path()).unwrap();

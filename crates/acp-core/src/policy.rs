@@ -92,9 +92,9 @@ impl Default for Policy {
 pub use cordata_guard::home::enforce as enforce_cordata_home;
 
 pub fn cordata_home() -> Option<PathBuf> {
-    std::env::var_os("CORDATA_HOME")
+    harness_security::env::var_cordata_home()
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cordata")))
+        .or_else(|| harness_security::env::var_home().map(|h| PathBuf::from(h).join(".cordata")))
 }
 
 const TOOLS: [&str; 5] = ["read_file", "edit_file", "run_command", "code_search", "code_outline"];
@@ -295,7 +295,7 @@ impl Policy {
                 policy.allow.extend(rules("chat.allow", warnings));
                 for raw in strings(lookup(doc, "chat.writable"), "chat.writable", file, warnings) {
                     let expanded = match raw.strip_prefix("~/") {
-                        Some(rest) => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(rest)),
+                        Some(rest) => harness_security::env::var_home().map(|h| PathBuf::from(h).join(rest)),
                         None => Some(PathBuf::from(&raw)),
                     };
                     match expanded.filter(|p| p.is_absolute()) {

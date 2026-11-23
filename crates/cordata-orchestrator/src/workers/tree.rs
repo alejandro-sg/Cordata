@@ -57,7 +57,7 @@ fn git(root: &Path, args: &[&str]) -> Option<(bool, String)> {
         .args(args)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()))
-        .env("HOME", std::env::var("HOME").unwrap_or_default())
+        .env("HOME", harness_security::env::var_home_text().unwrap_or_default())
         .env("LC_ALL", "C")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")

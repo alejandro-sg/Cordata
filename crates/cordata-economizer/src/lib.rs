@@ -26,7 +26,7 @@ pub fn estimate_tokens(text: &str) -> usize {
 /// `$CORDATA_HOME/economizer`, else `~/.cordata/economizer`, or `None` with neither (B3: a relocated home keeps the
 /// economizer's state with it).
 pub fn default_state_dir() -> Option<std::path::PathBuf> {
-    state_dir_in(std::env::var_os("CORDATA_HOME"), std::env::var_os("HOME"))
+    state_dir_in(harness_security::env::var_cordata_home(), harness_security::env::var_home())
 }
 
 /// [`default_state_dir`] from explicit `CORDATA_HOME` and `HOME` values (an empty one counts as unset).

@@ -127,7 +127,7 @@ impl Rig {
             roster: &mut self.roster,
             ledger: &self.ledger,
             checkpoints: &self.checkpoints,
-            audit_env: AuditEnv { checkpoints: &self.checkpoints, guard: &PatternGuard, environ: std::env::vars().collect() },
+            audit_env: AuditEnv { checkpoints: &self.checkpoints, guard: &PatternGuard, environ: harness_security::env::vars() },
             research,
             synthesis,
             on_event: Some(Arc::new(move |e| events.lock().unwrap().push(e))),

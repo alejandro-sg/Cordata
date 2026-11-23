@@ -108,7 +108,7 @@ fn version(path: &Path) -> Option<String> {
 
 /// Every known assistant installed here, versions read in parallel. Blocking: run it off the UI thread.
 pub fn detect() -> Vec<Found> {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let home = PathBuf::from(harness_security::env::var_home().unwrap_or_default());
     let dirs = search_dirs(std::env::var("PATH").ok().as_deref(), &home);
     let located: Vec<(Known, PathBuf)> = KNOWN.iter().filter_map(|k| locate(k, &dirs).map(|p| (*k, p))).collect();
     std::thread::scope(|scope| {

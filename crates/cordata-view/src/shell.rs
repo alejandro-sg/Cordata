@@ -34,7 +34,7 @@ pub fn run_keeping(command: &str, cwd: &Path, timeout: Duration, keep: usize) ->
 }
 
 fn augmented_path() -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = harness_security::env::var_home_text().unwrap_or_default();
     let common = [
         format!("{home}/.local/bin"),
         format!("{home}/.cargo/bin"),
@@ -97,6 +97,8 @@ fn run_inner(command: &str, cwd: &Path, timeout: Duration, keep: usize, cancel: 
 /// Spawns `command` in `cwd` with the shared environment and deadline, and keeps the end of its output: from `pipe`
 /// when given (the caller wired stdout and stderr to it), else from the child's stdout.
 fn collect(mut command: Command, pipe: Option<std::io::PipeReader>, name: &str, cwd: &Path, timeout: Duration, keep: usize, cancel: Option<&AtomicBool>) -> Outcome {
+    // A CORDATA_HOME this process refused is not handed to what it starts (`harness_security::env::for_child`).
+    harness_security::env::for_child(&mut command);
     let spawned = command
         .current_dir(cwd)
         .env("PATH", augmented_path())

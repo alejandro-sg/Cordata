@@ -12,7 +12,7 @@ log "=== baseline (hermetic: scripted provider, synthetic fixtures; bench/baseli
 (cd "$ROOT" && cargo run -q --release -p harness-bench -- --check bench/baseline.json)
 
 log "=== micro (release, hermetic)"
-(cd "$ROOT" && cargo test -q --release -p cordata-guard bench_ -- --ignored --nocapture 2>/dev/null | grep BENCH)
+(cd "$ROOT" && cargo test -q --release -p harness-security bench_ -- --ignored --nocapture 2>/dev/null | grep BENCH)
 (cd "$ROOT" && cargo test -q --release -p acp-core bench_ -- --ignored --nocapture 2>/dev/null | grep BENCH)
 (cd "$ROOT" && cargo test -q --release -p cordata-repomap --features embed bench_ -- --ignored --nocapture 2>/dev/null | grep BENCH)
 (cd "$ROOT" && cargo test -q --profile app-release -p cordata-view --features crossterm bench_ -- --ignored --nocapture 2>/dev/null | grep BENCH)

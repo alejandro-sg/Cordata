@@ -37,7 +37,7 @@ pub struct Custom {
 /// The directories to read, lowest precedence first.
 pub fn dirs(user_dir: &Path, cwd: &Path) -> Vec<(PathBuf, &'static str)> {
     let mut dirs = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
+    if let Some(home) = harness_security::env::var_home() {
         dirs.push((PathBuf::from(home).join(".claude/commands"), "user"));
     }
     dirs.push((user_dir.join("commands"), "user"));

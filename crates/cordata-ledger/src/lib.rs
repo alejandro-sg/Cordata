@@ -381,9 +381,9 @@ pub fn default_path() -> PathBuf {
     if let Some(path) = std::env::var_os("CORDATA_STATE_DB") {
         return PathBuf::from(path);
     }
-    let home = std::env::var_os("CORDATA_HOME")
+    let home = harness_security::env::var_cordata_home()
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cordata"));
+        .unwrap_or_else(|| PathBuf::from(harness_security::env::var_home().unwrap_or_default()).join(".cordata"));
     home.join("state.db")
 }
 

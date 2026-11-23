@@ -51,7 +51,7 @@ pub struct Context {
 impl Context {
     /// The session cwd and this process's `$HOME`.
     pub fn here(cwd: impl Into<PathBuf>) -> Context {
-        Context { cwd: Some(cwd.into()), home: std::env::var_os("HOME").map(PathBuf::from), waiting: Vec::new() }
+        Context { cwd: Some(cwd.into()), home: harness_security::env::var_home().map(PathBuf::from), waiting: Vec::new() }
     }
 
     pub fn shorten(&self, text: &str) -> String {

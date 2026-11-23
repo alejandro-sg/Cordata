@@ -25,7 +25,7 @@ pub fn parse_query(text: &str, cwd: &Path) -> Query {
     let text = text.trim();
     if text.starts_with('~') || text.starts_with('/') || text.starts_with('.') {
         let expanded = match text.strip_prefix('~') {
-            Some(rest) => std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(rest.trim_start_matches('/')),
+            Some(rest) => harness_security::env::var_home().map(PathBuf::from).unwrap_or_default().join(rest.trim_start_matches('/')),
             None if text.starts_with('/') => PathBuf::from(text),
             None => cwd.join(text),
         };

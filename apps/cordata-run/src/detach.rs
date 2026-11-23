@@ -86,7 +86,7 @@ pub fn keep_awake(pid: u32) {
 /// `cordata attach RUN_ID`: print a detached run's output so far, follow it, and return when the run stops. Exit 0 when
 /// it ended `done`.
 pub fn attach(run_id: &str) -> i32 {
-    let environ: std::collections::HashMap<String, String> = std::env::vars().collect();
+    let environ: std::collections::HashMap<String, String> = harness_security::env::vars();
     let home = crate::cli::cordata_home(&environ);
     let log = log_path(&home, run_id);
     let mut pos = 0u64;

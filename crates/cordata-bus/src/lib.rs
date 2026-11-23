@@ -24,10 +24,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -181,21 +180,18 @@ pub fn binary() -> Option<PathBuf> {
 
 /// `$CORDATA_HOME/bus`, else `~/.cordata/bus`: inside the folder every worker profile denies.
 pub fn default_root() -> PathBuf {
-    std::env::var_os("CORDATA_HOME")
+    harness_security::env::var_cordata_home()
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cordata"))
+        .unwrap_or_else(|| PathBuf::from(harness_security::env::var_home().unwrap_or_default()).join(".cordata"))
         .join("bus")
 }
-
-static SECRET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)").unwrap()
-});
 
 /// What a body may carry: no control characters but newlines and tabs, no credential-shaped spans, at most `MAX_BODY`
 /// bytes (cut on a character boundary).
 pub fn clean(body: &str) -> String {
     let text: String = body.chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').collect();
-    let text = SECRET.replace_all(&text, "[redacted]").into_owned();
+    // The one redactor (harness-security, H-14), not a pattern of its own.
+    let text = harness_security::redact::scrub(&text).0;
     if text.len() <= MAX_BODY {
         return text;
     }
@@ -556,7 +552,7 @@ mod tests {
     #[test]
     fn bodies_lose_control_characters_and_secrets_and_are_capped() {
         assert_eq!(clean("ok\x1b[31m red\x07\nnext"), "ok[31m red\nnext");
-        assert_eq!(clean("key sk-ant-REDACTEDREDACTEDREDACTED0123 here"), "key [redacted] here");
+        assert_eq!(clean("key sk-ant-REDACTEDREDACTEDREDACTED0123 here"), "key [REDACTED] here");
         let long = "é".repeat(MAX_BODY);
         assert!(clean(&long).len() <= MAX_BODY + "…".len());
     }

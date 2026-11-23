@@ -14,11 +14,15 @@ cd "$ROOT"
 layer_of() {
   case "$1" in
     harness-protocol) echo 0 ;;
+    harness-security) echo 1 ;;
     harness-bench) echo dev ;;
     *) echo "" ;;
   esac
 }
-PLACED=(harness-protocol harness-bench)
+PLACED=(harness-protocol harness-security harness-bench)
+# Files allowed to start a process in an L0-L2 crate, each with its reason:
+#   harness-security credentials.rs: Keychain reads through /usr/bin/security, which created the items (no prompt).
+SPAWN_OK="crates/harness-security/src/credentials.rs"
 
 fail=0
 bad() { err "$*"; fail=1; }
@@ -49,9 +53,8 @@ for name in "${PLACED[@]}"; do
     g="$(graph "$name")" || exit 2
     grep -Eq '^(tree-sitter[a-z-]*|rusqlite|libsqlite3-sys|model2vec-rs) ' <<<"$g" && bad "$name (L$layer) links a heavy native dependency: $(grep -Eo '^(tree-sitter[a-z-]*|rusqlite|libsqlite3-sys|model2vec-rs) ' <<<"$g" | sort -u | tr '\n' ' ')"
     grep -Eq '^tokio .*rt-multi-thread' <<<"$g" && bad "$name (L$layer) links tokio's multi-thread runtime"
-    if grep -rEn 'std::process::Command|process::Command::new|tokio::process' "crates/$name/src" >/dev/null 2>&1; then
-      bad "$name (L$layer) spawns a process: $(grep -rEln 'std::process::Command|process::Command::new|tokio::process' "crates/$name/src" | tr '\n' ' ')"
-    fi
+    spawners="$(grep -rEln 'Command::new\(|tokio::process' "crates/$name/src" | grep -vxF "$SPAWN_OK" || true)"
+    [[ -z "$spawners" ]] || bad "$name (L$layer) spawns a process: $(tr '\n' ' ' <<<"$spawners")"
   fi
   direct="$(deps "$name")" || exit 2
   for dep in $direct; do

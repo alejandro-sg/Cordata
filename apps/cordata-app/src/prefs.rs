@@ -99,7 +99,7 @@ pub fn dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("CORDATA_APP_PREFS_DIR") {
         return Some(PathBuf::from(dir));
     }
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support/Cordata"))
+    harness_security::env::var_home().map(|home| PathBuf::from(home).join("Library/Application Support/Cordata"))
 }
 
 pub fn path() -> Option<PathBuf> {

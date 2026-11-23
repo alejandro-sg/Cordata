@@ -24,7 +24,7 @@ fn ago(seconds: u64) -> String {
 /// `$HOME` → `~`, for messages.
 pub fn tidy(path: &Path) -> String {
     let text = path.display().to_string();
-    match std::env::var("HOME") {
+    match harness_security::env::var_home_text() {
         Ok(home) if !home.is_empty() && text.starts_with(&home) => {
             format!("~{}", &text[home.len()..])
         }
@@ -33,7 +33,7 @@ pub fn tidy(path: &Path) -> String {
 }
 
 fn tidy_text(text: &str) -> String {
-    match std::env::var("HOME") {
+    match harness_security::env::var_home_text() {
         Ok(home) if !home.is_empty() => text.replace(&home, "~"),
         _ => text.to_owned(),
     }

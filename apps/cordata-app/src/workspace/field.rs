@@ -323,7 +323,7 @@ impl Workspace {
 }
 
 fn cordata_home() -> PathBuf {
-    std::env::var_os("CORDATA_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cordata"))
+    harness_security::env::var_cordata_home().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(harness_security::env::var_home().unwrap_or_default()).join(".cordata"))
 }
 
 fn ago(ts: f64) -> String {
@@ -336,7 +336,7 @@ fn ago(ts: f64) -> String {
 fn read_runs(cwd: &Path) -> (Vec<Run>, Option<String>) {
     let Some(bin) = super::agents::cordata_run() else { return (Vec::new(), Some("runs need cordata-run: make tui-build".into())) };
     let call = |args: &[&str]| -> Result<serde_json::Value, String> {
-        let out = std::process::Command::new(&bin).args(args).current_dir(cwd).stdin(std::process::Stdio::null()).output().map_err(|e| format!("could not run cordata-run: {e}"))?;
+        let out = harness_security::env::for_child(&mut std::process::Command::new(&bin)).args(args).current_dir(cwd).stdin(std::process::Stdio::null()).output().map_err(|e| format!("could not run cordata-run: {e}"))?;
         if !out.status.success() {
             return Err(format!("cordata-run {} failed: {}", args[0], String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("")));
         }
@@ -436,6 +436,7 @@ impl Workspace {
             return;
         };
         let mut cmd = std::process::Command::new(bin);
+        harness_security::env::for_child(&mut cmd);
         cmd.args(["resume", run_id]);
         if let Some(f) = family {
             cmd.args(["--workers", f]);

@@ -1,6 +1,7 @@
 //! Pattern-based secret masking: what a credential *looks like*, with no registry of known secrets. Conservative about
-//! false positives on code, complete on the formats that actually leak. Used for orchestrator audit output and for the
-//! chat sessions Cordata keeps on disk.
+//! false positives on code, complete on the formats that actually leak. The one redactor (harness RFC M2a, H-14): the
+//! chat sessions Cordata keeps on disk, orchestrator audit output and worker errors, what the window and the terminal
+//! draw, and peer-bus bodies all go through [`scrub`]. Held to the shared fixture `proto/fixtures/redact_cases.json`.
 //!
 //! Rust's `regex` has neither look-ahead nor back-references, so the two patterns that use them are expressed as a
 //! match plus a check on the captured run, and the optional-quote form is three patterns (`"v"`, `'v'`, bare).
@@ -35,7 +36,7 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
         named: [named("\""), named("'"), named("")],
         jwt: Regex::new(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b").expect("static"),
         formats: Regex::new(concat!(
-            r"\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}",
+            r"\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|ghu_[A-Za-z0-9]{20,}|ghr_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}",
             r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|hf_[A-Za-z0-9]{20,})\b"
         ))
         .expect("static"),
@@ -57,7 +58,7 @@ fn replace_where(re: &Regex, text: &str, count: &mut usize, f: impl Fn(&Captures
 /// Every pattern above needs one of these literals, so text without any cannot match: one pass of the regex crate's
 /// SIMD literal search (Teddy) instead of the eight full scans. Keep in step with `NAME` and `formats`.
 static MAY_HOLD_SECRET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i:bearer|auth|key|token|secret|passw|credential)|sk-|ghp_|gho_|ghs_|github_pat_|xox|AKIA|AIza|hf_|eyJ|-----BEGIN").expect("static")
+    Regex::new(r"(?i:bearer|auth|key|token|secret|passw|credential)|sk-|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox|AKIA|AIza|hf_|eyJ|-----BEGIN").expect("static")
 });
 
 fn may_contain_secrets(text: &str) -> bool {
@@ -108,10 +109,33 @@ mod tests {
 
     #[test]
     fn the_prefilter_admits_every_shape_the_patterns_mask() {
-        for text in ["APIKEY=x", "PassWd", "Credential", "x-auth", "BEARER", "sk-1", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "AKIA", "AIza", "hf_", "eyJ", "-----BEGIN"] {
+        for text in ["APIKEY=x", "PassWd", "Credential", "x-auth", "BEARER", "sk-1", "ghp_", "gho_", "ghs_", "ghu_", "ghr_", "github_pat_", "xoxb-", "AKIA", "AIza", "hf_", "eyJ", "-----BEGIN"] {
             assert!(may_contain_secrets(text), "{text}");
         }
         assert!(!may_contain_secrets("The quick brown fox jumps over the lazy dog."));
+    }
+
+    /// The shared fixture the window's own copy was held to (that copy is this one now).
+    #[test]
+    fn the_shared_fixture_holds() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../../proto/fixtures/redact_cases.json")).unwrap();
+        for case in cases["masks"].as_array().unwrap() {
+            let (out, n) = scrub(case["input"].as_str().unwrap());
+            for gone in case["gone"].as_array().unwrap() {
+                assert!(!out.contains(gone.as_str().unwrap()), "{}: {gone} survived in {out:?}", case["name"]);
+            }
+            assert!(out.contains("[REDACTED") && n >= 1, "{}: nothing was masked ({out:?})", case["name"]);
+        }
+        for case in cases["keeps"].as_array().unwrap() {
+            let input = case["input"].as_str().unwrap();
+            assert_eq!(scrub(input), (input.to_owned(), 0), "{} was altered", case["name"]);
+        }
+        let (out, n) = scrub("a=sk-ABCDEF0123456789ABCDEF0123456789 b=ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+        assert_eq!(n, 2, "{out}");
+        // What the peer bus masked with its own pattern before (H-14).
+        for bus in ["ghu_abcdefghijklmnopqrstuvwxyz", "ghr_abcdefghijklmnopqrstuvwxyz", "AKIAABCDEFGHIJKLMNOP", "xoxb-1234567890-abc"] {
+            assert_eq!(scrub(&format!("x {bus} y")).0, "x [REDACTED] y", "{bus}");
+        }
     }
 
     #[test]
@@ -122,7 +146,7 @@ mod tests {
     }
 }
 
-/// `cargo test --release -p cordata-guard bench_ -- --ignored --nocapture` (scripts/bench.sh).
+/// `cargo test --release -p harness-security bench_ -- --ignored --nocapture` (scripts/bench.sh).
 #[cfg(test)]
 mod bench {
     use std::time::Instant;

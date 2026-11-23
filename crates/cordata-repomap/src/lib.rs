@@ -155,7 +155,7 @@ impl Embedder {
     /// `CORDATA_EMBED_MODEL`, else `~/.cordata/models/potion-code-16M` if it is there. Never downloads.
     pub fn from_env() -> Option<Self> {
         let dir = std::env::var_os("CORDATA_EMBED_MODEL").map(PathBuf::from).or_else(|| {
-            let home = std::env::var_os("CORDATA_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cordata")))?;
+            let home = harness_security::env::var_cordata_home().map(PathBuf::from).or_else(|| harness_security::env::var_home().map(|h| PathBuf::from(h).join(".cordata")))?;
             Some(home.join("models/potion-code-16M"))
         })?;
         dir.join("model.safetensors").is_file().then(|| Self::load(&dir)).flatten()
@@ -965,7 +965,7 @@ mod bench {
         plain.refresh();
         let mut rows = vec![("graph+BM25", plain)];
         for model in ["potion-base-8M", "potion-code-16M"] {
-            let dir = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".cordata/models").join(model);
+            let dir = harness_security::env::var_home().map(PathBuf::from).unwrap_or_default().join(".cordata/models").join(model);
             let start = Instant::now();
             let Some(e) = Embedder::load(&dir) else {
                 println!("BENCH ranking: {model} not loaded (build with --features embed and put the model in {})", dir.display());

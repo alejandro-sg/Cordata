@@ -168,11 +168,12 @@ async fn main() -> ExitCode {
                     use std::os::unix::process::CommandExt;
                     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cordata-run"));
                     let mut cmd = std::process::Command::new(exe);
+                    harness_security::env::for_child(&mut cmd);
                     // The run needs a known id before it starts, or the person cannot find it again.
                     let id = run_id.clone().unwrap_or_else(|| format!("run-{}", cordata_orchestrator::machine::short_id()));
                     let args: Vec<String> = std::env::args().skip(1).collect();
                     cmd.args(detach::reexec_args(&args, run_id.is_none().then_some(id.as_str())));
-                    let home = cli::cordata_home(&std::env::vars().collect());
+                    let home = cli::cordata_home(&harness_security::env::vars());
                     let log = detach::log_path(&home, &id);
                     let log_file = log.parent().and_then(|dir| std::fs::create_dir_all(dir).ok()).and_then(|()| std::fs::File::create(&log).ok());
                     unsafe {

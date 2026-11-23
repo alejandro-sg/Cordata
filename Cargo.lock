@@ -60,6 +60,7 @@ dependencies = [
  "futures",
  "genai",
  "harness-protocol",
+ "harness-security",
  "ignore",
  "libc",
  "regex",
@@ -82,6 +83,7 @@ dependencies = [
  "cordata-view",
  "crossterm",
  "futures",
+ "harness-security",
  "ratatui",
  "regex",
  "serde_json",
@@ -1267,6 +1269,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "harness-security",
  "libc",
  "lsp-types",
  "objc2 0.6.5",
@@ -1276,7 +1279,6 @@ dependencies = [
  "polling",
  "raw-window-handle",
  "regex",
- "security-framework",
  "serde",
  "serde_json",
  "tokio",
@@ -1287,8 +1289,8 @@ dependencies = [
 name = "cordata-bus"
 version = "0.5.0"
 dependencies = [
+ "harness-security",
  "libc",
- "regex",
  "serde",
  "serde_json",
  "tempfile",
@@ -1299,6 +1301,7 @@ dependencies = [
 name = "cordata-checkpoints"
 version = "0.5.0"
 dependencies = [
+ "harness-security",
  "serde",
  "serde_json",
  "sha1",
@@ -1312,6 +1315,7 @@ dependencies = [
  "clap",
  "cordata-guard",
  "cordata-repomap",
+ "harness-security",
  "serde",
  "serde_json",
  "tempfile",
@@ -1322,6 +1326,7 @@ name = "cordata-economizer"
 version = "0.5.0"
 dependencies = [
  "ahash",
+ "harness-security",
  "regex",
  "serde",
  "serde_json",
@@ -1346,6 +1351,7 @@ dependencies = [
 name = "cordata-guard"
 version = "0.5.0"
 dependencies = [
+ "harness-security",
  "regex",
  "serde_json",
  "tempfile",
@@ -1355,6 +1361,7 @@ dependencies = [
 name = "cordata-ledger"
 version = "0.5.0"
 dependencies = [
+ "harness-security",
  "regex",
  "rusqlite",
  "serde",
@@ -1374,6 +1381,7 @@ dependencies = [
  "cordata-repomap",
  "futures",
  "harness-protocol",
+ "harness-security",
  "jsonschema",
  "libc",
  "regex",
@@ -1393,6 +1401,7 @@ dependencies = [
 name = "cordata-repomap"
 version = "0.5.0"
 dependencies = [
+ "harness-security",
  "ignore",
  "model2vec-rs",
  "tempfile",
@@ -1415,6 +1424,7 @@ dependencies = [
  "cordata-ledger",
  "cordata-orchestrator",
  "harness-protocol",
+ "harness-security",
  "libc",
  "serde",
  "serde_json",
@@ -1434,6 +1444,7 @@ dependencies = [
  "acp-core",
  "crossterm",
  "harness-protocol",
+ "harness-security",
  "regex",
  "serde_json",
  "tempfile",
@@ -3634,6 +3645,16 @@ version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "harness-security"
+version = "0.5.0"
+dependencies = [
+ "regex",
+ "security-framework",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

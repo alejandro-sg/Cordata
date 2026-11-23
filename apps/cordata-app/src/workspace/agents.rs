@@ -65,7 +65,7 @@ pub(super) fn cordata_run() -> Option<PathBuf> {
     if beside.is_some() {
         return beside;
     }
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let home = PathBuf::from(harness_security::env::var_home().unwrap_or_default());
     let on_path = assistants::search_dirs(std::env::var("PATH").ok().as_deref(), &home).into_iter().map(|d| d.join("cordata-run")).find(|p| p.is_file());
     on_path.or_else(|| {
         let exe = std::env::current_exe().ok()?;
@@ -76,7 +76,7 @@ pub(super) fn cordata_run() -> Option<PathBuf> {
 /// The ledger's pools; an empty list with a reason when `cordata-run` is missing or fails.
 fn read_pools(cwd: &Path) -> (Vec<Pool>, Option<String>) {
     let Some(bin) = cordata_run() else { return (Vec::new(), Some("quota needs cordata-run — make tui-build".into())) };
-    match std::process::Command::new(bin).args(["status", "--json"]).current_dir(cwd).stdin(std::process::Stdio::null()).output() {
+    match harness_security::env::for_child(&mut std::process::Command::new(bin)).args(["status", "--json"]).current_dir(cwd).stdin(std::process::Stdio::null()).output() {
         Ok(out) if out.status.success() => match serde_json::from_slice::<Value>(&out.stdout) {
             Ok(data) => (data.get("pools").and_then(Value::as_array).map(|p| p.iter().filter_map(Pool::from_json).collect()).unwrap_or_default(), None),
             Err(e) => (Vec::new(), Some(format!("could not read the ledger: {e}"))),

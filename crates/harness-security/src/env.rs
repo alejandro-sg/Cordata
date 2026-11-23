@@ -1,0 +1,201 @@
+//! Where Cordata keeps its state, and the one place that reads it from the environment (harness RFC M2a:
+//! `scripts/check-no-ambient-env.sh` refuses `HOME` / `CORDATA_HOME` reads anywhere else).
+//!
+//! `CORDATA_HOME` moves the state, and with it the person's settings and their own unconfined hooks, so a value a
+//! repository could have chosen (a direnv `.envrc`, say) must not be followed. Every binary calls [`enforce`] first
+//! thing in `main`; it decides once and remembers, instead of removing the variable (`remove_var` is unsound once
+//! threads run). A Cordata child a process starts gets the same decision through [`for_child`].
+
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Set by [`enforce`] when it refused this process's `CORDATA_HOME`.
+static REFUSED: OnceLock<bool> = OnceLock::new();
+
+/// The product name the harness shows and writes into prompts.
+pub const BRAND: &str = "Cordata";
+
+/// `$HOME` exactly as the environment has it (the drop-in for the reads this module replaced).
+pub fn var_home() -> Option<OsString> {
+    std::env::var_os("HOME")
+}
+
+/// `$HOME` as `std::env::var` gives it.
+pub fn var_home_text() -> Result<String, std::env::VarError> {
+    std::env::var("HOME")
+}
+
+/// `$CORDATA_HOME` as this process follows it: absent when unset, empty or refused by [`enforce`] (where the old
+/// `enforce` removed the variable, this answers as if it had).
+pub fn var_cordata_home() -> Option<OsString> {
+    cordata_home_override().map(OsString::from)
+}
+
+/// The whole environment as a map, for code that takes it injected (the orchestrator's workers, `cordata-run`): a
+/// refused `CORDATA_HOME` is left out, as the old `enforce` left it out by removing it.
+pub fn vars() -> std::collections::HashMap<String, String> {
+    let refused = REFUSED.get().copied().unwrap_or(false);
+    std::env::vars().filter(|(k, _)| !(refused && k == "CORDATA_HOME")).collect()
+}
+
+/// `$HOME`, when set and not empty.
+pub fn user_home() -> Option<PathBuf> {
+    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+/// `$HOME` as text, or "" without one (for the callers that join onto it as a string).
+pub fn user_home_text() -> String {
+    std::env::var("HOME").unwrap_or_default()
+}
+
+/// The `CORDATA_HOME` this process follows: set, not empty, and not refused by [`enforce`].
+pub fn cordata_home_override() -> Option<PathBuf> {
+    if REFUSED.get().copied().unwrap_or(false) {
+        return None;
+    }
+    std::env::var_os("CORDATA_HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+/// Cordata's state folder: the followed `CORDATA_HOME`, else `~/.cordata`; `None` with neither.
+pub fn cordata_home() -> Option<PathBuf> {
+    cordata_home_override().or_else(|| user_home().map(|h| h.join(".cordata")))
+}
+
+/// [`cordata_home`], or `.cordata` under the working folder when there is no `HOME` at all.
+pub fn cordata_home_or_relative() -> PathBuf {
+    cordata_home().unwrap_or_else(|| PathBuf::from(".cordata"))
+}
+
+/// The environment a process was started with, as far as Cordata reads it, decided once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HarnessEnv {
+    /// The validated state folder.
+    pub home: PathBuf,
+    pub user_home: Option<PathBuf>,
+    pub brand: &'static str,
+    /// The `CORDATA_HOME` that was refused, if one was.
+    pub refused: Option<PathBuf>,
+}
+
+impl HarnessEnv {
+    /// Pure: what a process with these values in its environment, started in `cwd`, should use.
+    pub fn resolve(cordata_home: Option<OsString>, home: Option<OsString>, cwd: &Path) -> Self {
+        let user_home = home.filter(|h| !h.is_empty()).map(PathBuf::from);
+        let wanted = cordata_home.filter(|h| !h.is_empty()).map(PathBuf::from);
+        let refused = wanted.clone().filter(|w| untrusted(w, cwd, user_home.as_deref()));
+        let fallback = user_home.as_ref().map_or_else(|| PathBuf::from(".cordata"), |h| h.join(".cordata"));
+        let home = if refused.is_some() { fallback } else { wanted.unwrap_or(fallback) };
+        Self { home, user_home, brand: BRAND, refused }
+    }
+
+    /// This process's snapshot.
+    pub fn from_process() -> Self {
+        let mut env = Self::resolve(std::env::var_os("CORDATA_HOME"), std::env::var_os("HOME"), &std::env::current_dir().unwrap_or_default());
+        if REFUSED.get().copied().unwrap_or(false) && env.refused.is_none() {
+            env.refused = std::env::var_os("CORDATA_HOME").map(PathBuf::from);
+            env.home = env.user_home.as_ref().map_or_else(|| PathBuf::from(".cordata"), |h| h.join(".cordata"));
+        }
+        env
+    }
+}
+
+/// Refuses a `CORDATA_HOME` the repository could have chosen (see [`untrusted`]), with a line on stderr, so `~/.cordata`
+/// is used. Call it first in `main`. The decision holds for the rest of the process; nothing is removed from the
+/// environment.
+pub fn enforce() {
+    let env = HarnessEnv::from_process();
+    if let Some(home) = &env.refused {
+        eprintln!("cordata: ignoring CORDATA_HOME={} (relative, or inside this repository); using ~/.cordata", home.display());
+    }
+    let _ = REFUSED.set(env.refused.is_some());
+}
+
+/// Gives a child process the decision [`enforce`] made: a refused `CORDATA_HOME` is not passed on, so a Cordata binary
+/// started elsewhere (another working folder) cannot follow it.
+pub fn for_child(command: &mut std::process::Command) -> &mut std::process::Command {
+    if REFUSED.get().copied().unwrap_or(false) {
+        command.env_remove("CORDATA_HOME");
+    }
+    command
+}
+
+/// Is `home` one the repository around `cwd` could have chosen? True when it is relative, has `.` or `..` in it, or
+/// lies inside that repository: the outermost folder above `cwd` holding a `.git` (so a planted `sub/.git` does not
+/// narrow it), or `cwd` itself when there is none. `$HOME` and `/` never count as the repository (a dotfiles checkout
+/// at `$HOME`; an app started from Finder, whose folder is `/`).
+pub fn untrusted(home: &Path, cwd: &Path, user_home: Option<&Path>) -> bool {
+    if home.is_relative() || home.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir)) {
+        return true;
+    }
+    let user_home = user_home.and_then(|h| std::fs::canonicalize(h).ok());
+    let Ok(cwd) = std::fs::canonicalize(cwd) else { return true };
+    let excluded = |d: &Path| d == Path::new("/") || Some(d) == user_home.as_deref();
+    let repo = cwd.ancestors().filter(|d| !excluded(d) && d.join(".git").exists()).last();
+    let boundary = match repo {
+        Some(repo) => repo.to_path_buf(),
+        None if excluded(&cwd) => return false,
+        None => cwd.clone(),
+    };
+    resolved(home).starts_with(boundary)
+}
+
+/// `path` with symlinks resolved: the deepest part that exists, canonicalized, and the rest appended (it has no `..`).
+fn resolved(path: &Path) -> PathBuf {
+    let mut existing = path.to_path_buf();
+    let mut rest = Vec::new();
+    while !existing.exists() {
+        match (existing.file_name().map(ToOwned::to_owned), existing.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                existing = parent.to_path_buf();
+            }
+            _ => break,
+        }
+    }
+    let mut out = std::fs::canonicalize(&existing).unwrap_or(existing);
+    out.extend(rest.into_iter().rev());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_home_the_repository_could_choose_is_not_trusted() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("me");
+        let repo = user.join("code/repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("sub/.git")).unwrap();
+        std::fs::create_dir_all(user.join("Downloads/x")).unwrap();
+        let me = Some(user.as_path());
+        assert!(untrusted(Path::new(".cordata"), &repo, me), "relative");
+        assert!(untrusted(&repo.join("state"), &repo.join("sub"), me), "a planted sub/.git does not narrow the repository");
+        assert!(untrusted(&user.join("gone/../code/repo/state"), &repo, me), "`..` through a missing folder");
+        assert!(!untrusted(&user.join("elsewhere"), &repo, me), "outside the repository");
+        // $HOME is a dotfiles repository: a plain folder under it is its own boundary, not the whole home.
+        std::fs::create_dir_all(user.join(".git")).unwrap();
+        assert!(untrusted(&user.join("Downloads/x/.cordata"), &user.join("Downloads/x"), me));
+        assert!(!untrusted(&user.join(".cordata-elsewhere"), &user.join("Downloads/x"), me));
+        // Started from Finder: the folder is `/`, nothing is a repository.
+        assert!(!untrusted(&user.join("anything"), Path::new("/"), me));
+    }
+
+    #[test]
+    fn a_refused_home_falls_back_and_a_fine_one_is_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("me");
+        let repo = user.join("code/repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let planted = HarnessEnv::resolve(Some(repo.join("state").into()), Some(user.clone().into()), &repo);
+        assert_eq!((planted.home, planted.refused), (user.join(".cordata"), Some(repo.join("state"))));
+        let fine = HarnessEnv::resolve(Some(user.join("alt").into()), Some(user.clone().into()), &repo);
+        assert_eq!((fine.home, fine.refused), (user.join("alt"), None));
+        let empty = HarnessEnv::resolve(Some("".into()), Some(user.clone().into()), &repo);
+        assert_eq!(empty.home, user.join(".cordata"));
+        assert_eq!(HarnessEnv::resolve(None, None, &repo).home, PathBuf::from(".cordata"));
+        assert_eq!(fine.brand, "Cordata");
+    }
+}

@@ -444,7 +444,7 @@ fn floorplan_bin() -> Option<PathBuf> {
             if let Some(path) = std::env::var_os("CORDATA_FLOORPLAN_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
                 return Some(path);
             }
-            let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+            let home = PathBuf::from(harness_security::env::var_home().unwrap_or_default());
             if let Some(p) = [home.join(".local/bin/cordata"), PathBuf::from("/usr/local/bin/cordata")].into_iter().find(|p| p.is_file()) {
                 return Some(p);
             }

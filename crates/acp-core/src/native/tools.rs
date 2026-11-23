@@ -398,7 +398,7 @@ pub(crate) fn limit_output(text: String, dir: &Path) -> String {
 
 /// `$CORDATA_HOME/offloaded`, else `~/.cordata/offloaded` (B3: a relocated home keeps its offloaded outputs).
 pub(crate) fn offload_dir() -> PathBuf {
-    offload_dir_in(std::env::var_os("CORDATA_HOME"), std::env::var_os("HOME"))
+    offload_dir_in(harness_security::env::var_cordata_home(), harness_security::env::var_home())
 }
 
 /// [`offload_dir`] from explicit `CORDATA_HOME` and `HOME` values (an empty one counts as unset).

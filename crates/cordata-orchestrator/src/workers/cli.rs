@@ -195,7 +195,7 @@ impl CliWorker {
             worker_id,
             binary: None,
             egress,
-            environ: std::env::vars().collect(),
+            environ: harness_security::env::vars(),
             extra_env: Vec::new(),
             seatbelt: Seatbelt::Auto,
             default_model: None,

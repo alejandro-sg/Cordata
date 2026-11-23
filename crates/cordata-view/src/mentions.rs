@@ -232,7 +232,7 @@ pub fn expand(text: &str, cwd: &Path) -> Expanded {
 fn resolve(mention: &str, cwd: &Path) -> PathBuf {
     let mention = mention.trim_end_matches('/');
     if let Some(rest) = mention.strip_prefix("~/")
-        && let Some(home) = std::env::var_os("HOME")
+        && let Some(home) = harness_security::env::var_home()
     {
         return PathBuf::from(home).join(rest);
     }

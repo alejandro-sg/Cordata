@@ -11,6 +11,7 @@ publish = false
 # with the workspace (agent-client-protocol stack, serde_json preserve_order).
 [dependencies]
 acp-core = { path = "../acp-core" }
+harness-security = { path = "../harness-security" }
 harness-protocol = { path = "../harness-protocol" }
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }

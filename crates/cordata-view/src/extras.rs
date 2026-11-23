@@ -109,7 +109,7 @@ impl App {
 
 /// `~/.local/bin/cordata` when `make cli` put it there, else `cordata` on the PATH.
 fn cordata_bin() -> String {
-    let local = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/bin/cordata");
+    let local = std::path::PathBuf::from(harness_security::env::var_home_text().unwrap_or_default()).join(".local/bin/cordata");
     if local.exists() { local.display().to_string() } else { "cordata".into() }
 }
 

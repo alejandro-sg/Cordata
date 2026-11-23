@@ -135,7 +135,7 @@ pub fn write_atomically(path: &Path, text: &str) -> std::io::Result<Option<Syste
 
 /// The `zed` command line, where Zed installs it.
 fn zed_cli() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = harness_security::env::var_home().map(PathBuf::from).unwrap_or_default();
     let mut candidates = vec![PathBuf::from("/usr/local/bin/zed"), PathBuf::from("/opt/homebrew/bin/zed"), home.join(".local/bin/zed")];
     if let Some(path) = std::env::var_os("PATH") {
         candidates.extend(std::env::split_paths(&path).map(|dir| dir.join("zed")));
