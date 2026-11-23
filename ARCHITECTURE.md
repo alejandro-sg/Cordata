@@ -23,7 +23,7 @@ process.
 ```
 
 ## Crates
-<!-- covers: Cargo.toml @ 43483bb -->
+<!-- covers: Cargo.toml @ d90cb26 -->
 
 | crate | what |
 |---|---|
@@ -53,7 +53,7 @@ process.
 5. Hooks (`.cordata/hooks.json`, [`docs/settings.md`](docs/settings.md#tool-hooks-hooksjson)) run around each tool call. Context is compacted when it nears the window. In auto mode ([`docs/auto-mode.md`](docs/auto-mode.md)) fixed rules replace the final ask. The chat takes no checkpoints: only `cordata run` does, so only a run can be rolled back.
 
 ## The orchestrator
-<!-- covers: crates/cordata-orchestrator, apps/cordata-run, crates/cordata-ledger @ 43483bb -->
+<!-- covers: crates/cordata-orchestrator, apps/cordata-run, crates/cordata-ledger @ d90cb26 -->
 
 ```text
  cordata run "goal"
