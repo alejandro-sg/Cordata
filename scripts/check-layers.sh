@@ -17,12 +17,13 @@ layer_of() {
     harness-security) echo 1 ;;
     harness-sandbox) echo 1 ;;
     harness-store) echo 1 ;;
+    harness-providers) echo 3 ;;
     sandbox-seatbelt) echo 3 ;;
     harness-bench) echo dev ;;
     *) echo "" ;;
   esac
 }
-PLACED=(harness-protocol harness-security harness-store harness-sandbox sandbox-seatbelt harness-bench)
+PLACED=(harness-protocol harness-security harness-store harness-sandbox harness-providers sandbox-seatbelt harness-bench)
 # Files allowed to start a process in an L0-L2 crate, each with its reason:
 #   harness-security credentials.rs: Keychain reads through /usr/bin/security, which created the items (no prompt).
 SPAWN_OK="crates/harness-security/src/credentials.rs"

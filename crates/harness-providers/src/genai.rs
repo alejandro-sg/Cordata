@@ -1,78 +1,45 @@
-//! The seam between the chat loop and an LLM provider. The loop only sees `Provider`, so tests
-//! drive it with a scripted fake and never touch the network.
+//! `genai` provider adapter (Anthropic, Gemini, OpenAI, Ollama Cloud), delegating local Ollama models to
+//! [`crate::ollama::OllamaChat`] for explicit `options.num_ctx` control.
 
+use std::sync::Arc;
+
+use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
-use futures::StreamExt;
-use genai::chat::{CacheControl, ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, Tool, ToolCall, ToolResponse};
+use genai::chat::{
+    CacheControl, ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, Tool, ToolCall,
+    ToolResponse,
+};
 use genai::resolver::{AuthData, AuthResolver};
 use genai::{Client, ModelIden};
-use serde_json::Value;
+use harness_protocol::{Call, Msg, TokenUsage};
+use harness_security::credentials::{CredentialSource, ProcessCredentials, first, provider_uris};
 
-use super::keys;
-use super::tools::ToolSpec;
+use crate::ollama::OllamaChat;
+use crate::{Delta, Provider, ProviderError, ToolSpec};
 
-/// A tool call the model asked for.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Call {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) args: Value,
-    /// The provider's opaque reasoning signatures, sent back with the call: Gemini refuses a tool round whose calls
-    /// lost them. Only valid for the model that made them, so they are not saved with the session.
-    #[serde(skip)]
-    pub(crate) thought_signatures: Option<Vec<String>>,
-}
-
-/// One streamed piece of a reply.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Delta {
-    Text(String),
-    Thought(String),
-    Call(Call),
-    /// What the request cost, reported once at the end of the reply (when the provider says).
-    Usage(crate::events::TokenUsage),
-}
-
-/// One entry of the conversation handed to the provider (and kept on disk, `crate::history`).
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "role", rename_all = "snake_case")]
-pub(crate) enum Msg {
-    User { text: String },
-    Assistant { text: String, calls: Vec<Call> },
-    ToolResult { id: String, output: String },
-}
-
-pub(crate) trait Provider: Send + Sync {
-    /// The model name shown in the banner.
-    fn model(&self) -> &str;
-
-    /// Start a streamed reply to `history`.
-    fn stream<'a>(
-        &'a self,
-        system: &'a str,
-        history: Vec<Msg>,
-        tools: &'a [ToolSpec],
-    ) -> BoxFuture<'a, Result<BoxStream<'a, Result<Delta, String>>, String>>;
-}
-
-pub(crate) struct GenaiProvider {
-    /// Local Ollama models go straight to Ollama, with an explicit context window (`super::ollama`).
-    ollama: Option<super::ollama::OllamaChat>,
+pub struct GenaiProvider {
+    /// Local Ollama models go straight to Ollama, with an explicit context window (`crate::ollama`).
+    ollama: Option<OllamaChat>,
     client: Client,
     model: String,
 }
 
 impl GenaiProvider {
-    pub(crate) fn new(model: impl Into<String>) -> Result<Self, String> {
-        let resolver = AuthResolver::from_resolver_fn(|iden: ModelIden| {
+    pub fn new(model: impl Into<String>) -> Result<Self, ProviderError> {
+        Self::with_credentials(model, Arc::new(ProcessCredentials))
+    }
+
+    pub fn with_credentials(model: impl Into<String>, credentials: Arc<dyn CredentialSource>) -> Result<Self, ProviderError> {
+        let resolver = AuthResolver::from_resolver_fn(move |iden: ModelIden| {
             let provider = iden.adapter_kind.as_lower_str();
             // `None` falls through to genai's own default (its env var, or no auth for local Ollama).
-            Ok(keys::resolve(provider).map(AuthData::from_single))
+            let key = first(credentials.as_ref(), &provider_uris(provider)).map(|s| AuthData::from_single(s.into_inner()));
+            Ok(key)
         });
-        let client = Client::builder().with_auth_resolver(resolver).build().map_err(|e| e.to_string())?;
+        let client = Client::builder().with_auth_resolver(resolver).build().map_err(ProviderError::from_genai)?;
         let model = model.into();
-        Ok(Self { ollama: super::ollama::OllamaChat::for_model(&model), client, model })
+        Ok(Self { ollama: OllamaChat::for_model(&model), client, model })
     }
 }
 
@@ -86,7 +53,12 @@ fn to_message(msg: &Msg) -> ChatMessage {
                 parts.push(ContentPart::Text(text.clone()));
             }
             parts.extend(calls.iter().map(|c| {
-                ContentPart::ToolCall(ToolCall { call_id: c.id.clone(), fn_name: c.name.clone(), fn_arguments: c.args.clone(), thought_signatures: c.thought_signatures.clone() })
+                ContentPart::ToolCall(ToolCall {
+                    call_id: c.id.clone(),
+                    fn_name: c.name.clone(),
+                    fn_arguments: c.args.clone(),
+                    thought_signatures: c.thought_signatures.clone(),
+                })
             }));
             ChatMessage::assistant(MessageContent::from_parts(parts))
         }
@@ -118,18 +90,24 @@ impl Provider for GenaiProvider {
         system: &'a str,
         history: Vec<Msg>,
         tools: &'a [ToolSpec],
-    ) -> BoxFuture<'a, Result<BoxStream<'a, Result<Delta, String>>, String>> {
+    ) -> BoxFuture<'a, Result<BoxStream<'a, Result<Delta, ProviderError>>, ProviderError>> {
         Box::pin(async move {
             if let Some(ollama) = &self.ollama {
                 return ollama.stream(ollama.body(&self.model, system, &history, tools)).await;
             }
-            let genai_tools: Vec<Tool> =
-                tools.iter().map(|t| Tool::new(t.name.as_ref()).with_description(t.description.as_ref()).with_schema(t.schema.clone())).collect();
+            let genai_tools: Vec<Tool> = tools
+                .iter()
+                .map(|t| Tool::new(t.name.as_ref()).with_description(t.description.as_ref()).with_schema(t.schema.clone()))
+                .collect();
             let request = ChatRequest::new(cached_messages(system, &history)).with_tools(genai_tools);
             let options = ChatOptions::default().with_capture_tool_calls(true).with_capture_usage(true);
-            let response = self.client.exec_chat_stream(&self.model, request, Some(&options)).await.map_err(|e| e.to_string())?;
+            let response = self
+                .client
+                .exec_chat_stream(&self.model, request, Some(&options))
+                .await
+                .map_err(ProviderError::from_genai)?;
             let stream = response.stream.flat_map(|event| {
-                let items: Vec<Result<Delta, String>> = match event {
+                let items: Vec<Result<Delta, ProviderError>> = match event {
                     Ok(ChatStreamEvent::Chunk(c)) => vec![Ok(Delta::Text(c.content))],
                     Ok(ChatStreamEvent::ReasoningChunk(c)) => vec![Ok(Delta::Thought(c.content))],
                     // Tool calls arrive whole at the end, never as partial argument fragments.
@@ -143,11 +121,18 @@ impl Provider for GenaiProvider {
                                 .map(|content| content.into_tool_calls())
                                 .unwrap_or_default()
                                 .into_iter()
-                                .map(|c| Ok(Delta::Call(Call { id: c.call_id, name: c.fn_name, args: c.fn_arguments, thought_signatures: c.thought_signatures }))),
+                                .map(|c| {
+                                    Ok(Delta::Call(Call {
+                                        id: c.call_id,
+                                        name: c.fn_name,
+                                        args: c.fn_arguments,
+                                        thought_signatures: c.thought_signatures,
+                                    }))
+                                }),
                         )
                         .collect(),
                     Ok(_) => Vec::new(),
-                    Err(e) => vec![Err(e.to_string())],
+                    Err(e) => vec![Err(ProviderError::from_genai(e))],
                 };
                 stream::iter(items)
             });
@@ -157,9 +142,9 @@ impl Provider for GenaiProvider {
 }
 
 /// genai's usage in the engine's terms. `prompt_tokens` already counts cached input; Anthropic reports reads and writes apart.
-fn usage_of(u: &genai::chat::Usage) -> crate::events::TokenUsage {
+fn usage_of(u: &genai::chat::Usage) -> TokenUsage {
     let cached = u.prompt_tokens_details.as_ref().map_or(0, |d| d.cached_tokens.unwrap_or(0).max(0) as u64);
-    crate::events::TokenUsage {
+    TokenUsage {
         input: u.prompt_tokens.unwrap_or(0).max(0) as u64,
         output: u.completion_tokens.unwrap_or(0).max(0) as u64,
         cached,
@@ -169,6 +154,7 @@ fn usage_of(u: &genai::chat::Usage) -> crate::events::TokenUsage {
 #[cfg(test)]
 mod tests {
     use genai::chat::ChatRole;
+    use harness_security::credentials::{ANTHROPIC_SERVICE, CredError, CredentialUri, OLLAMA_SERVICE, Secret};
     use serde_json::json;
 
     use super::*;
@@ -179,7 +165,11 @@ mod tests {
 
     #[test]
     fn the_system_prompt_and_the_newest_message_are_cache_breakpoints() {
-        let history = vec![Msg::User { text: "hi".into() }, Msg::Assistant { text: "yo".into(), calls: Vec::new() }, Msg::User { text: "more".into() }];
+        let history = vec![
+            Msg::User { text: "hi".into() },
+            Msg::Assistant { text: "yo".into(), calls: Vec::new() },
+            Msg::User { text: "more".into() },
+        ];
         let messages = cached_messages("sys", &history);
         assert_eq!(messages.len(), 4);
         assert_eq!(messages[0].role, ChatRole::System);
@@ -191,11 +181,41 @@ mod tests {
 
     #[test]
     fn thought_signatures_go_back_with_their_call_but_are_not_saved() {
-        let call = Call { id: "c1".into(), name: "read_file".into(), args: json!({"path": "a"}), thought_signatures: Some(vec!["sig".into()]) };
+        let call = Call {
+            id: "c1".into(),
+            name: "read_file".into(),
+            args: json!({"path": "a"}),
+            thought_signatures: Some(vec!["sig".into()]),
+        };
         let message = to_message(&Msg::Assistant { text: String::new(), calls: vec![call.clone()] });
         let sent = message.content.tool_calls();
         assert_eq!(sent[0].thought_signatures.as_deref(), Some(&["sig".to_owned()][..]));
         let saved: Call = serde_json::from_str(&serde_json::to_string(&call).unwrap()).unwrap();
         assert_eq!(saved.thought_signatures, None);
+    }
+
+    #[test]
+    fn services_match_backend_items_and_local_ollama_needs_no_key() {
+        assert!(provider_uris("anthropic").contains(&CredentialUri::Keychain(ANTHROPIC_SERVICE)));
+        assert_eq!(ANTHROPIC_SERVICE, "cordata-anthropic-api-key");
+        assert_eq!(OLLAMA_SERVICE, "cordata-ollama-api-key");
+        assert!(!provider_uris("openai").iter().any(|u| matches!(u, CredentialUri::Keychain(_))));
+        assert!(!provider_uris("ollama").iter().any(|u| matches!(u, CredentialUri::Env(_))));
+    }
+
+    #[test]
+    fn genai_provider_constructs_offline_with_injected_credentials() {
+        struct EmptyCreds;
+        impl CredentialSource for EmptyCreds {
+            fn get(&self, _uri: &CredentialUri) -> Result<Secret, CredError> {
+                Err(CredError::Missing)
+            }
+        }
+        let provider = GenaiProvider::with_credentials("claude-sonnet-5-5", Arc::new(EmptyCreds)).unwrap();
+        assert_eq!(provider.model(), "claude-sonnet-5-5");
+        assert!(provider.ollama.is_none());
+
+        let local = GenaiProvider::with_credentials("llama3.1:8b", Arc::new(EmptyCreds)).unwrap();
+        assert!(local.ollama.is_some());
     }
 }

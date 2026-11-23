@@ -20,18 +20,7 @@ const HEAD_CHARS: usize = 2_000;
 const MAX_MATCHES: usize = 200;
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
 
-#[derive(Clone, Debug)]
-pub(crate) struct ToolSpec {
-    pub(crate) name: Cow<'static, str>,
-    pub(crate) description: Cow<'static, str>,
-    pub(crate) schema: Value,
-}
-
-impl cordata_economizer::toolprune::Named for ToolSpec {
-    fn tool_name(&self) -> &str {
-        &self.name
-    }
-}
+pub(crate) use harness_providers::ToolSpec;
 
 pub(crate) fn specs() -> Vec<ToolSpec> {
     vec![

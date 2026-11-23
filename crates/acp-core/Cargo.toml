@@ -10,10 +10,10 @@ publish = false
 cordata-economizer = { path = "../cordata-economizer", version = "0.5.0" }
 cordata-guard = { path = "../cordata-guard", version = "0.5.0" }
 harness-protocol = { path = "../harness-protocol" }
+harness-providers = { path = "../harness-providers" }
 harness-security = { path = "../harness-security" }
 sandbox-seatbelt = { path = "../sandbox-seatbelt" }
 futures.workspace = true
-genai.workspace = true
 ignore.workspace = true
 libc.workspace = true
 cordata-repomap = { path = "../cordata-repomap", version = "0.5.0", features = ["embed"] }

@@ -8,7 +8,7 @@
 resolver = "3"
 members = [
     "crates/acp-core", "crates/cordata-bus", "crates/cordata-checkpoints", "crates/cordata-economizer", "crates/cordata-guard",
-    "crates/cordata-ledger", "crates/cordata-orchestrator", "crates/cordata-repomap", "crates/cordata-view", "crates/harness-bench", "crates/harness-protocol", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/sandbox-seatbelt",
+    "crates/cordata-ledger", "crates/cordata-orchestrator", "crates/cordata-repomap", "crates/cordata-view", "crates/harness-bench", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/sandbox-seatbelt",
     "apps/acp-tui", "apps/cordata-app", "apps/cordata-doctor", "apps/cordata-floorplan", "apps/cordata-run", "apps/cordata-theme",
 ]
 

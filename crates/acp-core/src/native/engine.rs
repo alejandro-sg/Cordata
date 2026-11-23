@@ -16,7 +16,8 @@ use futures::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 
 use super::approval::{self, Verdict};
-use super::provider::{Call, Delta, GenaiProvider, Msg, Provider};
+use harness_protocol::{Call, Msg};
+use harness_providers::{Delta, GenaiProvider, Provider, ProviderError};
 use super::tools;
 use crate::events::{AppEvent, Restored, SessionInfo, StopReason, ToolCallInfo, ToolCallPatch, ToolStatus};
 use crate::history;
@@ -87,7 +88,7 @@ pub(crate) async fn run(options: SessionOptions, commands: Commands, events: Eve
         .clone()
         .filter(|m| !m.trim().is_empty())
         .or_else(|| std::env::var("CORDATA_NATIVE_MODEL").ok().filter(|m| !m.trim().is_empty()))
-        .unwrap_or_else(|| default_model(super::keys::resolve("anthropic").is_some(), super::keys::resolve("ollama_cloud").is_some()).into());
+        .unwrap_or_else(|| default_model(harness_providers::key_present("anthropic"), harness_providers::key_present("ollama_cloud")).into());
     match GenaiProvider::new(model) {
         Ok(provider) => {
             let off = std::env::var_os("CORDATA_ECONOMIZER").is_some_and(|v| v == "off");
@@ -108,7 +109,7 @@ pub(crate) async fn run(options: SessionOptions, commands: Commands, events: Eve
 /// rules, where sessions are saved (`None`: nowhere), and where saved ones live for `/forget` (even with saving off).
 pub(crate) struct Setup {
     /// Builds the provider for a model the person switches to.
-    pub(crate) switch: fn(&str) -> Result<Box<dyn Provider>, String>,
+    pub(crate) switch: fn(&str) -> Result<Box<dyn Provider>, ProviderError>,
     pub(crate) offload: PathBuf,
     pub(crate) state_dir: Option<PathBuf>,
     pub(crate) policy: Policy,
@@ -118,7 +119,7 @@ pub(crate) struct Setup {
     pub(crate) mcp_home: Option<PathBuf>,
 }
 
-fn genai_provider(model: &str) -> Result<Box<dyn Provider>, String> {
+fn genai_provider(model: &str) -> Result<Box<dyn Provider>, ProviderError> {
     Ok(Box::new(GenaiProvider::new(model)?))
 }
 
@@ -573,24 +574,23 @@ impl Agent<'_> {
             let stream = match interruptible(self.llm().stream(&system, history.clone(), &specs), commands, events, &self.mode).await {
                 Ok(Ok(stream)) => stream,
                 Ok(Err(error)) => {
-                    let is_context_err = error.contains("context") || error.contains("too long") || error.contains("token") || error.contains("maximum");
-                    if is_context_err && history.len() > 4 {
+                    if error.is_context_overflow() && history.len() > 4 {
                         if let Some((before, after, summary)) = compact_history_if_needed(history, 1) {
                             let _ = events.send(AppEvent::Compacted { before, after, summary });
                             match interruptible(self.llm().stream(&system, history.clone(), &specs), commands, events, &self.mode).await {
                                 Ok(Ok(s)) => s,
                                 Ok(Err(err2)) => {
-                                    self.fail(history, events, err2);
+                                    self.fail(history, events, err2.to_string());
                                     return Ok(());
                                 }
                                 Err(interrupt) => return self.interrupted(interrupt, history, String::new(), events),
                             }
                         } else {
-                            self.fail(history, events, error);
+                            self.fail(history, events, error.to_string());
                             return Ok(());
                         }
                     } else {
-                        self.fail(history, events, error);
+                        self.fail(history, events, error.to_string());
                         return Ok(());
                     }
                 }
@@ -620,7 +620,7 @@ impl Agent<'_> {
                             history.push(Msg::Assistant { text, calls: Vec::new() });
                         }
                         return {
-                            self.fail(history, events, error);
+                            self.fail(history, events, error.to_string());
                             Ok(())
                         };
                     }
@@ -660,11 +660,18 @@ impl Agent<'_> {
     /// The tools for this prompt: core tools plus whatever the prompt or the repository history asks for,
     /// added to those already sent this session.
     fn choose_tools(&mut self, prompt: &str) -> Vec<tools::ToolSpec> {
+        struct NamedSpec<'a>(&'a tools::ToolSpec);
+        impl cordata_economizer::toolprune::Named for NamedSpec<'_> {
+            fn tool_name(&self) -> &str {
+                &self.0.name
+            }
+        }
         let mut all = tools::specs();
         all.extend(self.mcp.tools().iter().cloned());
+        let refs: Vec<NamedSpec<'_>> = all.iter().map(NamedSpec).collect();
         let eco = &mut self.economizer;
         let picked: Vec<String> =
-            eco.pruner.select_tools(&self.cwd, prompt, &all, &eco.profile).into_iter().map(|t| t.name.to_string()).collect();
+            eco.pruner.select_tools(&self.cwd, prompt, &refs, &eco.profile).into_iter().map(|t| t.0.name.to_string()).collect();
         eco.active.extend(picked);
         all.into_iter().filter(|s| eco.active.contains(s.name.as_ref())).collect()
     }
@@ -886,12 +893,12 @@ mod tests {
 
     /// Replays one scripted round per `stream` call and records the history it was given.
     struct Fake {
-        rounds: Mutex<VecDeque<Vec<Result<Delta, String>>>>,
+        rounds: Mutex<VecDeque<Vec<Result<Delta, ProviderError>>>>,
         seen: Mutex<Vec<Vec<Msg>>>,
     }
 
     impl Fake {
-        fn new(rounds: Vec<Vec<Result<Delta, String>>>) -> Self {
+        fn new(rounds: Vec<Vec<Result<Delta, ProviderError>>>) -> Self {
             Self { rounds: Mutex::new(rounds.into()), seen: Mutex::new(Vec::new()) }
         }
     }
@@ -905,18 +912,18 @@ mod tests {
             _system: &'a str,
             history: Vec<Msg>,
             _tools: &'a [ToolSpec],
-        ) -> BoxFuture<'a, Result<BoxStream<'a, Result<Delta, String>>, String>> {
+        ) -> BoxFuture<'a, Result<BoxStream<'a, Result<Delta, ProviderError>>, ProviderError>> {
             self.seen.lock().unwrap().push(history);
             let items = self.rounds.lock().unwrap().pop_front().unwrap_or_else(|| vec![Ok(Delta::Text("(script exhausted)".into()))]);
             Box::pin(async move { Ok(stream::iter(items).boxed()) })
         }
     }
 
-    fn text(t: &str) -> Result<Delta, String> {
+    fn text(t: &str) -> Result<Delta, ProviderError> {
         Ok(Delta::Text(t.into()))
     }
 
-    fn call(id: &str, name: &str, args: serde_json::Value) -> Result<Delta, String> {
+    fn call(id: &str, name: &str, args: serde_json::Value) -> Result<Delta, ProviderError> {
         Ok(Delta::Call(Call { id: id.into(), name: name.into(), args, thought_signatures: None }))
     }
 
@@ -932,14 +939,14 @@ mod tests {
             _system: &'a str,
             history: Vec<Msg>,
             _tools: &'a [ToolSpec],
-        ) -> BoxFuture<'a, Result<BoxStream<'a, Result<Delta, String>>, String>> {
+        ) -> BoxFuture<'a, Result<BoxStream<'a, Result<Delta, ProviderError>>, ProviderError>> {
             let reply = format!("{} saw {} messages", self.0, history.len());
             Box::pin(async move { Ok(stream::iter(vec![Ok(Delta::Text(reply))]).boxed()) })
         }
     }
 
-    fn fake_switch(model: &str) -> Result<Box<dyn Provider>, String> {
-        if model.is_empty() { Err("no model named".into()) } else { Ok(Box::new(Named(model.into()))) }
+    fn fake_switch(model: &str) -> Result<Box<dyn Provider>, ProviderError> {
+        if model.is_empty() { Err(ProviderError::Other("no model named".into())) } else { Ok(Box::new(Named(model.into()))) }
     }
 
     /// No rules, nothing saved, no economizer state.
@@ -1208,7 +1215,7 @@ mod tests {
     #[tokio::test]
     async fn stream_error_fails_the_turn_and_drops_the_prompt() {
         let dir = tempfile::tempdir().unwrap();
-        let fake = Fake::new(vec![vec![Err("boom".into())], vec![text("ok")]]);
+        let fake = Fake::new(vec![vec![Err(ProviderError::Other("boom".into()))], vec![text("ok")]]);
         let events = session(&fake, dir.path(), &["a", "b"], |_| ApprovalDecision::Reject).await;
         assert_eq!(events.iter().filter(|e| matches!(e, AppEvent::TurnFailed(m) if m == "boom")).count(), 1);
         // "a" got no answer, so the second request carries only "b".
@@ -1379,7 +1386,7 @@ mod tests {
                 system: &'a str,
                 _history: Vec<Msg>,
                 tools: &'a [ToolSpec],
-            ) -> BoxFuture<'a, Result<BoxStream<'a, Result<Delta, String>>, String>> {
+            ) -> BoxFuture<'a, Result<BoxStream<'a, Result<Delta, ProviderError>>, ProviderError>> {
                 self.0.lock().unwrap().push((system.to_owned(), tools.iter().map(|t| t.name.to_string()).collect()));
                 Box::pin(async { Ok(stream::iter(vec![Ok(Delta::Text("ok".into()))]).boxed()) })
             }
@@ -1609,5 +1616,63 @@ mod tests {
         );
         assert!(out.contains("<file uri=\"file:///a\">\nbody\n</file>"));
         assert!(!out.contains("AA"));
+    }
+
+    #[tokio::test]
+    async fn context_overflow_variant_triggers_compaction_and_retry_without_word_match() {
+        type StreamPlan = Result<Vec<Result<Delta, ProviderError>>, ProviderError>;
+        struct OverflowThenOk(Mutex<VecDeque<StreamPlan>>);
+        impl Provider for OverflowThenOk {
+            fn model(&self) -> &str {
+                "overflow-test"
+            }
+            fn stream<'a>(
+                &'a self,
+                _system: &'a str,
+                _history: Vec<Msg>,
+                _tools: &'a [ToolSpec],
+            ) -> BoxFuture<'a, Result<BoxStream<'a, Result<Delta, ProviderError>>, ProviderError>> {
+                let next = self.0.lock().unwrap().pop_front().unwrap();
+                Box::pin(async move { next.map(|items| stream::iter(items).boxed()) })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let provider = OverflowThenOk(Mutex::new(VecDeque::from([
+            Ok(vec![text("r1")]),
+            Ok(vec![text("r2")]),
+            Err(ProviderError::ContextOverflow { limit: Some(8192), message: "window full".into() }),
+            Ok(vec![text("recovered")]),
+            Err(ProviderError::Other("context token maximum too long".into())),
+        ])));
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let driver = drive(&provider, options(dir.path()), cmd_rx, ev_tx, plain(dir.path()));
+        let run = async {
+            let mut out = Vec::new();
+            for p in ["p1", "p2", "p3", "p4"] {
+                cmd_tx.send(prompt(p)).unwrap();
+                loop {
+                    let ev = ev_rx.recv().await.expect("events open");
+                    let done = matches!(ev, AppEvent::TurnComplete(_) | AppEvent::TurnFailed(_));
+                    out.push(ev);
+                    if done {
+                        break;
+                    }
+                }
+            }
+            cmd_tx.send(Command::Shutdown).unwrap();
+            while let Some(ev) = ev_rx.recv().await {
+                out.push(ev);
+            }
+            out
+        };
+        let (_, events) = tokio::join!(driver, run);
+        assert!(events.iter().any(|e| matches!(e, AppEvent::Compacted { .. })), "ContextOverflow triggers compaction");
+        assert_eq!(texts(&events), "r1r2recovered");
+        assert!(
+            events.iter().any(|e| matches!(e, AppEvent::TurnFailed(m) if m == "context token maximum too long")),
+            "ProviderError::Other with context words does not trigger compaction"
+        );
     }
 }
