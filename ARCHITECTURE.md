@@ -23,23 +23,23 @@ process.
 ```
 
 ## Crates
-<!-- covers: tui/Cargo.toml, app/Cargo.toml @ f30734f -->
+<!-- covers: Cargo.toml @ f30734f -->
 
 | crate | what |
 |---|---|
-| `tui/crates/acp-core` | the session API both front ends use: `SessionHandle`, `AppEvent`, the permission round-trip, the person's rules (`policy`), saved sessions (`history`), and the native engine (`native/`) |
-| `tui/crates/cordata-economizer` | token economizer: dynamic tool pruning, micro-skills, loopguard failure interception, prefix cache alignment, head/tail output compactor |
-| `tui/crates/acp-tui` | the inline terminal client |
-| `tui/crates/cordata-ledger` | quota pools, usage, handoffs, events, run records in `~/.cordata/state.db` |
-| `tui/crates/cordata-checkpoints` | the shadow-git checkpoint store behind the orchestrator's rollbacks |
-| `tui/crates/cordata-orchestrator` | plan → dispatch → execute → harden → audit, workers (`claude`, `agy`; Ollama Cloud runs through `cordata-run`'s `native_worker`), research, the synthesizer, step tapes, and `evolution` (the gated self-improvement cycle) |
-| `tui/crates/cordata-run` | the `cordata run` / `status` / `show` / `resume` / `export` / `evolve` command |
-| `tui/crates/cordata-bus` | the per-run message bus workers use to talk to each other (`cordata-bus mcp` is the shim a worker's CLI starts) |
-| `tui/crates/cordata-repomap` | the ranked repository map behind the `code_map` tool and the workers' task packets |
-| `tui/crates/cordata-floorplan` | `cordata floorplan`: an architectural map of a project with the files being worked on, in the terminal or as HTML |
-| `tui/crates/cordata-doctor` | `cordata doctor`, including `--docs` (which doc sections are stale) |
-| `tui/crates/cordata-guard` | `cordata-secrets` (no credential in git), the pre-tool guard the chat engine calls, and credential masking (`redact`) |
-| `app/crates/cordata-view`, `cordata-theme`, `cordata-app` | state and palette shared by both front ends; the native window, its field view and its menu bar item (`cordata-view`'s `field`, `runs` and `tray` are the pure models) |
+| `crates/acp-core` | the session API both front ends use: `SessionHandle`, `AppEvent`, the permission round-trip, the person's rules (`policy`), saved sessions (`history`), and the native engine (`native/`) |
+| `crates/cordata-economizer` | token economizer: dynamic tool pruning, micro-skills, loopguard failure interception, prefix cache alignment, head/tail output compactor |
+| `apps/acp-tui` | the inline terminal client |
+| `crates/cordata-ledger` | quota pools, usage, handoffs, events, run records in `~/.cordata/state.db` |
+| `crates/cordata-checkpoints` | the shadow-git checkpoint store behind the orchestrator's rollbacks |
+| `crates/cordata-orchestrator` | plan → dispatch → execute → harden → audit, workers (`claude`, `agy`; Ollama Cloud runs through `cordata-run`'s `native_worker`), research, the synthesizer, step tapes, and `evolution` (the gated self-improvement cycle) |
+| `apps/cordata-run` | the `cordata run` / `status` / `show` / `resume` / `export` / `evolve` command |
+| `crates/cordata-bus` | the per-run message bus workers use to talk to each other (`cordata-bus mcp` is the shim a worker's CLI starts) |
+| `crates/cordata-repomap` | the ranked repository map behind the `code_map` tool and the workers' task packets |
+| `apps/cordata-floorplan` | `cordata floorplan`: an architectural map of a project with the files being worked on, in the terminal or as HTML |
+| `apps/cordata-doctor` | `cordata doctor`, including `--docs` (which doc sections are stale) |
+| `crates/cordata-guard` | `cordata-secrets` (no credential in git), the pre-tool guard the chat engine calls, and credential masking (`redact`) |
+| `crates/cordata-view`, `cordata-theme`, `cordata-app` | state and palette shared by both front ends; the native window, its field view and its menu bar item (`cordata-view`'s `field`, `runs` and `tray` are the pure models) |
 
 ## A turn
 
@@ -50,7 +50,7 @@ process.
 5. Hooks (`.cordata/hooks.json`, [`docs/settings.md`](docs/settings.md#tool-hooks-hooksjson)) run around each tool call. Context is compacted when it nears the window. In auto mode ([`docs/auto-mode.md`](docs/auto-mode.md)) fixed rules replace the final ask. The chat takes no checkpoints: only `cordata run` does, so only a run can be rolled back.
 
 ## The orchestrator
-<!-- covers: tui/crates/cordata-orchestrator, tui/crates/cordata-run, tui/crates/cordata-ledger @ f30734f -->
+<!-- covers: crates/cordata-orchestrator, apps/cordata-run, crates/cordata-ledger @ f30734f -->
 
 ```text
  cordata run "goal"

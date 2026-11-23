@@ -13,7 +13,7 @@ make app-test                      # headless tests (shared state, palette, app)
 make app-check                     # clippy -D warnings, cargo-deny, and the gpui-pre snapshot proof (needs network once)
 ```
 
-The first release build compiles GPUI and takes several minutes; the release profile (`app/Cargo.toml`: thin LTO, one
+The first release build compiles GPUI and takes several minutes; the release profile (the root `Cargo.toml`'s `app-release` profile: thin LTO, one
 codegen unit, stripped symbols) makes later ones slower and the binary smaller, 59.9 MB to 45.5 MB. `make app` signs ad hoc by default, so macOS treats each
 rebuild as a new app and forgets privacy grants; set `SIGN_IDENTITY` to a self-signed "Code Signing" certificate to keep
 them. A friend running a copy you built has to open it with right-click → Open the first time.
@@ -58,7 +58,7 @@ you look, and ⌘J (Go → Thread That Needs You) goes to the next one waiting o
 notification says when a thread finishes or needs you while the window is in the back (Settings → General).
 
 ### The field (⌘0)
-<!-- covers: app/crates/cordata-view/src/field.rs, app/crates/cordata-view/src/runs.rs, app/crates/cordata-app/src/workspace/field.rs @ f30734f -->
+<!-- covers: crates/cordata-view/src/field.rs, crates/cordata-view/src/runs.rs, apps/cordata-app/src/workspace/field.rs @ f30734f -->
 
 The canvas opens on the **field**: the project's open threads as nodes, this project's newest orchestrated runs beside
 them, a goal bar on top (the composer), an attention rail on the right and a tape of the newest run along the bottom.
@@ -107,7 +107,7 @@ A quiet instrument: "The Rope" layout. The rope bar across the top displays open
 
 Typography uses native macOS system fonts exclusively: Charter (editorial prose, brief, gate question), SF Pro (`.SystemUIFont`) for prompts, rope bar and controls, and SF Mono / Menlo for machine facts. The gate is the one standout: editorial pull-quote with 22 px Charter question, ruled mono block, and two-column "If allowed / If denied" ledger.
 
-Nothing moves on a timer: movements (draw, beat, tug, arrive, close, slide, tick, stack in `motion.rs`) are started by events, run once, and stop under Reduce Motion. Icons are Cordata's own set on a 16 grid with 1.25 stroke. The rules, colours and files: `app/assets/brand/README.md`.
+Nothing moves on a timer: movements (draw, beat, tug, arrive, close, slide, tick, stack in `motion.rs`) are started by events, run once, and stop under Reduce Motion. Icons are Cordata's own set on a 16 grid with 1.25 stroke. The rules, colours and files: `apps/cordata-app/assets/brand/README.md`.
 
 ### Driving the window from a shell
 
@@ -136,7 +136,7 @@ answer) or idle. The agent is recognised by the terminal's foreground process (t
 wrapper), its state by rules over the title and the bottom rows, and recent output as working when no rule decides.
 A blocked agent sends a notification when the terminal is not in front of you (Settings → General → approvals), and
 ⌘J goes to it after any thread waiting on an approval. `cordata-app status` and `read` report it as `terminal_agent` /
-`agent`. The rules are data (`app/crates/cordata-app/src/detect.toml`); add or override an agent in
+`agent`. The rules are data (`apps/cordata-app/src/detect.toml`); add or override an agent in
 `~/Library/Application Support/Cordata/detect.toml` — a file that does not parse is flagged in the strip and the
 built-in rules stay.
 
@@ -144,8 +144,8 @@ One JSON line each way over `~/Library/Application Support/Cordata/cordata-app.s
 the connecting process's user, not just the file's mode). A prompt sent this way still asks before any edit or command,
 and the chat sandbox cannot reach the socket. `CORDATA_APP_CONTROL=off` keeps the window from listening.
 
-## Crates (`app/crates`)
-<!-- covers: app/Cargo.toml @ f30734f -->
+## Crates (`apps/cordata-app`, `apps/cordata-theme`, `crates/cordata-view`)
+<!-- covers: Cargo.toml @ f30734f -->
 
 - `cordata-view`: the state the terminal and the app share: the reducer (`App::on_event`), slash commands, input, menus,
   the settings schema and editor, run board, the field, run feed and menu bar models, and the secret-masking table (`redact.rs`, tested against
@@ -159,6 +159,6 @@ The UI thread only draws; the agent's events reach it over channels a task drain
 ## Dependencies
 
 GPUI comes from `gpui-pre =0.3.9`, a republication of Zed commit `93d7456`, with `gpui-component =0.7.3`, both exactly
-pinned with a committed lockfile. `app/scripts/verify-gpui-snapshot.sh` checks every shipped file of the gpui-pre crates
-against Zed (only three labelled facade edits differ) and `app/deny.toml` bans a network stack from the graph. Zed's
+pinned with a committed lockfile. `scripts/verify-gpui-snapshot.sh` checks every shipped file of the gpui-pre crates
+against Zed (only three labelled facade edits differ) and `deny.toml` bans a network stack from the graph. Zed's
 GPL editor crates are never copied.

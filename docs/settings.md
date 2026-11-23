@@ -80,7 +80,7 @@ Each is capped at 20,000 characters. `/memory` lists what was found and `/init` 
 `expanded`); `/thinking` and `/tools` flip them for the session.
 
 ## Orchestrator (`cordata run`)
-<!-- covers: tui/crates/cordata-run/src/config.rs @ f30734f -->
+<!-- covers: apps/cordata-run/src/config.rs @ f30734f -->
 
 | key | values | default | what |
 |---|---|---|---|
@@ -112,7 +112,7 @@ The coding CLIs' traffic goes through the Agent Vault proxy, or the run is refus
 ## Tool hooks (`hooks.json`)
 
 The chat engine runs hooks around each tool call. It reads `.cordata/hooks.json` in the project when you have approved
-that exact file, otherwise `~/.cordata/hooks.json` (`$CORDATA_HOME/hooks.json`; the two are not merged). Code: `tui/crates/acp-core/src/hooks.rs`.
+that exact file, otherwise `~/.cordata/hooks.json` (`$CORDATA_HOME/hooks.json`; the two are not merged). Code: `crates/acp-core/src/hooks.rs`.
 
 ```json
 { "hooks": {
@@ -137,11 +137,11 @@ that exact file, otherwise `~/.cordata/hooks.json` (`$CORDATA_HOME/hooks.json`; 
   malformed project file does not run, and the chat says so.
 
 ## Built-in guard
-<!-- covers: tui/crates/cordata-guard @ f30734f -->
+<!-- covers: crates/cordata-guard @ f30734f -->
 
 Before the approval prompt, the chat engine refuses (without asking) edits to `.env` files and inside `.git/`,
 recursive deletes of `/`, `~` or `..`, and shell redirects into `.env`. It is not configurable. The same rules live in
-`tui/crates/cordata-guard`.
+`crates/cordata-guard`.
 
 ## The native app (`app.*`)
 

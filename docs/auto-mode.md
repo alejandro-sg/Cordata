@@ -1,10 +1,10 @@
 # Auto mode and the folded transcript
 
-Reference for what is built: `tui/crates/acp-core/src/auto.rs` (the judge) and `app/crates/cordata-view/src/fold.rs`
+Reference for what is built: `crates/acp-core/src/auto.rs` (the judge) and `crates/cordata-view/src/fold.rs`
 (the folded transcript).
 
 ## Auto mode
-<!-- covers: tui/crates/acp-core/src/auto.rs @ f30734f -->
+<!-- covers: crates/acp-core/src/auto.rs @ f30734f -->
 
 `chat.mode` is `ask` (the default) or `auto`. It is read from the user settings file only; a project or local value is
 ignored with a warning. In a session, ⇧⇥ cycles it (the app also has a chip in the composer footer), and the engine
@@ -47,7 +47,7 @@ expanded row (`auto · read-only fetch`), not as its own line. An ask in auto mo
 (`Auto mode asks: needs the network to POST`).
 
 ## The folded transcript
-<!-- covers: app/crates/cordata-view/src/fold.rs @ f30734f -->
+<!-- covers: crates/cordata-view/src/fold.rs @ f30734f -->
 
 `fold::rows(messages)` turns the message list into display rows, so a research turn is one line, not a wall:
 

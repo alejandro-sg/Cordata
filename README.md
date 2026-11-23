@@ -1,8 +1,8 @@
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="app/assets/brand/cordata-mark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="app/assets/brand/cordata-mark-light.svg">
-    <img alt="Cordata" src="app/assets/brand/cordata-mark-light.svg" height="96">
+    <source media="(prefers-color-scheme: dark)" srcset="apps/cordata-app/assets/brand/cordata-mark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="apps/cordata-app/assets/brand/cordata-mark-light.svg">
+    <img alt="Cordata" src="apps/cordata-app/assets/brand/cordata-mark-light.svg" height="96">
   </picture>
   <h1>Cordata</h1>
 </div>
@@ -96,7 +96,7 @@ shows every key, ⇧⇥ switches between ask and auto mode.
 ## Documentation
 
 - [Orchestrator](docs/orchestrator.md): roles, dispatch, quota, handoffs
-- [Terminal client](tui/README.md): keys, prompt box, what the chat does not have
+- [Terminal client](apps/acp-tui/README.md): keys, prompt box, what the chat does not have
 - [Native app](docs/app.md): Cordata.app
 - [Settings](docs/settings.md): every setting, including tool hooks
 - [Trial log](docs/trial-log.md): the six-week daily-driver trial and its kill criteria

@@ -1,0 +1,21 @@
+[package]
+name = "cordata-doctor"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "cordata-doctor"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+cordata-guard = { path = "../../crates/cordata-guard" }
+cordata-repomap = { path = "../../crates/cordata-repomap" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

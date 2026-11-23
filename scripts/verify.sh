@@ -8,13 +8,13 @@ set -e
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 echo "=== 1. Secrets and credentials ==="
-(cd "$ROOT/tui" && cargo run -q -p cordata-guard --bin cordata-secrets)
+(cd "$ROOT" && cargo run -q -p cordata-guard --bin cordata-secrets)
 
-echo "=== 2. TUI workspace tests ==="
+echo "=== 2. TUI tests (make tui-test) ==="
 (cd "$ROOT" && make tui-test)
 
 if [ "$1" = "--all" ]; then
-    echo "=== 3. Native app tests ==="
+    echo "=== 3. Native app tests (make app-test) ==="
     (cd "$ROOT" && make app-test)
 fi
 

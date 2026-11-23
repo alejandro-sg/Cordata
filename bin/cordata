@@ -13,7 +13,7 @@
 #   cordata attach <run_id>             # Follow a detached run until it stops
 #   cordata doctor                      # Is everything in place? One screen, fixes included
 #
-# Everything here is a Rust binary under tui/target/{release,debug}; build them with `make tui-build`.
+# Everything here is a Rust binary under target/{release,debug}; build them with `make tui-build`.
 
 set -euo pipefail
 
@@ -31,7 +31,7 @@ REPO_ROOT="$( cd -P "$BIN_DIR/.." >/dev/null 2>&1 && pwd )"
 # The newest built binary of this name: release, else debug.
 built() {
   for kind in release debug; do
-    local bin="$REPO_ROOT/tui/target/$kind/$1"
+    local bin="$REPO_ROOT/target/$kind/$1"
     [[ -x "$bin" ]] && { echo "$bin"; return 0; }
   done
   echo "Error: $1 is not built. Run: make tui-build (in $REPO_ROOT)" >&2
@@ -69,10 +69,10 @@ case "${1:-}" in
     shift || true
     if [[ -d "$HOME/Applications/Cordata.app" ]]; then
       open -a "$HOME/Applications/Cordata.app" --args "$@"
-    elif [[ -x "$REPO_ROOT/app/target/release/cordata-app" ]]; then
-      exec "$REPO_ROOT/app/target/release/cordata-app" "$@"
+    elif [[ -x "$REPO_ROOT/target/app-release/cordata-app" ]]; then
+      exec "$REPO_ROOT/target/app-release/cordata-app" "$@"
     else
-      open -a "Cordata" 2>/dev/null || (cd "$REPO_ROOT/app" && cargo run --release -q -p cordata-app -- "$@")
+      open -a "Cordata" 2>/dev/null || (cd "$REPO_ROOT" && cargo run --profile app-release -q -p cordata-app -- "$@")
     fi
     exit 0
     ;;

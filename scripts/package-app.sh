@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Build Cordata.app — the native workspace (app/, docs/app.md) — as a signed macOS bundle.
+# Build Cordata.app — the native workspace (apps/cordata-app, docs/app.md) — as a signed macOS bundle.
 #
-#   scripts/package-app.sh                 # release build + bundle + sign into app/target/Cordata.app, then self-test
+#   scripts/package-app.sh                 # release build + bundle + sign into target/Cordata.app, then self-test
 #   scripts/package-app.sh --install       # …and copy it to ~/Applications
 #   SIGN_IDENTITY="Cordata Local" scripts/package-app.sh
 #
 # A regular Dock app (LSUIElement false) with the `cordata://` URL scheme, the hardened runtime and the entitlements in
-# app/assets/Cordata.entitlements (empty on purpose). Signing decides whether macOS privacy grants survive a rebuild —
+# apps/cordata-app/assets/Cordata.entitlements (empty on purpose). Signing decides whether macOS privacy grants survive a rebuild —
 # ad-hoc (the default) changes the designated requirement every build, so TCC forgets the grant; a self-signed
 # "Code Signing" certificate named in SIGN_IDENTITY (Keychain Access → Certificate Assistant) keeps it. This script
 # never creates one.
@@ -24,30 +24,30 @@ for arg in "$@"; do
   esac
 done
 
-VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/app/Cargo.toml" | head -1)"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 log "building cordata-app ${VERSION:-?} (release)…"
-(cd "$ROOT/app" && cargo build --release -q -p cordata-app)
+(cd "$ROOT" && cargo build --profile app-release -q -p cordata-app)
 
-APP="$ROOT/app/target/$APP_NAME.app"
+APP="$ROOT/target/$APP_NAME.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-# Bundled fonts (Geist, OFL) when vendored in app/assets/fonts; the app falls back to the system fonts without them.
-if compgen -G "$ROOT/app/assets/fonts/*.[ot]tf" >/dev/null; then
+# Bundled fonts (Geist, OFL) when vendored in apps/cordata-app/assets/fonts; the app falls back to the system fonts without them.
+if compgen -G "$ROOT/apps/cordata-app/assets/fonts/*.[ot]tf" >/dev/null; then
   mkdir -p "$APP/Contents/Resources/fonts"
-  cp "$ROOT"/app/assets/fonts/*.[ot]tf "$ROOT"/app/assets/fonts/OFL.txt "$APP/Contents/Resources/fonts/" 2>/dev/null || true
+  cp "$ROOT"/apps/cordata-app/assets/fonts/*.[ot]tf "$ROOT"/apps/cordata-app/assets/fonts/OFL.txt "$APP/Contents/Resources/fonts/" 2>/dev/null || true
 fi
-cp "$ROOT/app/target/release/cordata-app" "$APP/Contents/MacOS/cordata-app"
+cp "$ROOT/target/app-release/cordata-app" "$APP/Contents/MacOS/cordata-app"
 # The quota meter and the run field read the ledger through `cordata-run`; ship it beside the app so they work out of the
 # box (the app looks next to its own executable first).
 log "building cordata-run (release)…"
-(cd "$ROOT/tui" && cargo build --release -q -p cordata-run)
-cp "$ROOT/tui/target/release/cordata-run" "$APP/Contents/MacOS/cordata-run"
+(cd "$ROOT" && cargo build --release -q -p cordata-run)
+cp "$ROOT/target/release/cordata-run" "$APP/Contents/MacOS/cordata-run"
 
-# The app icon is app/assets/brand/Cordata.icns (rebuilt from cordata-icon.svg, see the README beside it); without it
+# The app icon is apps/cordata-app/assets/brand/Cordata.icns (rebuilt from cordata-icon.svg, see the README beside it); without it
 # the bundle gets the generic icon.
 ICON_KEY=""
-if [ -f "$ROOT/app/assets/brand/Cordata.icns" ]; then
-  cp "$ROOT/app/assets/brand/Cordata.icns" "$APP/Contents/Resources/Cordata.icns"
+if [ -f "$ROOT/apps/cordata-app/assets/brand/Cordata.icns" ]; then
+  cp "$ROOT/apps/cordata-app/assets/brand/Cordata.icns" "$APP/Contents/Resources/Cordata.icns"
   ICON_KEY="<key>CFBundleIconFile</key><string>Cordata</string>"
 fi
 
@@ -84,9 +84,9 @@ plutil -lint -s "$APP/Contents/Info.plist"
 
 IDENTITY="${SIGN_IDENTITY:--}"
 codesign --force --options runtime --identifier "dev.cordata.run" --sign "$IDENTITY" "$APP/Contents/MacOS/cordata-run" 2>&1 | grep -v 'replacing existing signature' || true
-codesign --force --options runtime --identifier "$BUNDLE_ID" --entitlements "$ROOT/app/assets/Cordata.entitlements" --sign "$IDENTITY" "$APP" 2>&1 | grep -v 'replacing existing signature' || true
+codesign --force --options runtime --identifier "$BUNDLE_ID" --entitlements "$ROOT/apps/cordata-app/assets/Cordata.entitlements" --sign "$IDENTITY" "$APP" 2>&1 | grep -v 'replacing existing signature' || true
 codesign --verify --strict "$APP"
-"$ROOT/app/scripts/check-bundle.sh" "$APP"
+"$ROOT/scripts/check-bundle.sh" "$APP"
 if [[ "$IDENTITY" == "-" ]]; then
   warn "ad-hoc signed: macOS treats each rebuild as a new app. Set SIGN_IDENTITY to keep privacy grants."
 else

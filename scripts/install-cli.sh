@@ -18,9 +18,9 @@ fi
 mkdir -p "$TARGET_DIR"
 chmod +x "$REPO_ROOT/bin/cordata"
 
-if [[ ! -x "$REPO_ROOT/tui/target/release/acp-tui" ]]; then
+if [[ ! -x "$REPO_ROOT/target/release/acp-tui" ]]; then
   echo "Building the terminal client (release)…"
-  (cd "$REPO_ROOT/tui" && cargo build --release -p acp-tui)
+  (cd "$REPO_ROOT" && cargo build --release -p acp-tui)
 fi
 
 ln -sf "$REPO_ROOT/bin/cordata" "$LINK"

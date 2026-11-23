@@ -15,7 +15,7 @@ A program prints an escape sequence when its state changes:
 ```
 
 Fields are separated by `;`. `blocked` and `error` show as blocked, `idle` and `done` as idle. The dock terminal's
-parser (`app/crates/cordata-app/src/vt.rs`) reads the sequence from the byte stream and prefers it over the screen
+parser (`apps/cordata-app/src/vt.rs`) reads the sequence from the byte stream and prefers it over the screen
 rules (`detect.rs`, `detect.toml`) until the program declares something else.
 
 ## Claude Code configuration
@@ -47,7 +47,7 @@ Not verified against a running Claude Code in this repository: check the field n
 
 ## Cordata's own client
 
-`acp-tui` emits the sequence itself on state changes (`tui/crates/acp-tui/src/signals.rs`):
+`acp-tui` emits the sequence itself on state changes (`apps/acp-tui/src/signals.rs`):
 
 | state | sequence |
 |---|---|
