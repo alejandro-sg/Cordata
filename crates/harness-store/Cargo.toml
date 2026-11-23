@@ -1,0 +1,15 @@
+[package]
+name = "harness-store"
+description = "L1 storage traits of the Cordata harness (sessions, runs, events, usage, approval receipts) with a JSON-file implementation (harness RFC M3b)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

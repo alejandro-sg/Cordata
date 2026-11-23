@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 harness-protocol = { path = "../harness-protocol" }
+harness-store = { path = "../harness-store" }
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

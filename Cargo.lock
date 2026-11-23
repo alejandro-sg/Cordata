@@ -3662,11 +3662,21 @@ name = "harness-security"
 version = "0.5.0"
 dependencies = [
  "harness-protocol",
+ "harness-store",
  "regex",
  "security-framework",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "harness-store"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

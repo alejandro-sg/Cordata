@@ -100,6 +100,7 @@ pub fn cordata_home() -> Option<PathBuf> {
 
 pub mod auto;
 pub mod hooks;
+pub mod receipts;
 
 /// The kill switch file: `$CORDATA_HOME/HALT` (`~/.cordata/HALT` by default). Every sandbox profile denies the Cordata
 /// home, relocated or not (`sandbox_seatbelt::chat::relocated_home_rules`), so nothing a command or a
