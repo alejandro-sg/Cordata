@@ -96,10 +96,17 @@ pub struct WorkerResult {
     /// The provider's own reading of its quota windows.
     #[serde(default)]
     pub provider_quota: Value,
+    /// H-11 epoch fencing token echoed from [`TaskPacket::epoch`]. `0` means unfenced/unset.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub epoch: u32,
 }
 
 fn one() -> i64 {
     1
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 impl WorkerResult {
@@ -124,6 +131,7 @@ impl WorkerResult {
             denied: Vec::new(),
             requests: 1,
             provider_quota: Value::Null,
+            epoch: 0,
         }
     }
 

@@ -284,6 +284,7 @@ impl CliWorker {
         r.error_message = Some(error.to_owned());
         r.model = self.model(task);
         r.requests = 0;
+        r.epoch = task.epoch;
         r
     }
 
@@ -604,6 +605,7 @@ impl CliWorker {
         r.denied = st.denied.iter().take(50).cloned().collect();
         r.requests = st.requests.max(1);
         r.provider_quota = st.quota_info.clone();
+        r.epoch = task.epoch;
         r
     }
 }

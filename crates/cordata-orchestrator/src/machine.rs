@@ -780,12 +780,14 @@ impl<'a> Machine<'a> {
             artifacts_dir: Some(artifacts_dir(&self.home, &self.record.run_id)),
             step_check: self.step_check().await,
             blocked_wait_s: self.config.blocked_wait_s,
+            epochs: self.record.epochs.clone(),
             ..ExecConfig::default()
         };
         let executor = StepExecutor::new(&self.record.run_id, Path::new(&self.project), plan, candidates, self.runs, self.events, self.handoffs, self.quota, self.checkpoints, cfg);
         let result = executor.run().await;
         let ran_plan = executor.plan.lock().unwrap().clone();
         let used_candidates = executor.candidates.lock().unwrap().clone();
+        self.record.epochs = executor.epochs.lock().unwrap().clone();
         drop(executor);
         if let Ok(v) = self.runs.load_run(&self.record.run_id) {
             self.run_version = Some(v.version);

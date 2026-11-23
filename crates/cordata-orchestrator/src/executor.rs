@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use harness_orchestra::{Allowance, EnvelopeState, HandoffStore, Headroom, QuotaLedger, Unit};
+use harness_orchestra::{Allowance, EnvelopeState, EpochFence, HandoffStore, Headroom, QuotaLedger, Unit};
 use harness_store::{EventLog, RunStore};
 use serde_json::{Value, json};
 
@@ -147,6 +147,8 @@ pub struct Config {
     /// How long a step that said it is blocked waits for the person's answer (`RunConfig::blocked_wait_s`). `0`: it
     /// does not park, and what it asked is just why that attempt failed.
     pub blocked_wait_s: f64,
+    /// Initial H-11 epoch fence (seeded from `RunRecord::epochs` across pause/resume).
+    pub epochs: EpochFence,
 }
 
 impl Default for Config {
@@ -170,6 +172,7 @@ impl Default for Config {
             artifacts_dir: None,
             step_check: None,
             blocked_wait_s: 0.0,
+            epochs: EpochFence::new(),
         }
     }
 }
@@ -243,6 +246,8 @@ pub struct StepExecutor<'a> {
     inflight: Mutex<HashMap<String, Arc<dyn Worker>>>,
     /// The bus messages already reported as events.
     bus_reported: Mutex<u64>,
+    /// H-11 monotonic epoch fence across steps in this run.
+    pub epochs: Mutex<EpochFence>,
 }
 
 fn min_opt<T: PartialOrd + Copy>(a: Option<T>, b: Option<T>) -> Option<T> {
@@ -270,6 +275,7 @@ impl<'a> StepExecutor<'a> {
         cfg.max_parallel = cfg.max_parallel.max(1);
         let packet = cfg.start_packet.take();
         let benched = cfg.benched.clone();
+        let epochs = std::mem::take(&mut cfg.epochs);
         Self {
             run_id: run_id.into(),
             project: project.to_owned(),
@@ -287,6 +293,7 @@ impl<'a> StepExecutor<'a> {
             tree_broken: std::sync::atomic::AtomicBool::new(false),
             inflight: Mutex::new(HashMap::new()),
             bus_reported: Mutex::new(0),
+            epochs: Mutex::new(epochs),
         }
     }
 
@@ -757,6 +764,7 @@ impl<'a> StepExecutor<'a> {
             task.effort = candidate.candidate.effort.clone();
             task.checkpoint_hash = step_now.checkpoint_hash.clone();
             task.handoff_context = ctx.packet.as_ref().map(HandoffPacket::context);
+            let dispatched_epoch = self.epochs.lock().unwrap().issue_for_packet(&step.step_id, &mut task);
             // Claude Code takes an MCP server per run (`--mcp-config`); a CLI without one sees what peers said so far.
             let grant = match (&self.cfg.bus, candidate.candidate.family.as_str()) {
                 (Some(bus), "claude_code") => bus.grant(&step.step_id, "execute", &candidate.key(), &task.file_scope).ok(),
@@ -790,7 +798,7 @@ impl<'a> StepExecutor<'a> {
             self.emit(
                 harness_protocol::RunEventKind::StepDispatch,
                 json!({"step_id": step.step_id, "worker": candidate.key(), "pool_id": pool_id, "complexity": step.complexity, "budget_usd": budget_usd,
-                       "budget_tokens": task.budget_tokens, "handoff": ctx.packet.as_ref().map(|p| p.handoff_id.clone())}),
+                       "budget_tokens": task.budget_tokens, "epoch": dispatched_epoch, "handoff": ctx.packet.as_ref().map(|p| p.handoff_id.clone())}),
             );
             let tape = self.cfg.artifacts_dir.as_ref().map(|dir| {
                 Arc::new(crate::tape::StepTape::new(
@@ -884,6 +892,15 @@ impl<'a> StepExecutor<'a> {
                 }
             }
             self.inflight.lock().unwrap().remove(&task_id);
+            {
+                let mut epochs = self.epochs.lock().unwrap();
+                let check = epochs.verify_dispatched_result(&step.step_id, dispatched_epoch, &result);
+                epochs.retire(&step.step_id);
+                if let Err(err) = check {
+                    result.status = "failed".into();
+                    result.error_message = Some(format!("stale worker epoch rejected (H-11): {err}"));
+                }
+            }
             if let Some(t) = &tape {
                 let res_json = serde_json::to_value(&result).unwrap_or(json!({}));
                 t.record_result(&result.status, &res_json);

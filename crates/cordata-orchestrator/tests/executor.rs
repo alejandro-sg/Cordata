@@ -901,3 +901,35 @@ async fn an_action_refused_with_no_rule_parks_the_step_and_a_pause_keeps_the_que
     assert!(step.blocked_reason.unwrap().starts_with(cordata_orchestrator::executor::ASKS));
     assert_eq!(step.blocked_until, None);
 }
+
+#[tokio::test]
+async fn executor_assigns_monotonic_epochs_and_rejects_stale_epoch_results() {
+    let e = env(two_pools(100_000.0));
+    let w = ScriptedWorker::new("w", |task, n| {
+        write(task, &step_of(task), &format!("ok attempt {n}"));
+        let mut r = WorkerResult::new("w", "completed");
+        r.files_changed = vec![format!("calc/{}.txt", step_of(task))];
+        // Attempt 1 lies with a stale/wrong epoch (epoch + 99 or 1 when >= 2); attempt 2 echoes task.epoch.
+        r.epoch = if n == 1 { task.epoch + 10 } else { task.epoch };
+        r
+    });
+    let cp = CopyCheckpoints::new(&e.store);
+    let ex = exec(&e, plan_of(1, "rollback_checkpoint", 2.0), vec![runnable(&w, "m", "claude_code", "anthropic")], &cp, Config::default());
+    let out = ex.run().await;
+    assert_eq!(out.status, "completed", "{}", out.reason);
+    let calls = w.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].epoch, 1);
+    assert_eq!(calls[1].epoch, 2);
+    assert_eq!(out.results["s1"][0]["status"], json!("failed"));
+    assert!(
+        out.results["s1"][0]["error_message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("stale worker epoch rejected (H-11)")
+    );
+    assert_eq!(out.results["s1"][1]["status"], json!("completed"));
+    let dispatches = kinds(&e, "step_dispatch");
+    assert_eq!(dispatches[0]["epoch"], json!(1));
+    assert_eq!(dispatches[1]["epoch"], json!(2));
+}

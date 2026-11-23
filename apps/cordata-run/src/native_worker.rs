@@ -107,6 +107,7 @@ impl Worker for NativeWorker {
             let prompt = prompting::compose(&task, false, !scope.is_empty());
             let mut r = WorkerResult::new(&self.id, "failed");
             r.model = Some(model.clone());
+            r.epoch = task.epoch;
             let (mut text, mut requests, mut denied) = (String::new(), 0i64, Vec::<String>::new());
             let outcome: Result<(), String> = if let Err(e) = session.send_prompt(prompt) {
                 Err(e.to_string())
