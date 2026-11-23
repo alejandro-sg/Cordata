@@ -8,6 +8,7 @@ use cordata_economizer::cache_align::{PrefixTracker, layout};
 use cordata_economizer::compactor::{age, compact};
 use cordata_economizer::toolprune::{ToolDefinition, ToolPruner};
 use cordata_economizer::{Profile, estimate_tokens};
+use harness_protocol::ToolKind;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -34,20 +35,25 @@ pub struct TaskCost {
 }
 
 fn tool_catalog() -> Vec<ToolDefinition> {
-    let tool = |name: &str, description: &str, params: &[&str]| {
+    let tool = |name: &str, kind: ToolKind, description: &str, params: &[&str]| {
         let properties: serde_json::Map<_, _> = params.iter().map(|p| ((*p).to_owned(), json!({"type": "string"}))).collect();
-        ToolDefinition { name: name.into(), description: description.into(), schema: json!({"type": "object", "properties": properties, "required": params}) }
+        ToolDefinition {
+            name: name.into(),
+            kind,
+            description: description.into(),
+            schema: json!({"type": "object", "properties": properties, "required": params}),
+        }
     };
     vec![
-        tool("read_file", "Read a file of the project, optionally a line range.", &["path"]),
-        tool("edit_file", "Replace one exact string in a file of the project.", &["path", "old", "new"]),
-        tool("run_command", "Run a shell command in the project folder, offline unless network is set.", &["command"]),
-        tool("code_search", "Search the project's files for a regular expression.", &["query"]),
-        tool("code_outline", "List the definitions in one file.", &["path"]),
-        tool("code_map", "A ranked map of the project's definitions for a question.", &["query"]),
-        tool("git_diff", "Show the working tree's changes.", &[]),
-        tool("git_log", "Show recent commits.", &[]),
-        tool("acp_registry_search", "Search the ACP agent registry.", &["query"]),
+        tool("read_file", ToolKind::Read, "Read a file of the project, optionally a line range.", &["path"]),
+        tool("edit_file", ToolKind::Edit, "Replace one exact string in a file of the project.", &["path", "old", "new"]),
+        tool("run_command", ToolKind::Execute, "Run a shell command in the project folder, offline unless network is set.", &["command"]),
+        tool("code_search", ToolKind::Search, "Search the project's files for a regular expression.", &["query"]),
+        tool("code_outline", ToolKind::Read, "List the definitions in one file.", &["path"]),
+        tool("code_map", ToolKind::Search, "A ranked map of the project's definitions for a question.", &["query"]),
+        tool("git_diff", ToolKind::Read, "Show the working tree's changes.", &[]),
+        tool("git_log", ToolKind::Read, "Show recent commits.", &[]),
+        tool("acp_registry_search", ToolKind::Search, "Search the ACP agent registry.", &["query"]),
     ]
 }
 

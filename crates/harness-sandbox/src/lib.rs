@@ -6,8 +6,9 @@
 //! * [`CowCopy`]   copies a tree cheaply (clonefile, FICLONE, git worktree, plain copy).
 //! * [`PeerAuth`]  says who is on the other end of a local socket.
 
+use std::collections::BTreeMap;
 use std::future::Future;
-use std::os::fd::BorrowedFd;
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::Duration;
@@ -28,18 +29,46 @@ pub struct Confinement {
     pub timeout: Duration,
 }
 
-/// What to run: an argument vector and its working folder. A tool returns one; the pipeline runs it (H-01).
+/// What to run: an argument vector, working folder, optional extra environment variables, and optional timeout.
+/// A tool or MCP launcher returns one; the pipeline or sandbox runner executes it (H-01, H-15).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecPlan {
     pub argv: Vec<String>,
     pub cwd: PathBuf,
+    pub env: BTreeMap<String, String>,
+    pub timeout: Option<Duration>,
 }
 
 impl ExecPlan {
     /// `program` with `args`, in `cwd`.
     pub fn new(cwd: impl Into<PathBuf>, argv: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self { argv: argv.into_iter().map(Into::into).collect(), cwd: cwd.into() }
+        Self { argv: argv.into_iter().map(Into::into).collect(), cwd: cwd.into(), env: BTreeMap::new(), timeout: None }
     }
+
+    /// Adds explicit environment variables (merged on top of the sandbox's scrubbed allowlist).
+    pub fn with_env(mut self, env: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.env.extend(env);
+        self
+    }
+
+    /// Requests a specific execution timeout (bounded by [`Confinement::timeout`]).
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+}
+
+/// Lifecycle control for a long-lived confined child process (such as an MCP server, H-15).
+pub trait ConfinedHandle: Send + Sync {
+    /// Terminates the confined child and its process group.
+    fn kill(&mut self);
+}
+
+/// A long-lived confined child process with piped stdin/stdout.
+pub struct ConfinedChild {
+    pub stdin: OwnedFd,
+    pub stdout: OwnedFd,
+    pub process: Box<dyn ConfinedHandle>,
 }
 
 /// How a confined command ended.
@@ -86,6 +115,8 @@ pub trait Sandbox: Send + Sync {
     /// `Err` means every command is refused (fail closed).
     fn probe(&self) -> Result<Capabilities, Unavailable>;
     fn run<'a>(&'a self, plan: ExecPlan, confinement: &'a Confinement) -> BoxFuture<'a, Result<Exit, SandboxError>>;
+    /// Starts a long-lived confined child with piped stdin/stdout (H-15). Fails closed if [`Sandbox::probe`] fails.
+    fn spawn_stdio<'a>(&'a self, plan: ExecPlan, confinement: &'a Confinement) -> BoxFuture<'a, Result<ConfinedChild, SandboxError>>;
 }
 
 /// How [`CowCopy`] copies.
@@ -133,6 +164,10 @@ pub mod noop {
 
         fn run<'a>(&'a self, plan: ExecPlan, _confinement: &'a Confinement) -> BoxFuture<'a, Result<Exit, SandboxError>> {
             Box::pin(async move { Ok(Exit { code: Some(0), output: plan.argv.join(" "), dropped: 0 }) })
+        }
+
+        fn spawn_stdio<'a>(&'a self, _plan: ExecPlan, _confinement: &'a Confinement) -> BoxFuture<'a, Result<ConfinedChild, SandboxError>> {
+            Box::pin(async move { Err(SandboxError::Unavailable("noop sandbox does not spawn stdio processes".into())) })
         }
     }
 }

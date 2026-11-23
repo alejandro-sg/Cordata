@@ -3,12 +3,13 @@
 //! one unless the call asked for the network and the person approved it; it never reads `.env` files or credential
 //! directories. Fail closed: when `sandbox-exec` cannot be applied, commands do not run.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use harness_sandbox::{Exit, SandboxError};
+use harness_sandbox::{ConfinedChild, ConfinedHandle, Exit, SandboxError};
 use tokio::process::Command;
 
 use crate::{DOTENV_DENY, DOTENV_TEMPLATES_ALLOW};
@@ -37,19 +38,8 @@ pub const DENY_HOME: &[&str] = &[
     ".kube/config",
 ];
 
-const TEMPLATES: &[&str] = &["example", "sample", "template", "dist"];
-
 /// `.env`, `.env.local` … but not the committed templates (`.env.example`).
-pub fn is_secret_path(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
-    if name == ".env" {
-        return true;
-    }
-    match name.strip_prefix(".env.") {
-        Some(suffix) => !TEMPLATES.contains(&suffix),
-        None => false,
-    }
-}
+pub use harness_security::guard::is_secret_path;
 
 pub fn quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
@@ -209,7 +199,8 @@ pub const UNAVAILABLE: &str = "the Seatbelt sandbox (sandbox-exec) cannot be app
 /// Runs `cmd` under `/bin/zsh -c`, confined. Returns combined stdout+stderr with the exit status.
 pub async fn run(cmd: &str, confinement: &Confinement<'_>, timeout: Duration) -> Result<String, String> {
     let argv = ["/bin/zsh".to_owned(), "-c".to_owned(), cmd.to_owned()];
-    match exec(&argv, confinement.project, confinement, timeout).await {
+    let empty = BTreeMap::new();
+    match exec(&argv, confinement.project, &empty, confinement, timeout).await {
         Ok(exit) if exit.success() => Ok(exit.output),
         Ok(exit) => Err(format!("exit {}\n{}", exit.code.map_or("signal".to_owned(), |c| c.to_string()), exit.output)),
         Err(SandboxError::TimedOut { output }) => Err(format!("timed out after {}s\n{output}", timeout.as_secs())),
@@ -217,26 +208,40 @@ pub async fn run(cmd: &str, confinement: &Confinement<'_>, timeout: Duration) ->
     }
 }
 
-/// Runs `argv` confined: its own process group, the scrubbed environment, output capped per stream. The one place a
-/// confined process is started (`run` and `SeatbeltSandbox` both come here).
-pub(crate) async fn exec(argv: &[String], cwd: &Path, confinement: &Confinement<'_>, timeout: Duration) -> Result<Exit, SandboxError> {
+fn build_command(argv: &[String], cwd: &Path, env: &BTreeMap<String, String>, confinement: &Confinement<'_>) -> Result<Command, SandboxError> {
     if !available() {
         return Err(SandboxError::Unavailable(UNAVAILABLE.into()));
     }
     let home = harness_security::env::var_home_text().unwrap_or_default();
-    let mut child = Command::new(SANDBOX_EXEC)
+    let mut command = Command::new(SANDBOX_EXEC);
+    command
         .arg("-p")
         .arg(process_profile(&home, confinement))
         .args(argv)
         .env_clear()
         .envs(scrubbed_env())
+        .envs(env)
         .current_dir(cwd)
+        // Its own process group, so what the child started in the background dies with it.
+        .process_group(0)
+        .kill_on_drop(true);
+    Ok(command)
+}
+
+/// Runs `argv` confined: its own process group, the scrubbed environment, output capped per stream. The one place a
+/// confined batch process is started (`run` and `SeatbeltSandbox::run` both come here).
+pub(crate) async fn exec(
+    argv: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    confinement: &Confinement<'_>,
+    timeout: Duration,
+) -> Result<Exit, SandboxError> {
+    let mut command = build_command(argv, cwd, env, confinement)?;
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        // Its own process group, so what the shell started in the background dies with it.
-        .process_group(0)
-        .kill_on_drop(true)
         .spawn()
         .map_err(|e| SandboxError::Spawn(format!("could not start the command: {e}")))?;
     // A cancelled turn drops this future: the guard kills the whole group then too.
@@ -261,6 +266,56 @@ pub(crate) async fn exec(argv: &[String], cwd: &Path, confinement: &Confinement<
         Err(_) => Err(SandboxError::TimedOut { output: text }),
         Ok(Err(e)) => Err(SandboxError::Spawn(format!("could not wait for the command: {e}"))),
         Ok(Ok(status)) => Ok(Exit { code: status.code(), output: text, dropped: dropped as usize }),
+    }
+}
+
+/// Starts a long-lived confined child with piped stdin and stdout (H-15).
+pub(crate) async fn spawn_stdio(
+    argv: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    confinement: &Confinement<'_>,
+) -> Result<ConfinedChild, SandboxError> {
+    let mut command = build_command(argv, cwd, env, confinement)?;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| SandboxError::Spawn(format!("cannot start `{}`: {e}", argv.first().map(String::as_str).unwrap_or(""))))?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| SandboxError::Spawn("no stdin".into()))?
+        .into_owned_fd()
+        .map_err(|e| SandboxError::Spawn(format!("stdin fd: {e}")))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| SandboxError::Spawn("no stdout".into()))?
+        .into_owned_fd()
+        .map_err(|e| SandboxError::Spawn(format!("stdout fd: {e}")))?;
+    let pid = child.id();
+    Ok(ConfinedChild { stdin, stdout, process: Box::new(SeatbeltHandle { child: Some(child), pid }) })
+}
+
+struct SeatbeltHandle {
+    child: Option<tokio::process::Child>,
+    pid: Option<u32>,
+}
+
+impl Drop for SeatbeltHandle {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+impl ConfinedHandle for SeatbeltHandle {
+    fn kill(&mut self) {
+        kill_group(self.pid);
+        if let Some(mut child) = self.child.take() {
+            let _ = child.start_kill();
+        }
     }
 }
 

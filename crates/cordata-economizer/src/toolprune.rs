@@ -5,21 +5,24 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
+use harness_protocol::ToolKind;
 use serde_json::Value;
 
 use crate::profile::Profile;
 
-/// Tools every request carries.
-pub const CORE_TOOLS: [&str; 4] = ["read_file", "edit_file", "run_command", "code_search"];
+/// The four core kinds: one representative tool of each kind goes out on every request (T5).
+pub const CORE_KINDS: [ToolKind; 4] = [ToolKind::Read, ToolKind::Edit, ToolKind::Execute, ToolKind::Search];
 
-/// Anything with a tool name, so callers prune their own spec type without converting it.
+/// Anything with a tool name and policy kind, so callers prune their own spec type without converting it.
 pub trait Named {
     fn tool_name(&self) -> &str;
+    fn tool_kind(&self) -> ToolKind;
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolDefinition {
     pub name: String,
+    pub kind: ToolKind,
     pub description: String,
     pub schema: Value,
 }
@@ -27,6 +30,10 @@ pub struct ToolDefinition {
 impl Named for ToolDefinition {
     fn tool_name(&self) -> &str {
         &self.name
+    }
+
+    fn tool_kind(&self) -> ToolKind {
+        self.kind
     }
 }
 
@@ -68,17 +75,22 @@ pub struct ToolPruner {
 }
 
 impl ToolPruner {
-    /// The tools to send: core tools, then the best-scoring others up to `profile.max_tools`.
+    /// The tools to send: one core tool per [`CORE_KINDS`] kind, then the best-scoring others up to `profile.max_tools`.
     /// The result keeps the order of `all_tools`, so the serialized list is stable for prompt caching.
     pub fn select_tools<'a, T: Named>(&self, repo_path: &Path, prompt: &str, all_tools: &'a [T], profile: &Profile) -> Vec<&'a T> {
         let words = words(prompt);
         let usage = self.usage_matrix.get(&repo_path.to_string_lossy().into_owned());
         let mut extras: Vec<(usize, usize)> = Vec::new(); // (score, index)
         let mut chosen = vec![false; all_tools.len()];
+        let mut covered = [false; CORE_KINDS.len()];
         let mut taken = 0;
         for (index, tool) in all_tools.iter().enumerate() {
             let name = tool.tool_name();
-            if CORE_TOOLS.contains(&name) {
+            let kind = tool.tool_kind();
+            if let Some(slot) = CORE_KINDS.iter().position(|k| *k == kind)
+                && !covered[slot]
+            {
+                covered[slot] = true;
                 chosen[index] = true;
                 taken += 1;
                 continue;
@@ -86,7 +98,7 @@ impl ToolPruner {
             let used = usage.and_then(|u| u.get(name)).copied().unwrap_or(0);
             let score = intent_hits(name, &words) * 10 + used.min(9) as usize;
             // History alone never pulls a tool in on the most constrained models.
-            if intent_hits(name, &words) > 0 || (used > 0 && profile.max_tools > CORE_TOOLS.len()) {
+            if intent_hits(name, &words) > 0 || (used > 0 && profile.max_tools > CORE_KINDS.len()) {
                 extras.push((score, index));
             }
         }
@@ -125,16 +137,24 @@ mod tests {
     use super::*;
     use crate::profile::Profile;
 
-    /// The engine's five tools: the core four and the outline.
+    const CORE_NAMES: [&str; 4] = ["read_file", "edit_file", "run_command", "code_search"];
+
+    /// The engine's five tools: the core four (one per `CORE_KINDS`) and the outline.
     fn catalog() -> Vec<ToolDefinition> {
-        let mut names: Vec<String> = CORE_TOOLS.iter().map(|s| (*s).to_owned()).collect();
-        names.push("code_outline".into());
-        names
+        let items = [
+            ("read_file", ToolKind::Read),
+            ("edit_file", ToolKind::Edit),
+            ("run_command", ToolKind::Execute),
+            ("code_search", ToolKind::Search),
+            ("code_outline", ToolKind::Read),
+        ];
+        items
             .into_iter()
-            .map(|name| ToolDefinition {
+            .map(|(name, kind)| ToolDefinition {
                 description: format!("{name}: a tool with a deliberately wordy description so each schema costs real tokens, {}", "lorem ipsum ".repeat(12)),
                 schema: json!({"type":"object","properties":{"path":{"type":"string","description":"x".repeat(150)}},"required":["path"]}),
-                name,
+                name: name.into(),
+                kind,
             })
             .collect()
     }
@@ -147,7 +167,7 @@ mod tests {
     fn a_small_model_gets_only_the_core_and_pays_for_fewer_tools() {
         let all = catalog();
         let selected = ToolPruner::default().select_tools(Path::new("/r"), "explain this function", &all, &Profile::for_model("llama3:8b"));
-        assert_eq!(names(&selected), CORE_TOOLS);
+        assert_eq!(names(&selected), CORE_NAMES);
         let full: usize = all.iter().map(ToolDefinition::tokens).sum();
         let pruned: usize = selected.iter().map(|t| t.tokens()).sum();
         assert!(pruned < full, "pruned {pruned} of {full}");
@@ -160,7 +180,30 @@ mod tests {
         let got = names(&ToolPruner::default().select_tools(Path::new("/r"), "give me an overview of the structure", &all, &claude));
         assert_eq!(got, ["read_file", "edit_file", "run_command", "code_search", "code_outline"]);
         let quiet = names(&ToolPruner::default().select_tools(Path::new("/r"), "fix the bug", &all, &claude));
-        assert_eq!(quiet, CORE_TOOLS);
+        assert_eq!(quiet, CORE_NAMES);
+    }
+
+    #[test]
+    fn core_tools_are_keyed_by_kind_and_mcp_tools_join_the_scorer() {
+        let make = |name: &str, kind: ToolKind| ToolDefinition {
+            name: name.into(),
+            kind,
+            description: name.into(),
+            schema: json!({"type":"object"}),
+        };
+        let all = vec![
+            make("inspect_schema", ToolKind::Read),
+            make("apply_patch", ToolKind::Edit),
+            make("explain_plan", ToolKind::Execute),
+            make("grep_queries", ToolKind::Search),
+            make("extra_outline", ToolKind::Read),
+            make("mcp__sqlite__read_query", ToolKind::Unknown),
+        ];
+        let claude = Profile::for_model("claude-sonnet-5-5");
+        let quiet = names(&ToolPruner::default().select_tools(Path::new("/r"), "fix it", &all, &claude));
+        assert_eq!(quiet, ["inspect_schema", "apply_patch", "explain_plan", "grep_queries"]);
+        let sqlite = names(&ToolPruner::default().select_tools(Path::new("/r"), "run a sqlite query", &all, &claude));
+        assert!(sqlite.contains(&"mcp__sqlite__read_query".into()), "{sqlite:?}");
     }
 
     #[test]

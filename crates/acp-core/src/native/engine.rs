@@ -324,7 +324,13 @@ pub(crate) async fn drive(
     let economizer = Economizer::new(provider.model(), state_dir);
     let approvals = super::mcp::approved(mcp_home.as_deref());
     let (servers, held) = super::mcp::configured(mcp_home.as_deref(), &options.cwd, &approvals);
-    let (mcp, mut startup) = super::mcp::McpManager::start(servers, &options.cwd).await;
+    let mcp_confinement = harness_sandbox::Confinement {
+        project: options.cwd.clone(),
+        write_roots: Vec::new(),
+        network: false,
+        timeout: std::time::Duration::from_secs(10),
+    };
+    let (mcp, mut startup) = super::mcp::McpManager::start(servers, &sandbox_seatbelt::SeatbeltSandbox, &mcp_confinement).await;
     startup.held = held;
     let (hooks, held_hooks) = HooksRegistry::load_for_workspace(&options.cwd, &approvals);
     for notice in startup.notices().into_iter().chain(held_hooks) {
@@ -557,7 +563,8 @@ impl Agent<'_> {
         age_history(history, &self.economizer.profile);
 
         // G5: estimate and emit context breakdown
-        let pruned_count = tools::specs().len().saturating_sub(specs.len());
+        let total_tools = tools::specs().len() + self.mcp.tools().len();
+        let pruned_count = total_tools.saturating_sub(specs.len());
         let breakdown = estimate_context_breakdown(&system, history, &specs, pruned_count);
         let _ = events.send(AppEvent::Context(breakdown));
 
@@ -664,6 +671,10 @@ impl Agent<'_> {
         impl cordata_economizer::toolprune::Named for NamedSpec<'_> {
             fn tool_name(&self) -> &str {
                 &self.0.name
+            }
+
+            fn tool_kind(&self) -> harness_protocol::ToolKind {
+                tools::kind_of(&self.0.name).protocol()
             }
         }
         let mut all = tools::specs();
