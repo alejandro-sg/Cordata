@@ -185,7 +185,7 @@ pub(crate) fn ere(text: &str) -> String {
 }
 
 pub(crate) fn sb_string(value: &str) -> String {
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+    sandbox_seatbelt::chat::quote(value)
 }
 
 /// The profile lines that confine writes inside `root` to `scope`. An empty scope means read-only.
@@ -236,76 +236,28 @@ pub fn seatbelt_rules<S: AsRef<str>>(root: &str, scope: &[S]) -> Vec<String> {
     lines
 }
 
-const DENY_HOME: &[&str] = &[
-    ".cordata",
-    ".ssh",
-    ".gnupg",
-    ".git-credentials",
-    ".npmrc",
-    ".pypirc",
-    ".gemini",
-    ".anthropic",
-    ".config/op",
-    ".aws",
-    ".netrc",
-    ".config/gh",
-    ".docker/config.json",
-    ".kube/config",
-];
+// The denials and the profile around the scope rules are `sandbox-seatbelt`'s, one builder for chat commands and
+// workers (harness RFC M2b). These keep their names for the orchestrator's callers.
 
-/// `scrubbed_sandbox.seatbelt_profile`: `(allow default)` and then deny — the denials are the secrets.
+/// `(allow default)` and then deny: the denials are the secrets.
 pub fn base_profile(home: &str) -> Vec<String> {
-    let mut lines = vec![
-        "(version 1)".to_owned(),
-        "(allow default)".to_owned(),
-        r#"(deny file-read* file-write* (regex #"(^|/)\.env($|\.[^/]*$)"))"#.to_owned(),
-        r#"(allow file-read* (regex #"(^|/)\.env\.(example|sample|template|dist)$"))"#.to_owned(),
-        // Hooks and config that git later runs outside any sandbox (`core.fsmonitor`, `core.hooksPath`, filters).
-        r#"(deny file-write* (regex #"/\.git/(config|hooks(/|$)|info/attributes$|modules/.+/(config|hooks(/|$)))"))"#.to_owned(),
-    ];
-    lines.extend(DENY_HOME.iter().map(|rel| format!("(deny file-read* file-write* (subpath {}))", sb_string(&format!("{home}/{rel}")))));
-    lines
+    sandbox_seatbelt::worker::base_profile(home)
 }
 
-/// What the Antigravity CLI itself needs under the denied `~/.gemini`, appended to *its* profile only (the last
-/// matching rule wins): its state folder read-write, its config read-only. What it later runs outside any sandbox stays
-/// shut — its binaries, updater, MCP and settings files — so a confined worker cannot plant code or a server there.
+/// What the Antigravity CLI itself needs under the denied `~/.gemini` (see `sandbox_seatbelt::worker`).
 pub fn agy_home_rules(home: &str) -> Vec<String> {
-    let cli = format!("{home}/.gemini/antigravity-cli");
-    let mut lines = vec![
-        format!("(allow file-read* file-write* (subpath {}))", sb_string(&cli)),
-        format!("(allow file-read* (subpath {}))", sb_string(&format!("{home}/.gemini/config"))),
-    ];
-    let shut = ["bin", "builtin", "updater", "mcp"].iter().map(|d| format!("(subpath {})", sb_string(&format!("{cli}/{d}"))));
-    let files = ["settings.json"].iter().map(|f| format!("(literal {})", sb_string(&format!("{cli}/{f}"))));
-    lines.push(format!("(deny file-write* {})", shut.chain(files).collect::<Vec<_>>().join(" ")));
-    lines
+    sandbox_seatbelt::worker::agy_home_rules(home)
 }
 
 /// The scoped profile, plus a connect allowance for this run's bus socket. It lives under `~/.cordata`, which stays
 /// unreadable and unwritable: the worker can talk to its own bus but not replace it or reach another run's.
 pub fn scoped_profile_with_bus<S: AsRef<str>>(root: &str, scope: &[S], home: &str, bus_socket: Option<&str>) -> String {
-    let base = base_profile(home);
-    let (head, tail) = base.split_at(2);
-    let rules = seatbelt_rules(root, scope);
-    let mut sockets = socket_rules(root);
-    if let Some(socket) = bus_socket {
-        sockets.push(format!("(allow network-outbound (remote unix-socket (path-literal {})))", sb_string(socket)));
-    }
-    head.iter().chain(rules.iter()).chain(tail.iter()).chain(sockets.iter()).cloned().collect::<Vec<_>>().join("\n") + "\n"
+    sandbox_seatbelt::worker::profile(home, root, &seatbelt_rules(root, scope), bus_socket)
 }
 
-/// Unix sockets lead to local daemons that act outside the sandbox (herdr and other multiplexers start programs,
-/// Docker runs containers, ssh-agent signs). A worker reaches only sockets in its project and temporary folders, plus
-/// mDNSResponder's for name resolution; launchd's per-login sockets under `/private/tmp` stay shut.
+/// Unix sockets a worker may reach (see `sandbox_seatbelt::worker::socket_rules`).
 pub fn socket_rules(root: &str) -> Vec<String> {
-    let real = std::fs::canonicalize(root).map_or_else(|_| root.to_owned(), |p| p.to_string_lossy().into_owned());
-    // One rule per place: Seatbelt does not OR several filters inside one `(remote unix-socket …)`; a combined rule
-    // matched nothing, which shut DNS and left every confined worker unable to reach its provider.
-    let mut rules = vec!["(deny network-outbound (remote unix-socket))".to_owned()];
-    rules.extend([format!("(subpath {})", sb_string(&real)), "(subpath \"/private/tmp\")".into(), "(subpath \"/private/var/folders\")".into(), "(path-literal \"/private/var/run/mDNSResponder\")".into()].iter().map(|f| format!("(allow network-outbound (remote unix-socket {f}))")));
-    rules.push(r#"(deny network-outbound (remote unix-socket (path-regex #"^/private/tmp/com\.apple\.launchd\.[^/]+/")))"#.to_owned());
-    rules
+    sandbox_seatbelt::worker::socket_rules(root)
 }
 
 #[cfg(test)]
@@ -460,10 +412,11 @@ mod tests {
     }
 }
 
-/// Harness RFC M2b: the worker profiles, pinned before they move to `sandbox-seatbelt` (that crate's
-/// `seatbelt_profile_golden` holds the same files). `UPDATE_GOLDEN=1` re-records.
+/// Harness RFC M2b: the worker profiles this crate composes (scope rules plus `sandbox-seatbelt`'s denials) keep
+/// the bytes the old builder produced; `sandbox-seatbelt`'s `seatbelt_profile_golden` reads the same files.
+/// `UPDATE_GOLDEN=1` re-records.
 #[cfg(test)]
-mod golden_before_move {
+mod seatbelt_golden {
     use super::*;
 
     fn check(name: &str, text: &str) {

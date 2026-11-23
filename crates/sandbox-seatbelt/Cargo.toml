@@ -1,0 +1,17 @@
+[package]
+name = "sandbox-seatbelt"
+description = "The macOS Seatbelt backend of the Cordata harness: one profile builder for chat commands and orchestrator workers (harness RFC M2b)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+harness-sandbox = { path = "../harness-sandbox" }
+harness-security = { path = "../harness-security" }
+libc.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

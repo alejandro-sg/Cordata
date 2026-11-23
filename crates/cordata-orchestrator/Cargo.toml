@@ -10,6 +10,7 @@ publish = false
 harness-security = { path = "../harness-security" }
 cordata-checkpoints = { path = "../cordata-checkpoints" }
 harness-protocol = { path = "../harness-protocol" }
+sandbox-seatbelt = { path = "../sandbox-seatbelt" }
 cordata-guard = { path = "../cordata-guard" }
 cordata-ledger = { path = "../cordata-ledger" }
 cordata-bus = { path = "../cordata-bus" }

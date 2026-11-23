@@ -12,6 +12,7 @@ name = "cordata-bus"
 path = "src/main.rs"
 
 [dependencies]
+harness-sandbox = { path = "../harness-sandbox" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

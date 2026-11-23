@@ -64,6 +64,7 @@ dependencies = [
  "ignore",
  "libc",
  "regex",
+ "sandbox-seatbelt",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1289,6 +1290,7 @@ dependencies = [
 name = "cordata-bus"
 version = "0.5.0"
 dependencies = [
+ "harness-sandbox",
  "harness-security",
  "libc",
  "serde",
@@ -1385,6 +1387,7 @@ dependencies = [
  "jsonschema",
  "libc",
  "regex",
+ "sandbox-seatbelt",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -3645,6 +3648,13 @@ version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "harness-sandbox"
+version = "0.5.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]
@@ -7246,6 +7256,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "sandbox-seatbelt"
+version = "0.5.0"
+dependencies = [
+ "harness-sandbox",
+ "harness-security",
+ "libc",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

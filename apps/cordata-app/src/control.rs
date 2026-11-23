@@ -33,6 +33,9 @@ pub fn enabled() -> bool {
 }
 
 /// The peer's user is this process's user. A socket file's mode is advisory on macOS; the credentials are not.
+/// `getpeereid` is macOS's: elsewhere no peer is trusted until the Linux `SO_PEERCRED` path lands (B13; harness RFC
+/// R0a), so the window builds there and refuses every caller.
+#[cfg(target_os = "macos")]
 fn same_user(stream: &UnixStream) -> bool {
     use std::os::fd::AsRawFd;
     let (mut uid, mut gid) = (0, 0);
@@ -40,6 +43,11 @@ fn same_user(stream: &UnixStream) -> bool {
     let ok = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } == 0;
     // SAFETY: getuid has no preconditions.
     ok && uid == unsafe { libc::getuid() }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn same_user(_stream: &UnixStream) -> bool {
+    false
 }
 
 /// Serves the socket for this window. A socket that answers means another window owns it: `cordata-app do` goes there.
@@ -159,6 +167,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn a_connection_from_this_user_is_this_user() {
         let (a, _b) = UnixStream::pair().unwrap();
         assert!(same_user(&a));

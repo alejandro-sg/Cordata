@@ -1,16 +1,40 @@
 //! Who is on the other end of a unix socket: the same user (`getpeereid`), and which process (`LOCAL_PEERPID`), so
 //! the bus can insist the caller descends from the worker its token was issued to.
+//!
+//! [`LocalPeerAuth`] is `harness_sandbox::PeerAuth` for macOS. Elsewhere it answers `Unsupported`, so the bus compiles
+//! and refuses every caller until the Linux `SO_PEERCRED` implementation lands (harness RFC M2b gates the call, B13;
+//! R0a adds Linux).
 
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream as StdStream;
 
+use harness_sandbox::{PeerAuth, PeerId};
+
+/// The peer's credentials from the kernel.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct LocalPeerAuth;
+
+impl PeerAuth for LocalPeerAuth {
+    #[cfg(target_os = "macos")]
+    fn peer(&self, socket: std::os::fd::BorrowedFd<'_>) -> std::io::Result<PeerId> {
+        let (mut uid, mut gid) = (0, 0);
+        // SAFETY: getpeereid only writes the two out-parameters for a valid connected socket descriptor.
+        if unsafe { libc::getpeereid(socket.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(PeerId { uid, pid: peer_pid(&socket) })
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn peer(&self, _socket: std::os::fd::BorrowedFd<'_>) -> std::io::Result<PeerId> {
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "peer credentials are macOS-only until R0a"))
+    }
+}
+
 /// The peer runs as this process's user. A socket's file mode is advisory on macOS; the credentials are not.
-pub fn same_user(fd: &impl AsRawFd) -> bool {
-    let (mut uid, mut gid) = (0, 0);
-    // SAFETY: getpeereid only writes the two out-parameters for a valid connected socket descriptor.
-    let ok = unsafe { libc::getpeereid(fd.as_raw_fd(), &mut uid, &mut gid) } == 0;
+pub fn same_user(fd: &impl AsFd) -> bool {
     // SAFETY: getuid has no preconditions.
-    ok && uid == unsafe { libc::getuid() }
+    LocalPeerAuth.peer(fd.as_fd()).is_ok_and(|p| p.uid == unsafe { libc::getuid() })
 }
 
 /// The connecting process's pid.
@@ -78,6 +102,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn a_socket_pair_reports_this_user_and_process() {
         let (a, _b) = StdStream::pair().unwrap();
         assert!(same_user(&a));

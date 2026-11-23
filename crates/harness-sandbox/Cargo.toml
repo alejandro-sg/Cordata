@@ -1,0 +1,14 @@
+[package]
+name = "harness-sandbox"
+description = "L1 platform seams of the Cordata harness: Sandbox, Confinement, ExecPlan, CowCopy, PeerAuth (harness RFC M2b)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Traits and plain types only: backends (Seatbelt, Linux, clonefile, SO_PEERCRED) live in L3 crates.
+[dependencies]
+
+[dev-dependencies]
+tokio.workspace = true
