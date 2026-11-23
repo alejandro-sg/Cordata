@@ -1,0 +1,132 @@
+{
+  "pools": [
+    {
+      "pool_id": "claude_code",
+      "family": "claude_code",
+      "unit": "usd",
+      "used": 0.0,
+      "limit": 20.0,
+      "pct": 0.0,
+      "level": "ok",
+      "window_seconds": 18000,
+      "weekly_used": 0.0,
+      "weekly_limit": 150.0,
+      "limited_until": null,
+      "to_hard": 19.0,
+      "to_soft": 16.0,
+      "provider_pct": null,
+      "resets_at": null,
+      "source": "meter"
+    },
+    {
+      "pool_id": "antigravity_claude",
+      "family": "antigravity",
+      "unit": "tokens",
+      "used": 0.0,
+      "limit": 3000000.0,
+      "pct": 0.0,
+      "level": "ok",
+      "window_seconds": 18000,
+      "weekly_used": 0.0,
+      "weekly_limit": null,
+      "limited_until": null,
+      "to_hard": 2850000.0,
+      "to_soft": 2400000.0,
+      "provider_pct": null,
+      "resets_at": null,
+      "source": "meter"
+    },
+    {
+      "pool_id": "antigravity",
+      "family": "antigravity",
+      "unit": "tokens",
+      "used": 0.0,
+      "limit": 8000000.0,
+      "pct": 0.0,
+      "level": "ok",
+      "window_seconds": 18000,
+      "weekly_used": 0.0,
+      "weekly_limit": null,
+      "limited_until": null,
+      "to_hard": 7600000.0,
+      "to_soft": 6400000.0,
+      "provider_pct": null,
+      "resets_at": null,
+      "source": "meter"
+    },
+    {
+      "pool_id": "ollama_local",
+      "family": "ollama",
+      "unit": "requests",
+      "used": 0.0,
+      "limit": null,
+      "pct": 0.0,
+      "level": "ok",
+      "window_seconds": 18000,
+      "weekly_used": 0.0,
+      "weekly_limit": null,
+      "limited_until": null,
+      "to_hard": null,
+      "to_soft": null,
+      "provider_pct": null,
+      "resets_at": null,
+      "source": "meter"
+    },
+    {
+      "pool_id": "ollama_cloud",
+      "family": "ollama",
+      "unit": "requests",
+      "used": 0.0,
+      "limit": 600.0,
+      "pct": 0.0,
+      "level": "ok",
+      "window_seconds": 3600,
+      "weekly_used": 0.0,
+      "weekly_limit": null,
+      "limited_until": null,
+      "to_hard": 570.0,
+      "to_soft": 480.0,
+      "provider_pct": null,
+      "resets_at": null,
+      "source": "meter"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "run-golden",
+      "state": "paused",
+      "goal": "write the golden files",
+      "cwd": "/p/golden",
+      "updated": 1700000100.0,
+      "handoffs": 1,
+      "drift_retries": 1,
+      "replans": 0,
+      "reason": "a worker asked",
+      "usage": {
+        "calls": 2,
+        "tokens": 1500,
+        "cost_usd": 0.0123
+      },
+      "needs_you": [
+        {
+          "step_id": "s2",
+          "question": "which format should b use?",
+          "answer": "cordata resume run-golden --direction \"…\""
+        }
+      ]
+    }
+  ],
+  "handoffs": [
+    {
+      "handoff_id": "h-golden",
+      "session_id": "run-golden",
+      "timestamp": 1700000050.0,
+      "reason": "usage_low",
+      "step_id": "s2",
+      "step_status": "pending",
+      "from_worker": "claude_code",
+      "to_worker": "antigravity"
+    }
+  ],
+  "ts": 0
+}

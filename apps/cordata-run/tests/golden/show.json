@@ -1,0 +1,84 @@
+{
+  "run_id": "run-golden",
+  "goal": "write the golden files",
+  "cwd": "/p/golden",
+  "state": "paused",
+  "task_class": "code",
+  "plan": {
+    "plan_id": "p1",
+    "goal": "write the golden files",
+    "acceptance_criteria": [],
+    "assumptions": [],
+    "steps": [
+      {
+        "step_id": "s1",
+        "name": "write a",
+        "description": "write a",
+        "file_scope": [
+          "a.txt"
+        ],
+        "status": "completed",
+        "attempts": 1
+      },
+      {
+        "step_id": "s2",
+        "name": "ask",
+        "description": "ask first",
+        "file_scope": [
+          "b.txt"
+        ],
+        "status": "blocked",
+        "blocked_reason": "asks: which format should b use?",
+        "attempts": 1
+      }
+    ]
+  },
+  "start_checkpoint": null,
+  "drift_retries": 1,
+  "replans": 0,
+  "recoveries": 0,
+  "reason": "a worker asked",
+  "audit": null,
+  "workers": {
+    "audit": [],
+    "conformance": [],
+    "execute": [],
+    "harden": [],
+    "plan": [],
+    "research": []
+  },
+  "research": null,
+  "planner": null,
+  "rounds": 0,
+  "usage": [
+    {
+      "role": "executor",
+      "worker": "claude_code",
+      "calls": 2,
+      "tokens_in": 1200,
+      "tokens_out": 300,
+      "cost_usd": 0.0123
+    }
+  ],
+  "handoffs": [
+    "h-golden"
+  ],
+  "warnings": [],
+  "history": [
+    {
+      "ts": 1700000000.0,
+      "state": "plan"
+    },
+    {
+      "ts": 1700000100.0,
+      "state": "paused"
+    }
+  ],
+  "session_id": null,
+  "resume_state": null,
+  "synthesis": null,
+  "synth_fixes": 0,
+  "step_log": {},
+  "created": 1700000000.0,
+  "updated": 1700000100.0
+}
