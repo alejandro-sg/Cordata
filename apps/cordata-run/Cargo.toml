@@ -18,7 +18,7 @@ path = "src/main.rs"
 harness-security = { path = "../../crates/harness-security" }
 acp-core.workspace = true
 clap.workspace = true
-cordata-checkpoints = { path = "../../crates/cordata-checkpoints" }
+harness-checkpoints = { path = "../../crates/harness-checkpoints" }
 cordata-doctor = { path = "../cordata-doctor" }
 cordata-evolve = { path = "../cordata-evolve" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
@@ -27,6 +27,7 @@ harness-orchestra = { path = "../../crates/harness-orchestra" }
 harness-protocol = { path = "../../crates/harness-protocol" }
 harness-store = { path = "../../crates/harness-store" }
 store-sqlite = { path = "../../crates/store-sqlite" }
+worker-native = { path = "../../crates/worker-native" }
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -186,6 +186,11 @@ pub fn default_root() -> PathBuf {
         .join("bus")
 }
 
+/// Bus socket directory under an injected [`harness_security::HarnessEnv`].
+pub fn root_for(env: &harness_security::HarnessEnv) -> PathBuf {
+    env.home.join("bus")
+}
+
 /// What a body may carry: no control characters but newlines and tabs, no credential-shaped spans, at most `MAX_BODY`
 /// bytes (cut on a character boundary).
 pub fn clean(body: &str) -> String {
@@ -339,6 +344,49 @@ impl Bus {
         }
         lines.reverse();
         (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+}
+
+impl harness_orchestra::executor::PeerBus for Bus {
+    fn poll_messages(&self, after_seq: u64) -> Option<(u64, Vec<Value>)> {
+        let fresh: Vec<Message> = self.messages().into_iter().filter(|m| m.seq > after_seq).collect();
+        let last_seq = fresh.last()?.seq;
+        let values = fresh.into_iter().map(|m| serde_json::to_value(m).unwrap_or(Value::Null)).collect();
+        Some((last_seq, values))
+    }
+
+    fn grant_task(
+        &self,
+        step_id: &str,
+        role: &str,
+        worker_key: &str,
+        family: &str,
+        scope: &[String],
+        task: &mut harness_orchestra::TaskPacket,
+    ) -> Option<String> {
+        if family != "claude_code" {
+            return None;
+        }
+        let grant = self.grant(step_id, role, worker_key, scope).ok()?;
+        let token = grant.token.clone();
+        task.extensions.insert(grant);
+        Some(token)
+    }
+
+    fn revoke_grant(&self, token: &str) {
+        self.revoke(token);
+    }
+
+    fn digest(&self, max_chars: usize) -> Option<String> {
+        Bus::digest(self, max_chars)
+    }
+
+    fn take_return(&self, step_id: &str, kind: &str) -> Option<String> {
+        Bus::take_return(self, step_id, kind).map(|m| m.body)
+    }
+
+    fn post_system(&self, step_id: &str, worker_key: &str, from: &str, kind: &str, body: &str) {
+        Bus::post_system(self, step_id, worker_key, from, kind, body);
     }
 }
 

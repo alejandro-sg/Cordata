@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 
-use crate::scope;
+use harness_orchestra::scope;
 
 const SKIP_DIRS: [&str; 13] = [".git", "node_modules", "target", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox"];
 const MAX_FILES: usize = 50_000;

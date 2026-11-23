@@ -21,7 +21,7 @@ pub use pipeline_coding::{PLAN_BRIEF, Research, Synthesis, Verified, across_fami
 use crate::audit::AuditEnv;
 use crate::checkpoints::Checkpoints;
 use crate::dispatch::{self, Candidate, Outcome};
-use crate::executor::{CordataBusAdapter, Runnable};
+use crate::executor::Runnable;
 use crate::knowledge::Knowledge;
 
 /// A [`dispatch::Dispatcher`] (the learned policy) plus the workers its candidates run on.
@@ -72,10 +72,10 @@ fn cordata_bus_factory() -> BusFactory {
         if !std::env::var_os("CORDATA_BUS").is_none_or(|v| v != "off") {
             return None;
         }
-        let command = cordata_bus::binary()?;
+        let command = peer_bus::binary()?;
         Some(
-            cordata_bus::Bus::start(&home.join("bus"), run_id, &command)
-                .map(|bus| Arc::new(CordataBusAdapter(Arc::new(bus))) as Arc<dyn PeerBus>)
+            peer_bus::Bus::start(&home.join("bus"), run_id, &command)
+                .map(|bus| Arc::new(bus) as Arc<dyn PeerBus>)
                 .map_err(|e| e.to_string()),
         )
     })

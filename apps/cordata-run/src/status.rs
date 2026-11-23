@@ -56,7 +56,7 @@ pub fn status_data(ledger: &Ledger, limit: usize) -> Value {
             pool
         })
         .collect();
-    json!({"pools": pools, "runs": runs, "handoffs": handoffs, "ts": cordata_checkpoints::now()})
+    json!({"pools": pools, "runs": runs, "handoffs": handoffs, "ts": harness_checkpoints::now()})
 }
 
 /// The steps of a run that wait on the person: a question a worker stopped on, and how to answer it.

@@ -1283,30 +1283,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cordata-bus"
-version = "0.5.0"
-dependencies = [
- "harness-sandbox",
- "harness-security",
- "libc",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "cordata-checkpoints"
-version = "0.5.0"
-dependencies = [
- "harness-security",
- "serde",
- "serde_json",
- "sha1",
- "tempfile",
-]
-
-[[package]]
 name = "cordata-doctor"
 version = "0.5.0"
 dependencies = [
@@ -1358,17 +1334,18 @@ dependencies = [
 name = "cordata-orchestrator"
 version = "0.5.0"
 dependencies = [
- "cordata-bus",
- "cordata-checkpoints",
  "cordata-guard",
  "cordata-repomap",
  "futures",
+ "harness-checkpoints",
  "harness-orchestra",
  "harness-protocol",
  "harness-security",
  "harness-store",
+ "isolation-cow",
  "jsonschema",
  "libc",
+ "peer-bus",
  "pipeline-coding",
  "regex",
  "sandbox-seatbelt",
@@ -1383,6 +1360,7 @@ dependencies = [
  "toml 0.8.23",
  "tree-sitter",
  "tree-sitter-python 0.25.0",
+ "worker-cli",
 ]
 
 [[package]]
@@ -1422,11 +1400,11 @@ version = "0.5.0"
 dependencies = [
  "acp-core",
  "clap",
- "cordata-checkpoints",
  "cordata-doctor",
  "cordata-evolve",
  "cordata-orchestrator",
  "cordata-quota",
+ "harness-checkpoints",
  "harness-orchestra",
  "harness-protocol",
  "harness-security",
@@ -1438,6 +1416,7 @@ dependencies = [
  "store-sqlite",
  "tempfile",
  "tokio",
+ "worker-native",
 ]
 
 [[package]]
@@ -3648,6 +3627,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "harness-checkpoints"
+version = "0.5.0"
+dependencies = [
+ "harness-security",
+ "serde",
+ "serde_json",
+ "sha1",
+ "tempfile",
+]
+
+[[package]]
 name = "harness-context"
 version = "0.5.0"
 dependencies = [
@@ -4417,6 +4407,18 @@ name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
+
+[[package]]
+name = "isolation-cow"
+version = "0.5.0"
+dependencies = [
+ "harness-checkpoints",
+ "harness-orchestra",
+ "harness-sandbox",
+ "libc",
+ "sha1",
+ "tempfile",
+]
 
 [[package]]
 name = "itertools"
@@ -6025,6 +6027,20 @@ checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
 dependencies = [
  "digest 0.10.7",
  "hmac",
+]
+
+[[package]]
+name = "peer-bus"
+version = "0.5.0"
+dependencies = [
+ "harness-orchestra",
+ "harness-sandbox",
+ "harness-security",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -10558,6 +10574,45 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "worker-cli"
+version = "0.5.0"
+dependencies = [
+ "futures",
+ "harness-orchestra",
+ "harness-protocol",
+ "harness-security",
+ "jsonschema",
+ "libc",
+ "peer-bus",
+ "regex",
+ "sandbox-seatbelt",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "worker-native"
+version = "0.5.0"
+dependencies = [
+ "futures",
+ "harness-context",
+ "harness-core",
+ "harness-orchestra",
+ "harness-protocol",
+ "harness-providers",
+ "harness-sandbox",
+ "harness-security",
+ "harness-tools",
+ "sandbox-seatbelt",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "worker-cli",
+]
 
 [[package]]
 name = "writeable"

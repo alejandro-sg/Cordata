@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::cli::{CliWorker, Dialect, LineParser, ParserState};
 use super::vault::Egress;
-use crate::worker::{TaskPacket, WorkerEvent};
+use harness_orchestra::worker::{TaskPacket, WorkerEvent};
 
 pub const BINARY_ENV: &str = "CORDATA_AGY_BIN";
 
@@ -250,4 +250,30 @@ impl Dialect for AgyDialect {
 
 pub fn worker(egress: Arc<dyn Egress>) -> CliWorker {
     CliWorker::new(Arc::new(AgyDialect), egress)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agy_stream_parses_init_steps_and_strips_finish_envelope() {
+        let mut p = AgyStream::default();
+        let lines = concat!(
+            r#"{"event":"init","conversation_id":"conv-1","init":{"model":"gemini-3.8-flash-high"}}"#, "\n",
+            r#"{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"edit_file","tool_info":{"parameters":{"TargetFile":"src/lib.rs"}}}}"#, "\n",
+            r#"{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"edit_file"}}"#, "\n",
+            r#"{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE","text_delta":"done","step_index":1,"usage":{"input_tokens":20,"cache_read_tokens":5,"output_tokens":3,"thinking_tokens":2}}}"#, "\n",
+            r#"{"event":"result","result":{"status":"SUCCESS","response":"Edited.","usage":{"input_tokens":25,"output_tokens":5},"structured_output":{"verdict":"pass","toolAction":"x","toolSummary":"y"},"denied_actions":[{"action":"RUN","display_name":"cargo test"}]}}"#, "\n",
+        );
+        let events: Vec<WorkerEvent> = p.st().feed(lines.as_bytes()).into_iter().flat_map(|v| p.apply(&v)).collect();
+        let kinds: Vec<&str> = events.iter().map(|e| e.event_type.as_str()).collect();
+        assert_eq!(kinds, ["tool_use", "tool_result", "text", "progress"]);
+        assert_eq!(p.st().session_handle.as_deref(), Some("conv-1"));
+        assert_eq!(p.st().model.as_deref(), Some("gemini-3.8-flash-high"));
+        assert_eq!((p.st().tokens_in, p.st().tokens_out, p.st().requests), (25, 5, 1));
+        assert_eq!(p.st().structured, Some(json!({"verdict": "pass"})));
+        assert_eq!(p.st().denied, ["RUN:cargo test"]);
+        assert_eq!(p.st().ok, Some(true));
+    }
 }

@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use cordata_checkpoints::Store;
+use harness_checkpoints::Store;
 use cordata_orchestrator::audit::{AuditEnv, PatternGuard};
 use cordata_orchestrator::checkpoints::GitCheckpoints;
 use cordata_orchestrator::machine::{self, ControlRequest, Machine, Research, RunConfig, RunControls, StaticRoster, Synthesis, Verified, World};

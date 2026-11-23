@@ -26,15 +26,12 @@ pub use harness_orchestra::worker::TaskPacket;
 
 use crate::checkpoints::Checkpoints;
 
-/// Adapts [`cordata_bus::Bus`] to the L2 [`PeerBus`] trait.
-pub struct CordataBusAdapter(pub Arc<cordata_bus::Bus>);
+/// Adapts [`peer_bus::Bus`] to the L2 [`PeerBus`] trait.
+pub struct CordataBusAdapter(pub Arc<peer_bus::Bus>);
 
 impl PeerBus for CordataBusAdapter {
     fn poll_messages(&self, after_seq: u64) -> Option<(u64, Vec<Value>)> {
-        let fresh: Vec<cordata_bus::Message> = self.0.messages().into_iter().filter(|m| m.seq > after_seq).collect();
-        let last_seq = fresh.last()?.seq;
-        let values = fresh.into_iter().map(|m| serde_json::to_value(m).unwrap_or(Value::Null)).collect();
-        Some((last_seq, values))
+        self.0.poll_messages(after_seq)
     }
 
     fn grant_task(
@@ -46,17 +43,11 @@ impl PeerBus for CordataBusAdapter {
         scope: &[String],
         task: &mut TaskPacket,
     ) -> Option<String> {
-        if family != "claude_code" {
-            return None;
-        }
-        let grant = self.0.grant(step_id, role, worker_key, scope).ok()?;
-        let token = grant.token.clone();
-        task.extensions.insert(grant);
-        Some(token)
+        self.0.grant_task(step_id, role, worker_key, family, scope, task)
     }
 
     fn revoke_grant(&self, token: &str) {
-        self.0.revoke(token);
+        self.0.revoke_grant(token);
     }
 
     fn digest(&self, max_chars: usize) -> Option<String> {
@@ -64,7 +55,7 @@ impl PeerBus for CordataBusAdapter {
     }
 
     fn take_return(&self, step_id: &str, kind: &str) -> Option<String> {
-        self.0.take_return(step_id, kind).map(|m| m.body)
+        PeerBus::take_return(&*self.0, step_id, kind)
     }
 
     fn post_system(&self, step_id: &str, worker_key: &str, from: &str, kind: &str, body: &str) {
@@ -86,7 +77,7 @@ pub struct Config {
     pub controls: Option<Arc<dyn Controls>>,
     pub isolation: Option<Arc<dyn Isolation>>,
     pub rerank: Option<Rerank>,
-    pub bus: Option<Arc<cordata_bus::Bus>>,
+    pub bus: Option<Arc<peer_bus::Bus>>,
     pub benched: Vec<String>,
     pub artifacts_dir: Option<PathBuf>,
     pub step_check: Option<StepCheck>,

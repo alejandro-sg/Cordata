@@ -78,7 +78,7 @@ fn append(run_dir: &std::path::Path, command: ControlCommand) -> std::io::Result
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::create_dir_all(run_dir)?;
     let mut out = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(run_dir.join("control.ndjson"))?;
-    writeln!(out, "{}", ControlLine { command, at: cordata_checkpoints::now() }.to_line())
+    writeln!(out, "{}", ControlLine { command, at: harness_checkpoints::now() }.to_line())
 }
 
 /// Appends one request line to a run's control file (what `cordata pause|cancel` and front doors do). `kind` is

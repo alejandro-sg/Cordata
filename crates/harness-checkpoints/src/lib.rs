@@ -308,11 +308,12 @@ struct Git {
 }
 
 impl Git {
-    fn new(project: &str, dir: PathBuf) -> Self {
+    fn new(project: &str, dir: PathBuf, user_home: Option<&Path>) -> Self {
         let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_owned());
+        let home_env = user_home.map_or_else(|| dir.to_string_lossy().into_owned(), |h| h.to_string_lossy().into_owned());
         let env = vec![
             ("PATH".into(), var("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")),
-            ("HOME".into(), harness_security::env::user_home_text()),
+            ("HOME".into(), home_env),
             ("LC_ALL".into(), "C".into()),
             ("GIT_DIR".into(), dir.to_string_lossy().into_owned()),
             ("GIT_WORK_TREE".into(), project.to_owned()),
@@ -360,19 +361,32 @@ impl Git {
 
 // ---------------------------------------------------------------------------------------------- the store
 
-/// A checkpoint store rooted at `home` (`$CORDATA_HOME`, else `~/.cordata`).
+/// A checkpoint store rooted at an injected `home` directory (no ambient `HOME` / `CORDATA_HOME` reads).
 #[derive(Debug, Clone)]
 pub struct Store {
     home: PathBuf,
+    user_home: Option<PathBuf>,
 }
 
 impl Store {
     pub fn new(home: impl Into<PathBuf>) -> Self {
-        Self { home: home.into() }
+        Self { home: home.into(), user_home: None }
     }
 
-    pub fn from_env() -> Self {
-        Self::new(harness_security::env::var_cordata_home().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(harness_security::env::var_home().unwrap_or_default()).join(".cordata")))
+    /// Sets the user's home directory so [`Store::take`] / [`Store::restore`] refuse to checkpoint it.
+    pub fn with_user_home(mut self, user_home: impl Into<PathBuf>) -> Self {
+        self.user_home = Some(user_home.into());
+        self
+    }
+
+    /// Builds a checkpoint store from an already-resolved [`harness_security::HarnessEnv`].
+    pub fn from_harness_env(env: &harness_security::HarnessEnv) -> Self {
+        Self { home: env.home.clone(), user_home: env.user_home.clone() }
+    }
+
+    /// The injected root directory where `checkpoints/` lives.
+    pub fn root(&self) -> &Path {
+        &self.home
     }
 
     /// Where this project's snapshots live (the shadow repository's git directory is inside it).
@@ -383,7 +397,7 @@ impl Store {
     }
 
     fn git(&self, root: &str) -> Git {
-        Git::new(root, self.shadow_dir(Path::new(root)).join("git"))
+        Git::new(root, self.shadow_dir(Path::new(root)).join("git"), self.user_home.as_deref())
     }
 
     fn exists(&self, root: &str) -> bool {
@@ -432,14 +446,14 @@ impl Store {
 
     /// Why this directory should not be checkpointed, or `None`. Cached per process: a walk is not free.
     fn unviable(&self, project: &str) -> Option<String> {
+        if NEVER.contains(&project) || self.user_home.as_deref().is_some_and(|h| project == real(h)) {
+            return Some("refusing to checkpoint your home directory or a system directory".into());
+        }
         if let Some(cached) = VIABLE.lock().unwrap().get(project) {
             return cached.clone();
         }
-        let home = real(Path::new(&harness_security::env::var_home_text().unwrap_or_default()));
         let reason = if !Path::new(project).is_dir() {
             Some("the project directory does not exist".to_owned())
-        } else if NEVER.contains(&project) || project == home {
-            Some("refusing to checkpoint your home directory or a system directory".into())
         } else if !on_path("git") {
             Some("git is not installed".into())
         } else {

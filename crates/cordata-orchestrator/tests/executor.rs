@@ -607,7 +607,7 @@ async fn the_fault_injection_scenario_also_holds_on_the_real_shadow_git_store() 
         r
     });
     let b = worker("b", 10, 0.0, |_, _| None);
-    let git = GitCheckpoints::new(cordata_checkpoints::Store::new(e.store.parent().unwrap().join("shadow-home")));
+    let git = GitCheckpoints::new(harness_checkpoints::Store::new(e.store.parent().unwrap().join("shadow-home")));
     let cands = vec![runnable(&a, "sonnet", "claude_code", "anthropic"), runnable(&b, "gemini", "antigravity", "google")];
     let events = e.events.clone();
     let cfg = Config { on_event: Some(Arc::new(move |ev| events.lock().unwrap().push(ev))), ..Default::default() };
@@ -621,7 +621,7 @@ async fn the_fault_injection_scenario_also_holds_on_the_real_shadow_git_store() 
     }
     assert_eq!(read(&e, "calc/base.txt").unwrap(), "base\n");
     // The same history the Python `checkpoints.turns` would show: one turn per step.
-    let turns = cordata_checkpoints::Store::new(e.store.parent().unwrap().join("shadow-home")).turns(&e.project, 10);
+    let turns = harness_checkpoints::Store::new(e.store.parent().unwrap().join("shadow-home")).turns(&e.project, 10);
     assert_eq!(turns.iter().filter(|t| t.tools == ["orchestrator"]).count(), 3);
 
     // keep_partial carries the real diff of the half-written file.
@@ -632,7 +632,7 @@ async fn the_fault_injection_scenario_also_holds_on_the_real_shadow_git_store() 
         limited("a", true)
     });
     let b2 = worker("b", 10, 0.0, |_, _| None);
-    let git2 = GitCheckpoints::new(cordata_checkpoints::Store::new(e2.store.parent().unwrap().join("shadow-home")));
+    let git2 = GitCheckpoints::new(harness_checkpoints::Store::new(e2.store.parent().unwrap().join("shadow-home")));
     let cands = vec![runnable(&a2, "sonnet", "claude_code", "anthropic"), runnable(&b2, "gemini", "antigravity", "google")];
     let ex = StepExecutor::new("run-git2", &e2.project, plan_of(1, "keep_partial", 2.0), cands, &e2.db, &e2.db, &e2.db, &e2.quota, &git2, Config::default());
     let out = ex.run().await;
@@ -745,10 +745,10 @@ impl Controls for Slot {
     }
 }
 
-fn start_bus(run: &str) -> (Arc<cordata_bus::Bus>, PathBuf) {
+fn start_bus(run: &str) -> (Arc<peer_bus::Bus>, PathBuf) {
     // A short path: a unix socket's name is capped at about a hundred bytes.
-    let root = PathBuf::from(format!("/tmp/cx{}", cordata_bus::random_hex(3).unwrap()));
-    (Arc::new(cordata_bus::Bus::start(&root, run, Path::new("/bin/true")).unwrap()), root)
+    let root = PathBuf::from(format!("/tmp/cx{}", peer_bus::random_hex(3).unwrap()));
+    (Arc::new(peer_bus::Bus::start(&root, run, Path::new("/bin/true")).unwrap()), root)
 }
 
 /// Waits (up to 5s) until the executor has reported `kind`, then runs `then`.
@@ -771,7 +771,7 @@ fn blocked_plan() -> Plan {
 }
 
 /// A worker that asks on s1's first call, reports evidence on s2, and otherwise does the step.
-fn asking_worker(bus: &Arc<cordata_bus::Bus>) -> Arc<ScriptedWorker> {
+fn asking_worker(bus: &Arc<peer_bus::Bus>) -> Arc<ScriptedWorker> {
     let bus = bus.clone();
     ScriptedWorker::slow("asker", std::time::Duration::from_millis(250), move |task, _| {
         let step = step_of(task);

@@ -11,11 +11,13 @@ harness-orchestra = { path = "../harness-orchestra" }
 pipeline-coding = { path = "../pipeline-coding" }
 harness-store = { path = "../harness-store" }
 harness-security = { path = "../harness-security" }
-cordata-checkpoints = { path = "../cordata-checkpoints" }
+harness-checkpoints = { path = "../harness-checkpoints" }
 harness-protocol = { path = "../harness-protocol" }
+isolation-cow = { path = "../isolation-cow" }
 sandbox-seatbelt = { path = "../sandbox-seatbelt" }
 cordata-guard = { path = "../cordata-guard" }
-cordata-bus = { path = "../cordata-bus" }
+peer-bus = { path = "../peer-bus" }
+worker-cli = { path = "../worker-cli" }
 cordata-repomap = { path = "../cordata-repomap", version = "0.5.0", features = ["embed"] }
 regex.workspace = true
 serde.workspace = true

@@ -1,6 +1,6 @@
 [package]
-name = "cordata-bus"
-description = "The run-scoped message bus delegated workers use to talk to each other (and its MCP stdio shim)"
+name = "peer-bus"
+description = "L3 run-scoped message bus, macOS PeerAuth backend, and cordata-bus MCP stdio shim (harness RFC M6d)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -12,12 +12,13 @@ name = "cordata-bus"
 path = "src/main.rs"
 
 [dependencies]
+harness-orchestra = { path = "../harness-orchestra" }
 harness-sandbox = { path = "../harness-sandbox" }
+harness-security = { path = "../harness-security" }
+libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-libc.workspace = true
-harness-security = { path = "../harness-security" }
 
 [dev-dependencies]
 tempfile.workspace = true

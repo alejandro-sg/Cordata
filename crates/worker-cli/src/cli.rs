@@ -27,10 +27,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use super::vault::Egress;
-use super::{prompting, tree};
-use crate::scope;
-use crate::secrets;
-use crate::worker::{EventSink, Role, TaskPacket, Worker, WorkerEvent, WorkerResult};
+use super::{prompting, scope as seatbelt_scope, tree};
+use harness_orchestra::worker::{EventSink, GAVE_UP, TaskPacket, Worker, WorkerEvent, WorkerResult};
+use harness_orchestra::{Role, scope};
+use harness_security::redact;
 
 pub const MAX_PROMPT_CHARS: usize = 60_000;
 pub const MAX_OUTPUT_CHARS: usize = 60_000;
@@ -312,7 +312,7 @@ impl CliWorker {
     /// (`worker::GAVE_UP`). Its conversation is resumed once with a note saying so, before the result counts as a failure.
     pub async fn execute(&self, task: TaskPacket, resume: Option<&str>, events: EventSink) -> WorkerResult {
         let first = self.attempt(task.clone(), resume, events.clone(), None).await;
-        let gave_up = first.status == "failed" && first.error_message.as_deref().is_some_and(|e| e.starts_with(crate::worker::GAVE_UP));
+        let gave_up = first.status == "failed" && first.error_message.as_deref().is_some_and(|e| e.starts_with(GAVE_UP));
         let handle = first.session_handle.clone().filter(|_| gave_up);
         let result = match handle {
             Some(handle) => {
@@ -411,8 +411,8 @@ impl CliWorker {
         let wrapped: Vec<String> = if confined {
             // Seatbelt matches resolved paths: a symlinked HOME would make every home deny miss.
             let home = self.environ.get("HOME").map(|h| std::fs::canonicalize(h).map_or_else(|_| h.clone(), |p| p.to_string_lossy().into_owned())).unwrap_or_default();
-            let bus = task.extensions.get::<cordata_bus::BusGrant>().map(|b| b.socket.display().to_string());
-            let mut profile = scope::scoped_profile_with_bus(root_str, writable, &home, bus.as_deref());
+            let bus = task.extensions.get::<peer_bus::BusGrant>().map(|b| b.socket.display().to_string());
+            let mut profile = seatbelt_scope::scoped_profile_with_bus(root_str, writable, &home, bus.as_deref());
             for rule in self.dialect.home_rules(&home) {
                 profile.push_str(&rule);
                 profile.push('\n');
@@ -425,7 +425,7 @@ impl CliWorker {
         if !child_env.iter().any(|(k, _)| k == "PATH") {
             child_env.push(("PATH".into(), "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin".into()));
         }
-        let bus_env = task.extensions.get::<cordata_bus::BusGrant>().map(cordata_bus::BusGrant::env).unwrap_or_default();
+        let bus_env = task.extensions.get::<peer_bus::BusGrant>().map(peer_bus::BusGrant::env).unwrap_or_default();
         for (k, v) in env.into_iter().chain(bus_env) {
             if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !k.starts_with(|c: char| c.is_ascii_digit()) {
                 child_env.retain(|(existing, _)| *existing != k);
@@ -457,7 +457,7 @@ impl CliWorker {
         };
         let pid = child.id();
         // The bus serves this token only to this process and what it starts (its MCP server).
-        if let (Some(bus), Some(pid)) = (task.extensions.get::<cordata_bus::BusGrant>(), pid) {
+        if let (Some(bus), Some(pid)) = (task.extensions.get::<peer_bus::BusGrant>(), pid) {
             bus.pid.set(pid);
         }
         self.running.lock().unwrap().insert(task.task_id.clone(), Running { pid, cancelled: false, stdin_tx: None });
@@ -538,7 +538,7 @@ impl CliWorker {
 
     #[allow(clippy::too_many_arguments)]
     fn finish(&self, task: &TaskPacket, started: Instant, st: &mut ParserState, outcome: &Outcome, cancelled: bool, changed: Vec<String>, root: &Path, root_str: &str) -> WorkerResult {
-        let text = secrets::scrub(st.text.trim()).0;
+        let text = redact::scrub(st.text.trim()).0;
         let mut structured = st.structured.clone();
         if task.json_schema.is_some() && structured.is_none() {
             structured = prompting::parse_json_answer(&st.text);
@@ -567,7 +567,7 @@ impl CliWorker {
             let stderr_tail: String = {
                 let trimmed = outcome.stderr.trim();
                 let start = trimmed.char_indices().rev().nth(1499).map_or(0, |(i, _)| i);
-                secrets::scrub(&trimmed[start..]).0
+                redact::scrub(&trimmed[start..]).0
             };
             let code = outcome.exit_code.map_or("None".to_owned(), |c| c.to_string());
             error = Some(st.error.clone().unwrap_or_else(|| format!("the CLI exited {code}{}", if stderr_tail.is_empty() { String::new() } else { format!(": {stderr_tail}") })));
@@ -584,7 +584,7 @@ impl CliWorker {
         if status == "completed" && !task.writable_scope().is_empty() && changed.is_empty() && !st.denied.is_empty() {
             // The CLI said "success", changed nothing, and was refused something it asked for: it gave up, not finished.
             status = "failed";
-            error = Some(format!("{} {}: it stopped instead of finishing the step", crate::worker::GAVE_UP, st.denied.iter().take(3).cloned().collect::<Vec<_>>().join(", ")));
+            error = Some(format!("{} {}: it stopped instead of finishing the step", GAVE_UP, st.denied.iter().take(3).cloned().collect::<Vec<_>>().join(", ")));
         }
         let out_of_scope = scope::out_of_scope(&changed, &task.writable_scope(), root_str);
         let mut r = WorkerResult::new(&self.worker_id, status);

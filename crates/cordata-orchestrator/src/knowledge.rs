@@ -93,7 +93,7 @@ impl pipeline_coding::LessonHook for Knowledge {
     }
 
     fn record_lessons(&mut self, record: &RunRecord) -> Result<(), String> {
-        let now = cordata_checkpoints::now();
+        let now = harness_checkpoints::now();
         for (key, summary) in lessons(record) {
             self.learn(&key, &summary, &record.run_id, now);
         }

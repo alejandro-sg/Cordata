@@ -1,5 +1,6 @@
 [package]
-name = "cordata-checkpoints"
+name = "harness-checkpoints"
+description = "L3 shadow-git checkpoint store with injectable root (harness RFC M6d)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

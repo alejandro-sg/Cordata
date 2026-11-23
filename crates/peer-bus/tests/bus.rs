@@ -4,7 +4,7 @@ use std::io::Cursor;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
-use cordata_bus::{Bus, BusGrant, POSTS_PER_MINUTE, mcp};
+use peer_bus::{Bus, BusGrant, POSTS_PER_MINUTE, mcp};
 use serde_json::{Value, json};
 
 async fn call(grant: &BusGrant, op: &'static str, args: Value) -> Value {

@@ -464,7 +464,7 @@ async fn a_claude_worker_with_a_bus_pass_gets_the_server_its_tools_and_its_token
     let f = fixture();
     // A short root: a unix socket path must fit in 104 bytes.
     let root = tempfile::Builder::new().prefix("cb").tempdir_in("/tmp").unwrap();
-    let bus = cordata_bus::Bus::start(root.path(), "run", std::path::Path::new("/usr/local/bin/cordata-bus")).unwrap();
+    let bus = peer_bus::Bus::start(root.path(), "run", std::path::Path::new("/usr/local/bin/cordata-bus")).unwrap();
     let body = r##"cat > "$OUT/stdin.txt"
 echo "$@" > "$OUT/argv.txt"
 env > "$OUT/env.txt"
@@ -493,7 +493,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","total
 async fn an_antigravity_worker_sees_peer_messages_in_prompt_and_communicates_via_bus() {
     let f = fixture();
     let root = tempfile::Builder::new().prefix("cb").tempdir_in("/tmp").unwrap();
-    let bus = cordata_bus::Bus::start(root.path(), "run", std::path::Path::new("/usr/local/bin/cordata-bus")).unwrap();
+    let bus = peer_bus::Bus::start(root.path(), "run", std::path::Path::new("/usr/local/bin/cordata-bus")).unwrap();
     bus.post_system("s0", "claude:sonnet", "run", "finding", "listening on port 8080");
 
     let w = agy::worker(Arc::new(Direct)).binary(&f.script("agy", AGY_OK)).environ(env_with_home()).seatbelt(Seatbelt::Off);

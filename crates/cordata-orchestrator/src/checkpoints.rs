@@ -10,17 +10,17 @@ pub use harness_orchestra::checkpoints::{Checkpoints, RestoreReport, Snapshot};
 
 /// The shadow-git store behind the executor's [`Checkpoints`] contract.
 pub struct GitCheckpoints {
-    store: cordata_checkpoints::Store,
+    store: harness_checkpoints::Store,
 }
 
 impl GitCheckpoints {
-    pub fn new(store: cordata_checkpoints::Store) -> Self {
+    pub fn new(store: harness_checkpoints::Store) -> Self {
         Self { store }
     }
 
     /// `$CORDATA_HOME` or `~/.cordata`.
     pub fn from_env() -> Self {
-        Self::new(cordata_checkpoints::Store::from_env())
+        Self::new(harness_checkpoints::Store::from_harness_env(&harness_security::HarnessEnv::from_process()))
     }
 }
 
@@ -28,7 +28,7 @@ impl Checkpoints for GitCheckpoints {
     fn take(&self, project: &Path, session_id: &str, turn: &str, call: &str) -> Snapshot {
         let snap = self.store.take(
             project,
-            &cordata_checkpoints::TakeOptions {
+            &harness_checkpoints::TakeOptions {
                 kind: "pre".into(),
                 tool: "orchestrator".into(),
                 agent: "executor".into(),
@@ -49,7 +49,7 @@ impl Checkpoints for GitCheckpoints {
         let report = self.store.restore(
             project,
             id,
-            &cordata_checkpoints::RestoreOptions {
+            &harness_checkpoints::RestoreOptions {
                 paths: paths.map(<[String]>::to_vec),
                 session_id: session_id.into(),
                 ..Default::default()

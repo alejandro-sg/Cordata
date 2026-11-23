@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cordata_checkpoints::{Change, Restore, RestoreOptions, Store, TakeOptions};
+use harness_checkpoints::{Change, Restore, RestoreOptions, Store, TakeOptions};
 
 struct Env {
     _dir: tempfile::TempDir,
@@ -246,4 +246,24 @@ fn the_shadow_repository_is_private_and_leaves_the_projects_own_git_alone() {
     assert!(exclude.starts_with("# cordata checkpoint excludes v2") && exclude.contains(".env.*"));
     let tracked = String::from_utf8(std::process::Command::new("git").arg("--git-dir").arg(shadow.join("git")).args(["ls-tree", "-r", "--name-only", "HEAD"]).output().unwrap().stdout).unwrap();
     assert_eq!(tracked.trim(), "a.txt", "no .git internals in the snapshot");
+}
+
+#[test]
+fn injected_root_and_user_home_refuse_home_without_ambient_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let user_home = dir.path().join("user-home");
+    let state_root = dir.path().join("state-root");
+    let cwd = dir.path().join("proj");
+    std::fs::create_dir_all(&user_home).unwrap();
+    std::fs::create_dir_all(&cwd).unwrap();
+    let env = harness_security::HarnessEnv::resolve(
+        Some(state_root.clone().into_os_string()),
+        Some(user_home.clone().into_os_string()),
+        &cwd,
+    );
+    let store = Store::from_harness_env(&env);
+    assert_eq!(store.root(), state_root);
+    let snap = store.take(&user_home, &opts("t", "pre"));
+    assert!(!snap.ok);
+    assert_eq!(snap.reason.as_deref(), Some("refusing to checkpoint your home directory or a system directory"));
 }

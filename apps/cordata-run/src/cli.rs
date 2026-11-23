@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cordata_checkpoints::Store;
+use harness_checkpoints::Store;
 use cordata_doctor::Settings;
 use cordata_orchestrator::audit::{AuditEnv, PatternGuard};
 use cordata_orchestrator::bandit::Bandit;
@@ -518,7 +518,7 @@ pub fn live_parked_step(record: &machine::RunRecord) -> Option<String> {
     if machine::TERMINAL.contains(&record.state.as_str()) || record.state == "paused" {
         return None;
     }
-    let now = cordata_checkpoints::now();
+    let now = harness_checkpoints::now();
     record.plan.as_ref()?.get("steps")?.as_array()?.iter().find_map(|s| {
         let waiting = s.get("status").and_then(Value::as_str) == Some("blocked") && s.get("blocked_until").and_then(Value::as_f64).is_some_and(|until| until > now);
         waiting.then(|| s.get("step_id").and_then(Value::as_str).map(str::to_owned)).flatten()
@@ -958,7 +958,7 @@ mod direction_tests {
 
     #[test]
     fn a_live_run_waiting_on_a_question_takes_the_answer_through_its_control_file() {
-        let in_future = cordata_checkpoints::now() + 300.0;
+        let in_future = harness_checkpoints::now() + 300.0;
         let mut r = record_with(json!([{"step_id": "s1", "name": "a", "description": "x", "status": "blocked", "blocked_reason": "asks: q?", "blocked_until": in_future}]));
         r.state = "execute".into();
         assert_eq!(live_parked_step(&r).as_deref(), Some("s1"));

@@ -1,0 +1,25 @@
+[package]
+name = "worker-cli"
+description = "L3 CLI worker engine, dialect parsers (Claude Code, Antigravity), Seatbelt scoping, and Vault egress (harness RFC M6d)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+futures.workspace = true
+harness-orchestra = { path = "../harness-orchestra" }
+harness-protocol = { path = "../harness-protocol" }
+harness-security = { path = "../harness-security" }
+jsonschema.workspace = true
+libc.workspace = true
+peer-bus = { path = "../peer-bus" }
+regex.workspace = true
+sandbox-seatbelt = { path = "../sandbox-seatbelt" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use cordata_bus::{Bus, mcp};
+use peer_bus::{Bus, mcp};
 use cordata_orchestrator::worker::{EventSink, Role, TaskPacket, Worker, WorkerEvent};
 use cordata_orchestrator::workers::claude;
 use cordata_orchestrator::workers::cli::Seatbelt;
@@ -27,7 +27,7 @@ fn release_bus() -> Option<PathBuf> {
     std::fs::canonicalize(path).ok()
 }
 
-async fn call(grant: &cordata_bus::BusGrant, op: &'static str, args: serde_json::Value) -> serde_json::Value {
+async fn call(grant: &peer_bus::BusGrant, op: &'static str, args: serde_json::Value) -> serde_json::Value {
     let (socket, token) = (grant.socket.display().to_string(), grant.token.clone());
     tokio::task::spawn_blocking(move || mcp::call(&socket, &token, op, &args)).await.unwrap().unwrap()
 }
@@ -47,7 +47,7 @@ async fn a_real_claude_code_worker_talks_through_the_bus() {
     std::fs::write(project.path().join("notes.txt"), "notes\n").unwrap();
 
     // The real place: under ~/.cordata, which the worker's profile denies.
-    let bus = Bus::start(&cordata_bus::default_root(), "live", &command).unwrap();
+    let bus = Bus::start(&peer_bus::default_root(), "live", &command).unwrap();
     eprintln!("bus at {}", bus.socket().display());
     let peer = bus.grant("s0", "execute", "peer:test", &[]).unwrap();
     peer.pid.set(std::process::id());
@@ -109,7 +109,7 @@ async fn a_real_antigravity_worker_communicates_via_the_bus() {
     let project = tempfile::tempdir().unwrap();
     std::fs::write(project.path().join("notes.txt"), "notes\n").unwrap();
 
-    let bus = Bus::start(&cordata_bus::default_root(), "live-agy", &command).unwrap();
+    let bus = Bus::start(&peer_bus::default_root(), "live-agy", &command).unwrap();
     let peer = bus.grant("s0", "execute", "peer:test", &[]).unwrap();
     peer.pid.set(std::process::id());
     let said = call(&peer, "post", json!({"topic": "run", "kind": "finding", "body": "the service listens on port 8080"})).await;
@@ -157,13 +157,13 @@ async fn the_shim_reaches_its_bus_from_inside_the_worker_sandbox_and_only_with_t
     let project = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(project.path()).unwrap().to_string_lossy().into_owned();
     let home = harness_security::env::var_home_text().unwrap();
-    let bus = Bus::start(&cordata_bus::default_root(), "shim", &command).unwrap();
+    let bus = Bus::start(&peer_bus::default_root(), "shim", &command).unwrap();
     let socket = bus.socket().display().to_string();
     let peer = bus.grant("s0", "execute", "peer", &[]).unwrap();
     peer.pid.set(std::process::id());
     call(&peer, "post", json!({"topic": "run", "kind": "finding", "body": "port 8080"})).await;
 
-    let session = |bus_allowed: bool, grant: cordata_bus::BusGrant| {
+    let session = |bus_allowed: bool, grant: peer_bus::BusGrant| {
         let profile = cordata_orchestrator::scope::scoped_profile_with_bus(&root, &["notes.txt"], &home, bus_allowed.then_some(socket.as_str()));
         let command = command.clone();
         let root = root.clone();

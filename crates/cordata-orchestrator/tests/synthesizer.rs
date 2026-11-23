@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use cordata_checkpoints::Store;
+use harness_checkpoints::Store;
 use cordata_orchestrator::audit::{AuditEnv, PatternGuard};
 use cordata_orchestrator::checkpoints::GitCheckpoints;
 use cordata_orchestrator::executor::{Config, StepExecutor};

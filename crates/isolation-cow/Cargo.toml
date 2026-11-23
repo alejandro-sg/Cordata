@@ -1,0 +1,18 @@
+[package]
+name = "isolation-cow"
+description = "L3 APFS clonefile CoW sandbox isolation, harvest, and all-or-nothing divergence check (harness RFC M6d)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+harness-checkpoints = { path = "../harness-checkpoints" }
+harness-orchestra = { path = "../harness-orchestra" }
+harness-sandbox = { path = "../harness-sandbox" }
+libc.workspace = true
+sha1.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,86 +1,13 @@
 //! A step's file scope: pure matching re-exported from `harness_orchestra::scope` (L2),
-//! plus Seatbelt profile builders until `worker-cli` extraction (M6d).
+//! and Seatbelt profile builders re-exported from `worker_cli::scope` (L3, harness RFC M6d).
 
 pub use harness_orchestra::scope::{
     ere, has_glob, is_dir_entry, is_secret_path, literal_prefix, lockfile_follows_scope, matches, names,
     normalize, out_of_scope, py_repr, valid,
 };
-
-pub(crate) fn sb_string(value: &str) -> String {
-    sandbox_seatbelt::chat::quote(value)
-}
-
-/// The profile lines that confine writes inside `root` to `scope`. An empty scope means read-only.
-pub fn seatbelt_rules<S: AsRef<str>>(root: &str, scope: &[S]) -> Vec<String> {
-    let real = std::fs::canonicalize(root).map_or_else(|_| root.to_owned(), |p| p.to_string_lossy().into_owned());
-    let mut lines = vec![format!("(deny file-write* (subpath {}))", sb_string(&real))];
-    let mut allows: Vec<String> = Vec::new();
-    let mut ancestors = std::collections::BTreeSet::new();
-    for raw in scope {
-        let raw = raw.as_ref();
-        if valid(raw).is_some() {
-            continue;
-        }
-        let entry = normalize(raw);
-        if entry.is_empty() {
-            continue;
-        }
-        let rel_dir: String = if has_glob(&entry) {
-            let prefix = literal_prefix(&entry);
-            if prefix.is_empty() {
-                continue; // a glob at the root cannot be widened without opening the whole project
-            }
-            allows.push(format!("(subpath {})", sb_string(&format!("{real}/{prefix}"))));
-            prefix
-        } else if is_dir_entry(&entry, &real) {
-            let dir = entry.trim_end_matches('/').to_owned();
-            allows.push(format!("(subpath {})", sb_string(&format!("{real}/{dir}"))));
-            dir
-        } else {
-            let target = format!("{real}/{entry}");
-            allows.push(format!("(literal {})", sb_string(&target)));
-            allows.push(format!("(regex #\"^{}\\.[^/]*$\")", ere(&target)));
-            entry.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_owned())
-        };
-        let parts: Vec<&str> = rel_dir.split('/').filter(|p| !p.is_empty()).collect();
-        for i in 1..=parts.len() {
-            ancestors.insert(format!("{real}/{}", parts[..i].join("/")));
-        }
-    }
-    allows.extend(ancestors.iter().map(|a| format!("(literal {})", sb_string(a))));
-    if lockfile_follows_scope("Cargo.lock", scope) {
-        allows.push(format!("(literal {})", sb_string(&format!("{real}/Cargo.lock"))));
-        allows.push(format!("(regex #\"^{}\\.[^/]*$\")", ere(&format!("{real}/Cargo.lock"))));
-    }
-    if !allows.is_empty() {
-        lines.push(format!("(allow file-write* {})", allows.join(" ")));
-    }
-    lines
-}
-
-// The denials and the profile around the scope rules are `sandbox-seatbelt`'s, one builder for chat commands and
-// workers (harness RFC M2b). These keep their names for the orchestrator's callers.
-
-/// `(allow default)` and then deny: the denials are the secrets.
-pub fn base_profile(home: &str) -> Vec<String> {
-    sandbox_seatbelt::worker::base_profile(home)
-}
-
-/// What the Antigravity CLI itself needs under the denied `~/.gemini` (see `sandbox_seatbelt::worker`).
-pub fn agy_home_rules(home: &str) -> Vec<String> {
-    sandbox_seatbelt::worker::agy_home_rules(home)
-}
-
-/// The scoped profile, plus a connect allowance for this run's bus socket. It lives under `~/.cordata`, which stays
-/// unreadable and unwritable: the worker can talk to its own bus but not replace it or reach another run's.
-pub fn scoped_profile_with_bus<S: AsRef<str>>(root: &str, scope: &[S], home: &str, bus_socket: Option<&str>) -> String {
-    sandbox_seatbelt::worker::profile(home, root, &seatbelt_rules(root, scope), bus_socket)
-}
-
-/// Unix sockets a worker may reach (see `sandbox_seatbelt::worker::socket_rules`).
-pub fn socket_rules(root: &str) -> Vec<String> {
-    sandbox_seatbelt::worker::socket_rules(root)
-}
+pub use worker_cli::scope::{
+    agy_home_rules, base_profile, scoped_profile_with_bus, seatbelt_rules, socket_rules,
+};
 
 #[cfg(test)]
 mod tests {

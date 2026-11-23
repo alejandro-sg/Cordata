@@ -1,0 +1,423 @@
+//! Isolated parallel waves: APFS `clonefile(2)` copy-on-write sandboxes, harvest, and all-or-nothing
+//! divergence detection (extracted from `cordata-orchestrator/src/synthesizer.rs`, harness RFC M6d).
+//!
+//! **Why isolate.** Steps of one wave have pairwise-disjoint scopes, but they still share one working tree: a worker's
+//! changed-files list sees its siblings' writes, a rollback has to be narrowed to the step's scope, and a build a worker
+//! runs reads its siblings' half-written files. `git worktree add HEAD` drops uncommitted edits and fails outside git,
+//! so each step runs in a copy of the project as it is right now, dirty files included.
+//!
+//! **How it is cheap.** On APFS a file is copied with `clonefile(2)` — copy-on-write, no data blocks duplicated until
+//! someone writes. Elsewhere it falls back to an ordinary copy. Dependency and build directories are not copied but
+//! *symlinked*; `.git` and `.cordata` are left out.
+//!
+//! **Harvest.** When a step completes, the files it changed *inside its scope* are copied back into the primary tree.
+//! Divergence is all-or-nothing: if the primary tree changed any file the step touched since the sandbox was cloned,
+//! those files are reported as conflicts and **nothing** is written.
+
+use std::collections::HashMap;
+use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+pub use harness_checkpoints::DEPENDENCY_DIRS;
+use harness_orchestra::scope;
+pub use harness_orchestra::transport::{Harvest, Isolation, SandboxHandle};
+use harness_sandbox::{CowBackend, CowCopy};
+use sha1::{Digest, Sha1};
+
+/// Left out of a sandbox entirely (not linked either): a sandbox is not a repository, and the shadow store is the run's.
+pub const SKIP: [&str; 2] = [".git", ".cordata"];
+pub const MAX_FILES: usize = 60_000;
+/// What every step sandbox's folder name starts with, so [`sweep`] touches nothing else in the temp dir.
+pub const SANDBOX_PREFIX: &str = "cordata-sandbox-";
+
+fn digest(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(Sha1::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Copies one file, copy-on-write via `clonefile(2)` when the filesystem can. `true` when it was a clone.
+pub fn copy_file(src: &Path, dst: &Path, use_clonefile: bool) -> std::io::Result<bool> {
+    #[cfg(target_os = "macos")]
+    if use_clonefile {
+        let (s, d) = (CString::new(src.as_os_str().as_bytes())?, CString::new(dst.as_os_str().as_bytes())?);
+        // SAFETY: both pointers are valid NUL-terminated strings for the call; CLONE_NOFOLLOW (1) never follows a symlink.
+        if unsafe { libc::clonefile(s.as_ptr(), d.as_ptr(), 1) } == 0 {
+            return Ok(true);
+        }
+    }
+    let _ = (use_clonefile, CString::new(""), OsStrExt::as_bytes(src.as_os_str()));
+    std::fs::copy(src, dst)?;
+    Ok(false)
+}
+
+/// APFS `clonefile(2)` [`CowCopy`] backend on macOS (falling back to regular file copies on other filesystems/OSes).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ClonefileCopy;
+
+impl CowCopy for ClonefileCopy {
+    fn backend(&self) -> CowBackend {
+        if cfg!(target_os = "macos") { CowBackend::Clonefile } else { CowBackend::Copy }
+    }
+
+    fn clone_tree(&self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        copy_tree_with(src, dst, cfg!(target_os = "macos"), MAX_FILES).map(|_| ())
+    }
+}
+
+/// Plain byte-copy [`CowCopy`] backend.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PlainCopy;
+
+impl CowCopy for PlainCopy {
+    fn backend(&self) -> CowBackend {
+        CowBackend::Copy
+    }
+
+    fn clone_tree(&self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        copy_tree_with(src, dst, false, MAX_FILES).map(|_| ())
+    }
+}
+
+struct CopyStats {
+    cloned: usize,
+    copied: usize,
+    linked: Vec<String>,
+}
+
+fn copy_tree_with(source: &Path, root: &Path, use_clonefile: bool, max_files: usize) -> std::io::Result<CopyStats> {
+    std::fs::create_dir_all(root)?;
+    let mut stats = CopyStats { cloned: 0, copied: 0, linked: Vec::new() };
+    let mut count = 0usize;
+    let mut stack = vec![PathBuf::new()];
+    while let Some(rel_dir) = stack.pop() {
+        let (src_dir, dst_dir) = (source.join(&rel_dir), root.join(&rel_dir));
+        for entry in std::fs::read_dir(&src_dir).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let Ok(kind) = entry.file_type() else { continue };
+            let (src, dst) = (entry.path(), dst_dir.join(&name));
+            if kind.is_dir() || kind.is_symlink() && std::fs::metadata(&src).is_ok_and(|m| m.is_dir()) {
+                let name_str = name.to_string_lossy();
+                if SKIP.contains(&name_str.as_ref()) {
+                    continue;
+                }
+                if kind.is_symlink() || DEPENDENCY_DIRS.contains(&name_str.as_ref()) {
+                    let target = if kind.is_symlink() { std::fs::read_link(&src).unwrap_or_else(|_| src.clone()) } else { src.clone() };
+                    if std::os::unix::fs::symlink(target, &dst).is_ok() {
+                        stats.linked.push(rel_dir.join(&name).to_string_lossy().into_owned());
+                    }
+                    continue;
+                }
+                if std::fs::create_dir(&dst).is_ok() {
+                    stack.push(rel_dir.join(&name));
+                }
+                continue;
+            }
+            count += 1;
+            if count > max_files {
+                return Err(std::io::Error::other(format!("the project has more than {} files", group(max_files))));
+            }
+            if kind.is_symlink() {
+                if let Ok(target) = std::fs::read_link(&src) {
+                    let _ = std::os::unix::fs::symlink(target, &dst);
+                }
+                continue;
+            }
+            match copy_file(&src, &dst, use_clonefile) {
+                Ok(true) => stats.cloned += 1,
+                Ok(false) => stats.copied += 1,
+                Err(_) => continue,
+            }
+        }
+    }
+    Ok(stats)
+}
+
+/// One step's private copy of the project.
+#[derive(Debug)]
+pub struct Sandbox {
+    pub root: PathBuf,
+    pub source: PathBuf,
+    pub cloned: usize,
+    pub copied: usize,
+    pub linked: Vec<String>,
+    /// relative path -> digest of the primary tree's file when the step started (`None`: it did not exist) — what harvest
+    /// compares against to tell the step's change from someone else's.
+    pub base: HashMap<String, Option<String>>,
+}
+
+impl Sandbox {
+    pub fn discard(&self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Removes sandboxes a crashed run left behind (`cordata-sandbox-*` under the temp dir, untouched for `older_than`).
+pub fn sweep(older_than: Duration, parent: Option<&Path>) -> usize {
+    let base = parent.map_or_else(std::env::temp_dir, Path::to_path_buf);
+    let mut removed = 0;
+    for entry in std::fs::read_dir(base).into_iter().flatten().flatten() {
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if is_dir && entry.file_name().to_string_lossy().starts_with(SANDBOX_PREFIX) {
+            let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|m| SystemTime::now().duration_since(m).ok()).is_some_and(|age| age > older_than);
+            if old && std::fs::remove_dir_all(entry.path()).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+fn temp_dir(parent: &Path, prefix: &str) -> std::io::Result<PathBuf> {
+    use std::hash::{BuildHasher, Hasher};
+    for _ in 0..16 {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u128(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+        let path = parent.join(format!("{prefix}{:08x}", hasher.finish() & 0xffff_ffff));
+        match std::fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("could not create a sandbox directory"))
+}
+
+/// A sandbox of `project` as it is now (uncommitted and untracked files included). With `scope`, the primary tree's
+/// in-scope files are remembered as the harvest base. `Err` is "too large" or an I/O failure — run the step shared.
+pub fn create(project: &Path, parent: Option<&Path>, label: &str, scope: &[String], max_files: usize) -> Result<Sandbox, String> {
+    create_with_copy(project, parent, label, scope, max_files, None)
+}
+
+/// Like [`create`], using a custom [`CowCopy`] implementation when provided.
+pub fn create_with_copy(
+    project: &Path,
+    parent: Option<&Path>,
+    label: &str,
+    scope: &[String],
+    max_files: usize,
+    custom_copy: Option<&dyn CowCopy>,
+) -> Result<Sandbox, String> {
+    let source = std::fs::canonicalize(project).map_err(|e| e.to_string())?;
+    let parent = parent.map_or_else(std::env::temp_dir, Path::to_path_buf);
+    let root = temp_dir(&parent, &format!("{SANDBOX_PREFIX}{label}-")).map_err(|e| e.to_string())?;
+    let mut sandbox = match custom_copy {
+        Some(copy) => {
+            if let Err(err) = copy.clone_tree(&source, &root) {
+                let _ = std::fs::remove_dir_all(&root);
+                return Err(err.to_string());
+            }
+            Sandbox { root: root.clone(), source: source.clone(), cloned: 0, copied: 0, linked: Vec::new(), base: HashMap::new() }
+        }
+        None => {
+            let stats = match copy_tree_with(&source, &root, cfg!(target_os = "macos"), max_files) {
+                Ok(stats) => stats,
+                Err(err) => {
+                    let _ = std::fs::remove_dir_all(&root);
+                    return Err(err.to_string());
+                }
+            };
+            Sandbox { root: root.clone(), source: source.clone(), cloned: stats.cloned, copied: stats.copied, linked: stats.linked, base: HashMap::new() }
+        }
+    };
+    if !scope.is_empty() {
+        let files = scoped_files(&sandbox, scope);
+        remember(&mut sandbox, &files);
+    }
+    Ok(sandbox)
+}
+
+fn group(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Records `paths` as the sandbox's base, before the step runs. The base is what was *cloned* (the sandbox's own copy),
+/// not a later read of the project: a file the project changed between the clone and this call is then a divergence
+/// instead of being taken for the starting point. A path the sandbox lacks has base `None` ("did not exist").
+pub fn remember(sandbox: &mut Sandbox, paths: &[String]) {
+    for rel in paths {
+        sandbox.base.insert(rel.clone(), digest(&sandbox.root.join(rel)));
+    }
+}
+
+/// Which of `paths` the project changed since the sandbox was cloned (edited, created or deleted there): the files a
+/// harvest would overwrite someone else's work in. Only paths with a recorded base can be judged.
+pub fn diverged(sandbox: &Sandbox, paths: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = paths.iter().map(|p| normpath(p)).filter(|rel| digest(&sandbox.source.join(rel)) != sandbox.base.get(rel).cloned().flatten()).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Files in the sandbox (and in the source) that a scope covers — the base a step's harvest is checked against.
+pub fn scoped_files(sandbox: &Sandbox, scope: &[String]) -> Vec<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for tree in [&sandbox.root, &sandbox.source] {
+        let mut stack = vec![tree.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let Ok(kind) = entry.file_type() else { continue };
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if kind.is_dir() {
+                    if !SKIP.contains(&name.as_str()) && !DEPENDENCY_DIRS.contains(&name.as_str()) {
+                        stack.push(entry.path());
+                    }
+                } else if let Ok(rel) = entry.path().strip_prefix(tree) {
+                    let rel = rel.to_string_lossy().into_owned();
+                    if scope::matches(&rel, scope, &sandbox.source.to_string_lossy()) {
+                        out.insert(rel);
+                    }
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// `os.path.normpath` on a relative path.
+fn normpath(rel: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in rel.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|p| *p != "..") => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() { ".".into() } else { parts.join("/") }
+}
+
+/// Copies a completed step's in-scope changes from its sandbox into the primary tree. All or nothing on divergence: when
+/// the project changed any file the step touched since the sandbox was cloned, those files are reported as conflicts
+/// and **nothing** is written, so a retry starts from a project that is not half-updated.
+pub fn harvest(sandbox: &Sandbox, changed: &[String], scope: &[String]) -> Harvest {
+    let mut out = Harvest::default();
+    let mut paths: Vec<&String> = changed.iter().collect();
+    paths.sort();
+    paths.dedup();
+    let source = sandbox.source.to_string_lossy().into_owned();
+    let real_root = std::fs::canonicalize(&sandbox.root).unwrap_or_else(|_| sandbox.root.clone());
+    let touched: Vec<String> = paths.iter().map(|p| normpath(p)).filter(|rel| !rel.starts_with("..") && !rel.starts_with('/') && scope::matches(rel, scope, &source)).collect();
+    let conflicts = diverged(sandbox, &touched);
+    for raw in paths {
+        let rel = normpath(raw);
+        if rel.starts_with("..") || rel.starts_with('/') || !scope::matches(&rel, scope, &source) {
+            out.skipped.push(rel);
+            continue;
+        }
+        let (src, dst) = (sandbox.root.join(&rel), sandbox.source.join(&rel));
+        // A worker that wrote through a symlink (a linked dependency dir, a planted link) wrote outside its sandbox:
+        // never follow it back into the primary tree.
+        let exists = std::fs::symlink_metadata(&src).is_ok();
+        if exists && (std::fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_symlink()) || !std::fs::canonicalize(&src).is_ok_and(|r| r.starts_with(&real_root))) {
+            out.skipped.push(rel);
+            continue;
+        }
+        if !conflicts.is_empty() {
+            // The primary tree's file is not what the sandbox started from (edited, created or deleted meanwhile).
+            if conflicts.contains(&rel) {
+                out.conflicts.push(rel);
+            }
+            continue;
+        }
+        if exists {
+            if let Some(dir) = dst.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let tmp = PathBuf::from(format!("{}.cordata-harvest", dst.display()));
+            if std::fs::copy(&src, &tmp).and_then(|_| std::fs::rename(&tmp, &dst)).is_ok() {
+                out.written.push(rel);
+            }
+        } else if dst.exists() && std::fs::remove_file(&dst).is_ok() {
+            out.deleted.push(rel);
+        }
+    }
+    out
+}
+
+/// The executor's [`Isolation`]: one copy-on-write sandbox per step.
+pub struct CowIsolation {
+    parent: Option<PathBuf>,
+    max_files: usize,
+    copy: Option<Arc<dyn CowCopy>>,
+    boxes: Mutex<HashMap<String, Sandbox>>,
+}
+
+impl Default for CowIsolation {
+    fn default() -> Self {
+        Self { parent: None, max_files: MAX_FILES, copy: None, boxes: Mutex::new(HashMap::new()) }
+    }
+}
+
+impl CowIsolation {
+    pub fn parent(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.parent = Some(dir.into());
+        self
+    }
+
+    pub fn max_files(mut self, n: usize) -> Self {
+        self.max_files = n;
+        self
+    }
+
+    pub fn with_copy(mut self, copy: Arc<dyn CowCopy>) -> Self {
+        self.copy = Some(copy);
+        self
+    }
+}
+
+impl Isolation for CowIsolation {
+    fn create(&self, project: &Path, label: &str, scope: &[String]) -> Result<SandboxHandle, String> {
+        let sandbox = create_with_copy(project, self.parent.as_deref(), label, scope, self.max_files, self.copy.as_deref())?;
+        let handle = SandboxHandle { root: sandbox.root.clone(), id: sandbox.root.to_string_lossy().into_owned() };
+        self.boxes.lock().unwrap().insert(handle.id.clone(), sandbox);
+        Ok(handle)
+    }
+
+    fn harvest(&self, handle: &SandboxHandle, changed: &[String], scope: &[String]) -> Harvest {
+        self.boxes.lock().unwrap().get(&handle.id).map(|b| harvest(b, changed, scope)).unwrap_or_default()
+    }
+
+    fn discard(&self, handle: &SandboxHandle) {
+        if let Some(sandbox) = self.boxes.lock().unwrap().remove(&handle.id) {
+            sandbox.discard();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cow_copy_backends_copy_and_clone() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.txt"), "hello").unwrap();
+
+        let copier = ClonefileCopy;
+        #[cfg(target_os = "macos")]
+        assert_eq!(copier.backend(), CowBackend::Clonefile);
+        copier.clone_tree(&src, &dst).unwrap();
+        assert_eq!(std::fs::read_to_string(dst.join("a.txt")).unwrap(), "hello");
+
+        let plain_dst = dir.path().join("plain");
+        assert_eq!(PlainCopy.backend(), CowBackend::Copy);
+        PlainCopy.clone_tree(&src, &plain_dst).unwrap();
+        assert_eq!(std::fs::read_to_string(plain_dst.join("a.txt")).unwrap(), "hello");
+    }
+}

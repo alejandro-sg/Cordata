@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::cli::{CliWorker, Dialect, LineParser, ParserState};
 use super::vault::Egress;
-use crate::worker::{TaskPacket, WorkerEvent};
+use harness_orchestra::worker::{TaskPacket, WorkerEvent};
 
 pub const BINARY_ENV: &str = "CORDATA_CLAUDE_BIN";
 pub const CLAUDE_MODELS: [&str; 8] = ["haiku", "sonnet", "opus", "fable", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1"];
@@ -354,7 +354,7 @@ impl Dialect for ClaudeDialect {
     fn build_argv(&self, binary: &str, task: &TaskPacket, resume: Option<&str>, model: Option<&str>) -> Vec<String> {
         let read_only = task.writable_scope().is_empty();
         let mut allowed: Vec<&str> = if read_only { READ_ONLY_TOOLS.to_vec() } else { ALLOWED_TOOLS.to_vec() };
-        if task.extensions.contains::<cordata_bus::BusGrant>() {
+        if task.extensions.contains::<peer_bus::BusGrant>() {
             allowed.extend(if read_only { &BUS_READ_TOOLS[..] } else { &BUS_TOOLS[..] });
         }
         let denied: Vec<&str> = DENIED_TOOLS.iter().chain(DENIED_MORE.iter()).copied().collect();
@@ -367,7 +367,7 @@ impl Dialect for ClaudeDialect {
         .map(|s| (*s).to_owned())
         .collect();
         // `--strict-mcp-config` above keeps the person's own MCP servers out; this is the only one the worker gets.
-        if let Some(bus) = task.extensions.get::<cordata_bus::BusGrant>() {
+        if let Some(bus) = task.extensions.get::<peer_bus::BusGrant>() {
             argv.extend(["--mcp-config".into(), bus.mcp_config().to_string()]);
         }
         if let Some(usd) = task.budget_usd {
@@ -417,4 +417,29 @@ pub fn py_g(x: f64) -> String {
 
 pub fn worker(egress: Arc<dyn Egress>) -> CliWorker {
     CliWorker::new(Arc::new(ClaudeDialect), egress)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_stream_parses_init_usage_tool_use_and_result() {
+        let mut p = ClaudeStream::default();
+        let lines = concat!(
+            r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-sonnet-5-5"}"#, "\n",
+            r#"{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":10,"cache_read_input_tokens":40,"output_tokens":5},"content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"src/a.rs"}},{"type":"text","text":"editing"}]}}"#, "\n",
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false}]}}"#, "\n",
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"All done.","total_cost_usd":0.05,"session_id":"s1","num_turns":1}"#, "\n",
+        );
+        let events: Vec<WorkerEvent> = p.st().feed(lines.as_bytes()).into_iter().flat_map(|v| p.apply(&v)).collect();
+        let kinds: Vec<&str> = events.iter().map(|e| e.event_type.as_str()).collect();
+        assert_eq!(kinds, ["tool_use", "text", "tool_result", "progress"]);
+        assert_eq!(p.st().session_handle.as_deref(), Some("s1"));
+        assert_eq!(p.st().model.as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!((p.st().tokens_in, p.st().tokens_out, p.st().requests), (50, 5, 1));
+        assert_eq!(p.st().cost_usd, 0.05);
+        assert_eq!(p.st().ok, Some(true));
+        assert_eq!(p.st().text, "All done.");
+    }
 }
