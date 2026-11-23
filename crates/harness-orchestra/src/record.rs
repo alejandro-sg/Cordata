@@ -1,11 +1,13 @@
 //! Run record, configuration drift detection, and `RunStore` / `HandoffStore` persistence helpers.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use harness_store::{Result as StoreResult, RunStore, StoreError, Versioned};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::epoch::EpochFence;
+use crate::recovery::StepRecovery;
 use crate::types::RunState;
 
 /// Safety guards: a resume that turns one of these from on to off is refused unless the person says so.
@@ -182,6 +184,12 @@ pub struct RunRecord {
     pub updated: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<RunConfig>,
+    /// H-11 monotonic epoch fence for this run and its steps.
+    #[serde(default, skip_serializing_if = "EpochFence::is_empty")]
+    pub epochs: EpochFence,
+    /// Per-step recovery state machine records (M6b).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub step_recovery: BTreeMap<String, StepRecovery>,
 }
 
 impl RunRecord {
@@ -215,6 +223,8 @@ impl RunRecord {
             created: now(),
             updated: now(),
             config: None,
+            epochs: EpochFence::new(),
+            step_recovery: BTreeMap::new(),
         }
     }
 
