@@ -1,13 +1,16 @@
-//! `cordata-run`: `cordata run | status | show | resume`, which drives the orchestrator (`cordata-orchestrator`) from a
+//! `cordata-run`: `cordata run | status | show | resume | attach`, which drives the orchestrator (`cordata-orchestrator`) from a
 //! terminal. `status` and `show` only read `state.db`.
 
 pub mod cli;
 pub mod config;
 pub mod controls;
 pub mod detach;
+pub mod direction;
+pub mod display;
 pub mod native_worker;
 pub mod receipt;
 pub mod roster;
+pub mod show;
 pub mod status;
 
 /// Local `HH:MM` / `HH:MM:SS` for a Unix timestamp, like Python's `time.strftime(..., time.localtime(ts))`.

@@ -47,7 +47,7 @@ pub use executor::{
     StepCheckFilter, StepExecutor, direction_line, form_wave, step_prompt,
 };
 pub use handoff::{Build as HandoffBuild, HandoffPacket, UnknownReason};
-pub use kernel::{EventListener, Kernel, KernelWorld, PhasePipeline, artifacts_dir, exec_controls};
+pub use kernel::{EventListener, Kernel, KernelWorld, PhasePipeline, artifacts_dir, exec_controls, start, start_kernel};
 pub use observer::{FanoutObserver, NoopObserver, ObserveEvent, Observer};
 pub use plan::{Criterion, Options as PlanOptions, Plan, PlanError, Step};
 pub use quota::{Allowance, EnvelopeState, Headroom, NoopQuota, PoolState, QuotaLedger, Unit, UsageOutcome};
@@ -60,7 +60,10 @@ pub use recovery::{
 };
 pub use roster::{Candidate, Outcome, Roster, Runnable, StaticRoster};
 pub use tape::{StepTape, TapeObserver, latest_step_tape, list_step_tapes, read_tape, tape_path, trace_id_for_run};
-pub use transport::{Channel, ControlRequest, Harvest, Isolation, RunControls, RunHandle, SandboxHandle, Transport, TransportError};
+pub use transport::{
+    Channel, ChannelControls, CombinedControls, ControlRequest, Harvest, Isolation, RunControls, RunHandle,
+    SandboxHandle, StreamTransport, Transport, TransportError, control_request_of,
+};
 pub use types::{
     Budget, Extensions, Role, RunEvent, RunEventKind, RunId, RunState, Scope, StepId, StepStatus, TERMINAL, TaskId, UnknownRole, UnknownStepStatus,
     WorkerId,

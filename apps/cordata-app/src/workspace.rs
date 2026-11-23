@@ -661,8 +661,8 @@ impl Workspace {
         crate::control::listen(tx);
         cx.spawn_in(window, async move |this, cx| {
             while let Some(request) = rx.recv().await {
-                let crate::control::Request { line, reply } = request;
-                let answered = this.update_in(cx, |this, window, cx| this.on_control(&line, window, cx));
+                let crate::control::Request { command, reply } = request;
+                let answered = this.update_in(cx, |this, window, cx| this.on_control(&command, window, cx));
                 match answered {
                     Ok(value) => {
                         let _ = reply.send(value);
@@ -692,56 +692,66 @@ impl Workspace {
         })
     }
 
-    fn on_control(&mut self, request: &serde_json::Value, window: &mut Window, cx: &mut Context<Self>) -> serde_json::Value {
+    fn on_control(&mut self, request: &harness_protocol::AppCommand, window: &mut Window, cx: &mut Context<Self>) -> harness_protocol::AppResponse {
+        use harness_protocol::{AppAction, AppCommand, AppResponse};
         use serde_json::json;
         let shown = |this: &Self| this.sessions.iter().position(|s| s.entity_id() == this.session.entity_id()).unwrap_or(0);
-        let arg = request.get("arg").and_then(serde_json::Value::as_str).map(str::trim).filter(|a| !a.is_empty());
-        match (request.get("cmd").and_then(serde_json::Value::as_str), request.get("action").and_then(serde_json::Value::as_str)) {
-            (Some("status"), _) => json!({"ok": true, "project": self.cwd.display().to_string(), "threads": self.sessions.len(), "thread": self.control_thread(shown(self), cx), "terminal_agent": self.control_agent()}),
-            (Some("ls"), _) => json!({"ok": true, "threads": (0..self.sessions.len()).map(|i| self.control_thread(i, cx)).collect::<Vec<_>>()}),
+        match request {
+            AppCommand::Status => AppResponse::ok(json!({"project": self.cwd.display().to_string(), "threads": self.sessions.len(), "thread": self.control_thread(shown(self), cx), "terminal_agent": self.control_agent()})),
+            AppCommand::Ls => AppResponse::ok(json!({"threads": (0..self.sessions.len()).map(|i| self.control_thread(i, cx)).collect::<Vec<_>>()})),
             // herdr's `pane read`: what the dock terminal shows, as text.
-            (Some("read"), _) => match self.terminal_text(cx) {
-                Some(text) => json!({"ok": true, "title": text.title, "lines": text.lines, "exited": text.exited, "agent": self.control_agent()}),
-                None => json!({"ok": false, "error": "no terminal is running; `cordata-app do run <command>` starts one"}),
+            AppCommand::Read => match self.terminal_text(cx) {
+                Some(text) => AppResponse::ok(json!({"title": text.title, "lines": text.lines, "exited": text.exited, "agent": self.control_agent()})),
+                None => AppResponse::err("no terminal is running; `cordata-app do run <command>` starts one"),
             },
-            (Some("do"), Some(action)) => {
-                match (action, arg) {
-                    ("new", None) => self.open_new(window, cx),
-                    ("close", None) => self.close_active(cx),
-                    ("next", None) => self.switch(SwitchTarget::Next, cx),
-                    ("prev", None) => self.switch(SwitchTarget::Prev, cx),
-                    ("attention", None) => self.switch(SwitchTarget::Attention, cx),
-                    ("switch", Some(n)) => match n.parse::<usize>() {
-                        Ok(n) if (1..=self.sessions.len()).contains(&n) => self.switch(SwitchTarget::Slot(n), cx),
-                        _ => return json!({"ok": false, "error": format!("no thread {n}; `cordata-app ls` lists them")}),
-                    },
-                    ("prompt", Some(text)) => {
+            AppCommand::Do { action } => {
+                match action {
+                    AppAction::New => self.open_new(window, cx),
+                    AppAction::Close => self.close_active(cx),
+                    AppAction::Next => self.switch(SwitchTarget::Next, cx),
+                    AppAction::Prev => self.switch(SwitchTarget::Prev, cx),
+                    AppAction::Attention => self.switch(SwitchTarget::Attention, cx),
+                    AppAction::Switch { slot } => {
+                        let n = *slot;
+                        if (1..=self.sessions.len()).contains(&n) {
+                            self.switch(SwitchTarget::Slot(n), cx);
+                        } else {
+                            return AppResponse::err(format!("no thread {n}; `cordata-app ls` lists them"));
+                        }
+                    }
+                    AppAction::Prompt { text } => {
+                        let text = text.trim();
+                        if text.is_empty() {
+                            return AppResponse::err("prompt text is empty");
+                        }
                         let session = self.session.clone();
                         if !session.read(cx).view.input_enabled() {
-                            return json!({"ok": false, "error": "the shown thread is busy or waiting for an approval"});
+                            return AppResponse::err("the shown thread is busy or waiting for an approval");
                         }
                         session.update(cx, |s, cx| s.submit(text, cx));
                     }
                     // herdr's `pane run`: types a command into the dock terminal (your shell) and presses Return.
-                    ("run", Some(command)) => {
+                    AppAction::Run { command } => {
+                        let command = command.trim();
+                        if command.is_empty() {
+                            return AppResponse::err("run command is empty");
+                        }
                         if !self.panel_open || self.dock_tab != DockTab::Terminal {
                             self.switch_dock(DockTab::Terminal, cx);
                         }
                         self.ensure_terminal(cx);
                         if !self.terminal_type(&format!("{command}\r")) {
-                            return json!({"ok": false, "error": "the terminal is not running"});
+                            return AppResponse::err("the terminal is not running");
                         }
                     }
-                    ("focus", None) => {
+                    AppAction::Focus => {
                         cx.activate(true);
                         window.activate_window();
                     }
-                    _ => return json!({"ok": false, "error": format!("unknown command `{action}`{}", arg.map_or(String::new(), |a| format!(" {a}")))}),
                 }
                 cx.notify();
-                json!({"ok": true, "thread": self.control_thread(shown(self), cx)})
+                AppResponse::ok(json!({"thread": self.control_thread(shown(self), cx)}))
             }
-            _ => json!({"ok": false, "error": "expected {\"cmd\": \"status\" | \"ls\" | \"do\"}"}),
         }
     }
 

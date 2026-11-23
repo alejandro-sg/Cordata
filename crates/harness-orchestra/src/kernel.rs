@@ -620,3 +620,185 @@ impl<'a> Kernel<'a> {
         &self.record
     }
 }
+
+/// Starts a run driver in the background on a single-threaded async runtime and returns a [`RunHandle`]
+/// streaming typed [`RunEvent`]s and accepting [`ControlCommand`]s (harness RFC M7).
+pub fn start<F, Fut>(drive: F) -> crate::transport::RunHandle
+where
+    F: FnOnce(EventListener, Arc<dyn RunControls>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + 'static,
+{
+    use futures::channel::mpsc;
+    use harness_protocol::ControlCommand;
+
+    let (event_tx, event_rx) = mpsc::unbounded::<RunEvent>();
+    let (ctrl_tx, ctrl_rx) = mpsc::channel::<ControlCommand>(64);
+    let controls: Arc<dyn RunControls> = Arc::new(crate::transport::ChannelControls::new(ctrl_rx));
+    let on_event: EventListener = Arc::new(move |value: Value| {
+        if let Ok(event) = RunEvent::from_value(value) {
+            let _ = event_tx.unbounded_send(event);
+        }
+    });
+    let _ = std::thread::Builder::new()
+        .name("harness-orchestra-run".into())
+        .spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+                return;
+            };
+            rt.block_on(drive(on_event, controls));
+        });
+    crate::transport::RunHandle {
+        events: Box::pin(event_rx),
+        control: ctrl_tx,
+    }
+}
+
+/// Convenience wrapper around [`start`] that constructs a `'static` [`Kernel`] and [`PhasePipeline`] inside the run thread.
+pub fn start_kernel<P, B>(build: B) -> crate::transport::RunHandle
+where
+    B: FnOnce() -> (Kernel<'static>, P) + Send + 'static,
+    P: PhasePipeline + 'static,
+{
+    start(move |on_event, controls| async move {
+        let (mut kernel, mut pipeline) = build();
+        let prev_listener = kernel.on_event.take();
+        kernel.on_event = Some(Arc::new(move |v| {
+            on_event(v.clone());
+            if let Some(prev) = &prev_listener {
+                prev(v);
+            }
+        }));
+        kernel.controls = Some(match kernel.controls.take() {
+            Some(prev) => Arc::new(crate::transport::CombinedControls::new(controls, prev)),
+            None => controls,
+        });
+        kernel.run_with(&mut pipeline).await;
+    })
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+    use crate::checkpoints::{Checkpoints, RestoreReport, Snapshot};
+    use crate::quota::NoopQuota;
+    use crate::roster::StaticRoster;
+    use futures::StreamExt;
+    use harness_protocol::{ControlCommand, RunEventKind};
+    use harness_store::JsonStore;
+
+    struct NoopCp;
+    impl Checkpoints for NoopCp {
+        fn take(&self, _: &Path, _: &str, _: &str, _: &str) -> Snapshot {
+            Snapshot { ok: true, id: Some("snap-1".into()), reason: String::new() }
+        }
+        fn restore(&self, _: &Path, _: &str, _: Option<&[String]>, _: &str) -> RestoreReport {
+            RestoreReport { ok: true, files: Vec::new(), reason: String::new() }
+        }
+        fn diff_since(&self, _: &Path, _: &str, _: Option<&[String]>) -> (String, String) {
+            (String::new(), String::new())
+        }
+        fn changes_since(&self, _: &Path, _: &str) -> Option<Vec<String>> {
+            Some(Vec::new())
+        }
+    }
+
+    struct NoopHandoffs;
+    impl HandoffStore for NoopHandoffs {
+        fn save_handoff(&self, _: &Value) -> harness_store::Result<()> {
+            Ok(())
+        }
+        fn load_handoff(&self, _: &str) -> Option<Value> {
+            None
+        }
+        fn handoffs_for_session(&self, _: &str) -> Vec<Value> {
+            Vec::new()
+        }
+        fn recent_handoffs(&self, _: usize) -> Vec<Value> {
+            Vec::new()
+        }
+    }
+
+    struct TwoPhasePipeline {
+        steps: usize,
+    }
+
+    impl PhasePipeline for TwoPhasePipeline {
+        fn initial_state(&self, _: &RunRecord, _: &RunConfig) -> String {
+            "plan".into()
+        }
+
+        fn step<'a>(
+            &'a mut self,
+            kernel: &'a mut Kernel<'_>,
+            state: &'a str,
+            _: &'a mut Vec<String>,
+        ) -> LocalBoxFuture<'a, bool> {
+            Box::pin(async move {
+                self.steps += 1;
+                if state == "plan" {
+                    // Yield long enough for a control command to arrive before the next safe_point.
+                    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                    kernel.transition("execute", json!({}));
+                    true
+                } else {
+                    kernel.transition("done", json!({}));
+                    false
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn start_returns_run_handle_streaming_events_and_handling_pause() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let project = dir.path().join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+
+        let mut handle = start(move |on_event, controls| async move {
+            let store = JsonStore::new(home.join("store"));
+            let mut roster = StaticRoster::default();
+            let quota = NoopQuota;
+            let cp = NoopCp;
+            let handoffs = NoopHandoffs;
+            let world = KernelWorld {
+                roster: &mut roster,
+                runs: &store,
+                events: &store,
+                handoffs: &handoffs,
+                quota: &quota,
+                checkpoints: &cp,
+                on_event: Some(on_event),
+                observers: Vec::new(),
+                controls: Some(controls),
+                isolation: None,
+                home,
+            };
+            let mut kernel = Kernel::new("g", &project.to_string_lossy(), RunConfig::default(), world, Some("run-h"), None, None);
+            let mut pipeline = TwoPhasePipeline { steps: 0 };
+            kernel.run_with(&mut pipeline).await;
+        });
+
+        let first = handle.events.next().await.unwrap();
+        assert_eq!(first.kind, RunEventKind::State);
+        assert_eq!(first.fields.get("state").and_then(Value::as_str), Some("plan"));
+
+        handle
+            .control
+            .try_send(ControlCommand::Pause { now: false, restore: false, by: "tester".into() })
+            .unwrap();
+
+        let mut events = vec![first];
+        while let Some(ev) = handle.events.next().await {
+            events.push(ev);
+        }
+        assert!(events.iter().any(|e| e.kind == RunEventKind::Paused));
+        let last_state = events
+            .iter()
+            .rev()
+            .find(|e| e.kind == RunEventKind::State)
+            .and_then(|e| e.fields.get("state"))
+            .and_then(Value::as_str);
+        assert_eq!(last_state, Some("paused"));
+    }
+}

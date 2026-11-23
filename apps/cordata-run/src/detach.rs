@@ -124,6 +124,163 @@ pub fn attach(run_id: &str) -> i32 {
     }
 }
 
+/// `cordata attach RUN_ID --json`: live NDJSON push stream starting with `Hello`, reading optional `Hello` +
+/// `ControlCommand` NDJSON frames from stdin and forwarding them to the running run (harness RFC M7).
+pub async fn attach_json(run_id: &str) -> i32 {
+    use harness_protocol::{ControlCommand, HandshakeError, Hello, PeerKind, RunEvent, decode_ndjson_line};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let environ = harness_security::env::vars();
+    let home = crate::cli::cordata_home(&environ);
+    let art_dir = machine::artifacts_dir(&home, run_id);
+    let events_file = crate::display::events_path(&home, run_id);
+
+    let local_hello = Hello::new(PeerKind::Runner, "localhost", [0; 16]);
+    let mut stdout = tokio::io::stdout();
+    if stdout.write_all(local_hello.to_ndjson_line().as_bytes()).await.is_err() || stdout.flush().await.is_err() {
+        return 1;
+    }
+
+    let (handshake_err_tx, mut handshake_err_rx) = tokio::sync::oneshot::channel::<HandshakeError>();
+    let art_for_stdin = art_dir.clone();
+    let hello_for_stdin = local_hello.clone();
+    tokio::spawn(async move {
+        let mut stdin = BufReader::new(tokio::io::stdin());
+        let mut line = String::new();
+        match stdin.read_line(&mut line).await {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {
+                let peer = match Hello::from_ndjson_line(&line) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        let _ = handshake_err_tx.send(e);
+                        return;
+                    }
+                };
+                if let Err(e) = hello_for_stdin.negotiate(&peer) {
+                    let _ = handshake_err_tx.send(e);
+                    return;
+                }
+            }
+        }
+        loop {
+            line.clear();
+            match stdin.read_line(&mut line).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    match decode_ndjson_line::<ControlCommand>(trimmed) {
+                        Ok(cmd) => {
+                            let _ = crate::controls::send_command(&art_for_stdin, cmd);
+                        }
+                        Err(e) => {
+                            eprintln!("cordata-run attach: invalid control command: {e}");
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    // Wait briefly for the run record if the run directory was just created by `--detach`.
+    let load_state = || store_sqlite::SqliteStore::open_default().ok().and_then(|s| machine::load(&s, run_id)).map(|r| r.state);
+    let mut state = load_state();
+    if state.is_none() && art_dir.exists() {
+        for _ in 0..40 {
+            tokio::select! {
+                err = &mut handshake_err_rx => {
+                    if let Ok(e) = err {
+                        eprintln!("handshake failed: {e}");
+                    }
+                    return 1;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+            }
+            state = load_state();
+            if state.is_some() {
+                break;
+            }
+        }
+    }
+    if state.is_none() {
+        // Give a client with an incompatible Hello a moment to be noticed before reporting missing run.
+        tokio::select! {
+            err = &mut handshake_err_rx => {
+                if let Ok(e) = err {
+                    eprintln!("handshake failed: {e}");
+                    return 1;
+                }
+            }
+            _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+        eprintln!("no run {run_id}");
+        return 2;
+    }
+
+    let mut pos = 0u64;
+    let mut idle_after_stop = 0;
+    loop {
+        if let Ok(e) = handshake_err_rx.try_recv() {
+            eprintln!("handshake failed: {e}");
+            return 1;
+        }
+        let Some(cur_state) = load_state() else {
+            eprintln!("no run {run_id}");
+            return 2;
+        };
+        let mut grew = false;
+        if let Ok(mut file) = std::fs::File::open(&events_file)
+            && file.seek(SeekFrom::Start(pos)).is_ok()
+        {
+            let mut buf = Vec::new();
+            if file.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
+                let complete = buf.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+                if complete > 0 {
+                    pos += complete as u64;
+                    let text = String::from_utf8_lossy(&buf[..complete]);
+                    for raw_line in text.lines() {
+                        let trimmed = raw_line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        if let Ok(ev) = decode_ndjson_line::<RunEvent>(trimmed) {
+                            let mut wire = ev.to_line();
+                            wire.push('\n');
+                            if stdout.write_all(wire.as_bytes()).await.is_err() {
+                                return 1;
+                            }
+                            grew = true;
+                        }
+                    }
+                    if grew && stdout.flush().await.is_err() {
+                        return 1;
+                    }
+                }
+            }
+        }
+        if stopped(&cur_state) && !grew {
+            idle_after_stop += 1;
+            if idle_after_stop >= 2 {
+                return i32::from(cur_state != "done");
+            }
+        } else {
+            idle_after_stop = 0;
+        }
+        tokio::select! {
+            err = &mut handshake_err_rx => {
+                if let Ok(e) = err {
+                    eprintln!("handshake failed: {e}");
+                }
+                return 1;
+            }
+            _ = tokio::time::sleep(Duration::from_millis(40)) => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

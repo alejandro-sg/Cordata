@@ -4,17 +4,19 @@
 //!
 //! Serde only: no runtime, no I/O, no other Cordata crate (`scripts/check-layers.sh`).
 
+pub mod app;
 pub mod control;
 pub mod msg;
 pub mod run;
 pub mod tool;
 pub mod view;
 
+pub use app::{AppAction, AppCommand, AppResponse};
 pub use control::{ControlCommand, ControlLine, Decision};
 pub use msg::{Call, Msg, Part, TokenUsage, Usage};
 pub use run::{RunEvent, RunEventKind, RunState, TERMINAL, strip_harness_keys};
 pub use tool::ToolKind;
-pub use view::{Attention, Hello, PeerKind, Place};
+pub use view::{Attention, HandshakeError, Hello, PeerKind, Place, decode_ndjson_line, encode_ndjson_line};
 
 /// The protocol's version. Front ends compare it in [`Hello`]; a breaking change to any type here bumps it.
 pub const SCHEMA_VERSION: u32 = 1;

@@ -1404,6 +1404,7 @@ dependencies = [
  "cordata-evolve",
  "cordata-orchestrator",
  "cordata-quota",
+ "futures",
  "harness-checkpoints",
  "harness-orchestra",
  "harness-protocol",
