@@ -1,12 +1,3 @@
-//! The one error type `acp-core` returns.
+//! The one error type `acp-core` returns (re-exported from [`harness_core::error`]).
 
-pub type Result<T, E = Error> = std::result::Result<T, E>;
-
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error("session is closed")]
-    SessionClosed,
-
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-}
+pub use harness_core::error::{Error, Result};

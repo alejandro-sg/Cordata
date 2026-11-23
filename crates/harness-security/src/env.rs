@@ -89,6 +89,12 @@ impl HarnessEnv {
         Self { home, user_home, brand: BRAND, refused }
     }
 
+    /// Overrides the brand string on this environment snapshot.
+    pub fn with_brand(mut self, brand: &'static str) -> Self {
+        self.brand = brand;
+        self
+    }
+
     /// This process's snapshot.
     pub fn from_process() -> Self {
         let mut env = Self::resolve(std::env::var_os("CORDATA_HOME"), std::env::var_os("HOME"), &std::env::current_dir().unwrap_or_default());

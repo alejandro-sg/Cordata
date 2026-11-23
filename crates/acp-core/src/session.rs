@@ -7,6 +7,9 @@ use std::path::PathBuf;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use harness_core::Command;
+pub use harness_core::Attachment;
+
 use crate::error::{Error, Result};
 use crate::events::AppEvent;
 use crate::policy::Mode;
@@ -25,33 +28,6 @@ pub struct SessionOptions {
     /// Save the conversation for `/resume` (when `chat.history` allows). Off for orchestrator workers, whose steps are
     /// not conversations anyone resumes.
     pub history: bool,
-}
-
-/// Something sent with a prompt: an image (a pasted screenshot, a dropped picture) or a file's text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Attachment {
-    /// Base64-encoded image bytes and their MIME type.
-    Image { mime: String, data_base64: String },
-    /// A text file, with its `file://` URI.
-    Text { uri: String, text: String },
-}
-
-/// What the front end asks of a session.
-#[derive(Debug)]
-pub(crate) enum Command {
-    Prompt(String, Vec<Attachment>),
-    /// Load a saved session (`last`, an id or a prefix) in place of this one's conversation.
-    Resume(String),
-    /// Delete this project's saved sessions and stop saving this one.
-    Forget,
-    /// Answer with this model from the next request on (between turns).
-    SetModel(String),
-    /// Who answers approvals from now on: the person (`Ask`) or `auto::judge` first (`Auto`).
-    SetMode(Mode),
-    /// Restricts `auto` mode file edits to these relative path prefixes (`empty` = whole project).
-    SetScope(Vec<String>),
-    Cancel,
-    Shutdown,
 }
 
 pub struct SessionHandle {

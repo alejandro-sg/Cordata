@@ -9,8 +9,8 @@ publish = false
 
 [dependencies]
 cordata-repomap = { path = "../cordata-repomap", version = "0.5.0", features = ["embed"] }
+harness-core = { path = "../harness-core" }
 harness-protocol = { path = "../harness-protocol" }
-harness-providers = { path = "../harness-providers" }
 harness-sandbox = { path = "../harness-sandbox" }
 harness-security = { path = "../harness-security" }
 futures.workspace = true
