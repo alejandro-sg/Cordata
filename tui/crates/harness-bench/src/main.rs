@@ -1,0 +1,69 @@
+//! `harness-bench`            prints the measured baseline as JSON
+//! `harness-bench --write P`  records it to `P`
+//! `harness-bench --check P`  recomputes and exits 1 if anything differs from `P`
+//! `harness-bench --time [--runs N] -- CMD ARGS…`  prints the median wall time of `CMD` in ms (for `make bench`)
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(code) => code,
+        Err(message) => {
+            eprintln!("harness-bench: {message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run(args: &[String]) -> Result<ExitCode, String> {
+    match args.first().map(String::as_str) {
+        None => {
+            println!("{}", pretty(&measured()?));
+            Ok(ExitCode::SUCCESS)
+        }
+        Some("--write") => {
+            let path = args.get(1).ok_or("--write needs a path")?;
+            let text = format!("{}\n", pretty(&measured()?));
+            if let Some(dir) = std::path::Path::new(path).parent().filter(|d| !d.as_os_str().is_empty()) {
+                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            }
+            std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
+            println!("harness-bench: baseline written to {path}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some("--check") => {
+            let path = args.get(1).ok_or("--check needs a path")?;
+            let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+            let recorded: harness_bench::Baseline = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+            let diff = harness_bench::differences(&recorded, &measured()?);
+            if diff.is_empty() {
+                println!("harness-bench: matches {path}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            eprintln!("harness-bench: differs from {path} (re-record with --write if the change is intended):");
+            diff.iter().for_each(|d| eprintln!("  {d}"));
+            Ok(ExitCode::FAILURE)
+        }
+        Some("--time") => {
+            let (runs, rest) = match args.get(1).map(String::as_str) {
+                Some("--runs") => (args.get(2).and_then(|n| n.parse().ok()).ok_or("--runs needs a number")?, &args[3..]),
+                _ => (11, &args[1..]),
+            };
+            let rest = rest.strip_prefix(&["--".to_owned()][..]).unwrap_or(rest);
+            let (program, program_args) = rest.split_first().ok_or("--time needs a command")?;
+            let ms = harness_bench::timing::median_ms(program, program_args, runs).map_err(|e| format!("{program}: {e}"))?;
+            println!("{ms:.1}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(other) => Err(format!("unknown argument {other}")),
+    }
+}
+
+fn measured() -> Result<harness_bench::Baseline, String> {
+    harness_bench::measure().map_err(|e| format!("could not set up the fixtures: {e}"))
+}
+
+fn pretty(baseline: &harness_bench::Baseline) -> String {
+    serde_json::to_string_pretty(baseline).expect("baseline serializes")
+}

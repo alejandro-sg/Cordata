@@ -23,9 +23,16 @@ pub fn estimate_tokens(text: &str) -> usize {
     text.chars().count().div_ceil(4)
 }
 
-/// `~/.cordata/economizer`, or `None` without a `HOME`.
+/// `$CORDATA_HOME/economizer`, else `~/.cordata/economizer`, or `None` with neither (B3: a relocated home keeps the
+/// economizer's state with it).
 pub fn default_state_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cordata/economizer"))
+    state_dir_in(std::env::var_os("CORDATA_HOME"), std::env::var_os("HOME"))
+}
+
+/// [`default_state_dir`] from explicit `CORDATA_HOME` and `HOME` values (an empty one counts as unset).
+pub fn state_dir_in(cordata_home: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    let cordata = cordata_home.filter(|h| !h.is_empty()).map(std::path::PathBuf::from);
+    cordata.or_else(|| home.filter(|h| !h.is_empty()).map(|h| std::path::PathBuf::from(h).join(".cordata"))).map(|h| h.join("economizer"))
 }
 
 /// Writes `bytes` to `path` through a sibling temp file, so a crash never leaves a half-written store.
@@ -43,4 +50,19 @@ pub(crate) fn short_id(text: &str) -> String {
     use sha1::{Digest, Sha1};
     let digest = Sha1::digest(text.as_bytes());
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::state_dir_in;
+    use std::path::PathBuf;
+
+    /// B3: a relocated Cordata home keeps the economizer's state with it.
+    #[test]
+    fn the_state_dir_follows_cordata_home() {
+        assert_eq!(state_dir_in(Some("/h/cordata".into()), Some("/Users/x".into())), Some(PathBuf::from("/h/cordata/economizer")));
+        assert_eq!(state_dir_in(None, Some("/Users/x".into())), Some(PathBuf::from("/Users/x/.cordata/economizer")));
+        assert_eq!(state_dir_in(Some("".into()), Some("/Users/x".into())), Some(PathBuf::from("/Users/x/.cordata/economizer")));
+        assert_eq!(state_dir_in(None, None), None);
+    }
 }

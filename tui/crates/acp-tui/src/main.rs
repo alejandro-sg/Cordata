@@ -520,6 +520,16 @@ async fn run(
                     });
                     Ok(())
                 }
+                Effect::Exec { program, args } => {
+                    let slot = &workspace.slots[workspace.active];
+                    let (number, cwd, tx) = (slot.number, slot.app.project_dir(), workspace.local.clone());
+                    tokio::task::spawn_blocking(move || {
+                        let outcome = shell::run_argv(&program, &args, &cwd, shell::TIMEOUT);
+                        let command = shell::display_argv(&program, &args);
+                        let _ = tx.send((number, LocalEvent::ShellDone { command, outcome, share: false, as_diff: false }));
+                    });
+                    Ok(())
+                }
                 Effect::Review => {
                     let slot = &workspace.slots[workspace.active];
                     let (number, cwd, tx) = (slot.number, slot.app.project_dir(), workspace.local.clone());

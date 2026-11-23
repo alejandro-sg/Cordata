@@ -396,13 +396,28 @@ pub(crate) fn limit_output(text: String, dir: &Path) -> String {
     }
 }
 
+/// `$CORDATA_HOME/offloaded`, else `~/.cordata/offloaded` (B3: a relocated home keeps its offloaded outputs).
 pub(crate) fn offload_dir() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".cordata/offloaded")
+    offload_dir_in(std::env::var_os("CORDATA_HOME"), std::env::var_os("HOME"))
+}
+
+/// [`offload_dir`] from explicit `CORDATA_HOME` and `HOME` values (an empty one counts as unset).
+fn offload_dir_in(cordata_home: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> PathBuf {
+    let home = home.filter(|h| !h.is_empty()).map_or_else(|| PathBuf::from("."), PathBuf::from);
+    cordata_home.filter(|h| !h.is_empty()).map_or_else(|| home.join(".cordata"), PathBuf::from).join("offloaded")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B3: a relocated Cordata home keeps its offloaded outputs.
+    #[test]
+    fn the_offload_dir_follows_cordata_home() {
+        assert_eq!(offload_dir_in(Some("/h/c".into()), Some("/Users/x".into())), PathBuf::from("/h/c/offloaded"));
+        assert_eq!(offload_dir_in(None, Some("/Users/x".into())), PathBuf::from("/Users/x/.cordata/offloaded"));
+        assert_eq!(offload_dir_in(Some("".into()), None), PathBuf::from("./.cordata/offloaded"));
+    }
 
     fn tmp() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()

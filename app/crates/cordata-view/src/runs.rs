@@ -300,6 +300,9 @@ pub fn request_hold(home: &Path, run_id: &str, by: &str) -> std::io::Result<()> 
 }
 
 /// Grant or deny permission to a blocked step (G3).
+///
+/// The runner does not act on this line (it reads `allowed`, this writes `allow`, and nothing reads either: B1), so the
+/// window no longer calls it. Kept for compatibility until the typed `Permission` path of harness RFC M1b replaces it.
 pub fn request_permission(home: &Path, run_id: &str, step_id: &str, allow: bool) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt as _;
     if run_id.is_empty() || !run_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {

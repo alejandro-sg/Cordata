@@ -90,38 +90,27 @@ impl App {
             self.messages.iter().rev().find_map(|m| if let Message::User(t) = m { Some(t.clone()) } else { None }).unwrap_or_else(|| "build plan".into())
         });
         self.messages.push(Message::Info(format!("Starting orchestrated multi-agent run for goal: \"{goal_text}\"...")));
-        let home = std::env::var("HOME").unwrap_or_default();
-        let local_bin = format!("{home}/.local/bin/cordata");
-        let bin = if std::path::Path::new(&local_bin).exists() { local_bin } else { "cordata".to_string() };
+        // One argument each, after `--`: a goal that starts with `-` is still the goal, not a flag. Detached, because a
+        // run takes far longer than the launch deadline (shell::TIMEOUT) and must not be killed by it.
         let cwd = self.project_dir();
-        Some(Effect::Shell {
-            command: format!("\"{bin}\" run \"{}\" --cwd \"{}\"", goal_text.replace('"', "\\\""), cwd.display()),
-            share: false,
-            as_diff: false,
-        })
+        Some(Effect::Exec { program: cordata_bin(), args: vec!["run".into(), "--detach".into(), "--cwd".into(), cwd.display().to_string(), "--".into(), goal_text] })
     }
 
     /// `/floorplan`: visual architectural map & active-work visualizer.
     pub fn run_floorplan(&mut self, arg: Option<String>) -> Option<Effect> {
-        let flag = match arg.as_deref() {
-            Some("term" | "cli" | "text") => "",
-            _ => " --html",
-        };
         let cwd = self.project_dir();
-        let home = std::env::var("HOME").unwrap_or_default();
-        let local_bin = format!("{home}/.local/bin/cordata");
-        let bin = if std::path::Path::new(&local_bin).exists() {
-            local_bin
-        } else {
-            "cordata".to_string()
-        };
-        Some(Effect::Shell {
-            command: format!("\"{bin}\" floorplan --cwd \"{}\"{flag}", cwd.display()),
-            share: false,
-            as_diff: false,
-        })
+        let mut args = vec!["floorplan".into(), "--cwd".into(), cwd.display().to_string()];
+        if !matches!(arg.as_deref(), Some("term" | "cli" | "text")) {
+            args.push("--html".into());
+        }
+        Some(Effect::Exec { program: cordata_bin(), args })
     }
+}
 
+/// `~/.local/bin/cordata` when `make cli` put it there, else `cordata` on the PATH.
+fn cordata_bin() -> String {
+    let local = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/bin/cordata");
+    if local.exists() { local.display().to_string() } else { "cordata".into() }
 }
 
 /// The branch the project is on (`None` outside a repository or on a detached HEAD).
@@ -222,5 +211,37 @@ mod tests {
         let markdown = app.transcript_markdown();
         assert!(markdown.contains("## ❯ fix it") && markdown.contains("Done — see `a.rs`."), "{markdown}");
         assert!(!markdown.contains("hmm") && !markdown.contains("a notice"));
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use crate::app::{App, Effect};
+
+    fn type_line(app: &mut App, text: &str) -> Option<Effect> {
+        app.run_line(text.to_owned())
+    }
+
+    /// B6: chat text reaches `cordata run` as one argument after `--`, with no shell to expand it.
+    #[test]
+    fn run_effect_is_argv() {
+        let mut app = App::new();
+        let goal = r#"fix it $(touch /tmp/pwned) `id` "quoted" --publish"#;
+        let Some(Effect::Exec { program, args }) = type_line(&mut app, &format!("/run {goal}")) else { panic!("/run must be an argv launch") };
+        assert!(program.ends_with("cordata"), "{program}");
+        assert_eq!(args.first().map(String::as_str), Some("run"));
+        let dash = args.iter().position(|a| a == "--").expect("a -- before the goal");
+        assert_eq!(&args[dash + 1..], [goal.to_owned()], "the goal is one argument, untouched");
+        assert_eq!(&args[1..4], ["--detach".to_owned(), "--cwd".to_owned(), app.project_dir().display().to_string()]);
+    }
+
+    #[test]
+    fn floorplan_is_argv_too() {
+        let mut app = App::new();
+        let Some(Effect::Exec { args, .. }) = type_line(&mut app, "/floorplan") else { panic!("/floorplan must be an argv launch") };
+        assert_eq!(args.first().map(String::as_str), Some("floorplan"));
+        assert_eq!(args.last().map(String::as_str), Some("--html"));
+        let Some(Effect::Exec { args, .. }) = type_line(&mut app, "/floorplan term") else { panic!("argv") };
+        assert!(!args.iter().any(|a| a == "--html"));
     }
 }

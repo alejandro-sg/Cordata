@@ -94,6 +94,13 @@ pub enum Effect {
         share: bool,
         as_diff: bool,
     },
+    /// A program started with an argument vector in the project folder, never through a shell (`/run`, `/floorplan`;
+    /// B6): chat text reaches it as one argument and is never expanded. Reported back as `LocalEvent::ShellDone` with
+    /// `share` and `as_diff` off.
+    Exec {
+        program: String,
+        args: Vec<String>,
+    },
     /// Put text on the clipboard.
     Copy(String),
     /// Read the working tree's diff for the review overlay; it comes back as `LocalEvent::ReviewDone`.

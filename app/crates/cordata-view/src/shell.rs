@@ -59,24 +59,62 @@ fn augmented_path() -> String {
     parts.join(":")
 }
 
+/// Run `program` with `args` as its argument vector, never through a shell: text in an argument stays one argument,
+/// so `$(…)`, backticks and quotes in it are not expanded (`/run`, B6). stderr is merged into stdout.
+pub fn run_argv(program: &str, args: &[String], cwd: &Path, timeout: Duration) -> Outcome {
+    let mut command = Command::new(program);
+    command.args(args);
+    let (reader, writer) = match std::io::pipe() {
+        Ok(pair) => pair,
+        Err(error) => return Outcome { output: format!("could not start {program}: {error}"), code: None, timed_out: false, cut: false },
+    };
+    let Ok(stderr) = writer.try_clone() else {
+        return Outcome { output: format!("could not start {program}"), code: None, timed_out: false, cut: false };
+    };
+    command.stdout(writer).stderr(stderr);
+    collect(command, Some(reader), program, cwd, timeout, KEEP_BYTES, None)
+}
+
+/// How an argv launch is shown in the transcript: each argument quoted when it needs it (display only, never run).
+pub fn display_argv(program: &str, args: &[String]) -> String {
+    std::iter::once(program).chain(args.iter().map(String::as_str)).map(quote_for_display).collect::<Vec<_>>().join(" ")
+}
+
+fn quote_for_display(word: &str) -> String {
+    if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c)) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
 fn run_inner(command: &str, cwd: &Path, timeout: Duration, keep: usize, cancel: Option<&AtomicBool>) -> Outcome {
-    let spawned = Command::new("sh")
-        .arg("-c")
-        .arg(format!("exec 2>&1\n{command}"))
+    let mut sh = Command::new("sh");
+    sh.arg("-c").arg(format!("exec 2>&1\n{command}")).stdout(Stdio::piped()).stderr(Stdio::null());
+    collect(sh, None, "sh", cwd, timeout, keep, cancel)
+}
+
+/// Spawns `command` in `cwd` with the shared environment and deadline, and keeps the end of its output: from `pipe`
+/// when given (the caller wired stdout and stderr to it), else from the child's stdout.
+fn collect(mut command: Command, pipe: Option<std::io::PipeReader>, name: &str, cwd: &Path, timeout: Duration, keep: usize, cancel: Option<&AtomicBool>) -> Outcome {
+    let spawned = command
         .current_dir(cwd)
         .env("PATH", augmented_path())
         .env("TERM", "dumb")
         .env("PAGER", "cat")
         .env("GIT_PAGER", "cat")
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
         .spawn();
+    // The parent's copies of the pipe's write end must close, or the reader never sees end of file.
+    drop(command);
     let mut child = match spawned {
         Ok(child) => child,
-        Err(error) => return Outcome { output: format!("could not start sh: {error}"), code: None, timed_out: false, cut: false },
+        Err(error) => return Outcome { output: format!("could not start {name}: {error}"), code: None, timed_out: false, cut: false },
     };
-    let mut pipe = child.stdout.take();
+    let mut pipe: Option<Box<dyn Read + Send>> = match pipe {
+        Some(reader) => Some(Box::new(reader)),
+        None => child.stdout.take().map(|out| Box::new(out) as Box<dyn Read + Send>),
+    };
     let reader = std::thread::spawn(move || {
         let (mut kept, mut cut) = (Vec::<u8>::new(), false);
         let mut buffer = [0u8; 8192];
@@ -156,5 +194,35 @@ mod tests {
         assert!(out.cut);
         assert!(out.output.trim_end().ends_with("line19999"), "{}", &out.output[out.output.len().saturating_sub(40)..]);
         assert!(out.output.len() <= KEEP_BYTES);
+    }
+}
+
+#[cfg(test)]
+mod argv_tests {
+    use super::*;
+
+    #[test]
+    fn an_argument_is_never_expanded() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("pwned");
+        let arg = format!("$(touch {}) `touch {}`", marker.display(), marker.display());
+        let out = run_argv("echo", std::slice::from_ref(&arg), dir.path(), Duration::from_secs(5));
+        assert_eq!(out.code, Some(0));
+        assert_eq!(out.output.trim_end(), arg);
+        assert!(!marker.exists(), "no shell ran the argument");
+    }
+
+    #[test]
+    fn stderr_is_merged_and_a_missing_program_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = run_argv("ls", &["/nonexistent-cordata-probe".into()], dir.path(), Duration::from_secs(5));
+        assert!(out.code.is_some_and(|c| c != 0) && out.output.contains("nonexistent-cordata-probe"), "{out:?}");
+        let missing = run_argv("/nonexistent/cordata-probe", &[], dir.path(), Duration::from_secs(5));
+        assert!(missing.code.is_none() && missing.output.starts_with("could not start"), "{missing:?}");
+    }
+
+    #[test]
+    fn the_display_form_quotes_what_needs_it() {
+        assert_eq!(display_argv("cordata", &["run".into(), "--".into(), "it's $(x)".into()]), r"cordata run -- 'it'\''s $(x)'");
     }
 }

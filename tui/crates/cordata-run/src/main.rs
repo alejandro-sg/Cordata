@@ -168,16 +168,10 @@ async fn main() -> ExitCode {
                     use std::os::unix::process::CommandExt;
                     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cordata-run"));
                     let mut cmd = std::process::Command::new(exe);
-                    for arg in std::env::args().skip(1) {
-                        if arg != "--detach" {
-                            cmd.arg(arg);
-                        }
-                    }
                     // The run needs a known id before it starts, or the person cannot find it again.
                     let id = run_id.clone().unwrap_or_else(|| format!("run-{}", cordata_orchestrator::machine::short_id()));
-                    if run_id.is_none() {
-                        cmd.args(["--run-id", &id]);
-                    }
+                    let args: Vec<String> = std::env::args().skip(1).collect();
+                    cmd.args(detach::reexec_args(&args, run_id.is_none().then_some(id.as_str())));
                     let home = cli::cordata_home(&std::env::vars().collect());
                     let log = detach::log_path(&home, &id);
                     let log_file = log.parent().and_then(|dir| std::fs::create_dir_all(dir).ok()).and_then(|()| std::fs::File::create(&log).ok());
@@ -231,4 +225,17 @@ async fn main() -> ExitCode {
 fn run_id_arg(id: &str) -> Result<String, String> {
     let ok = !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if ok { Ok(id.to_owned()) } else { Err("a run id uses only letters, digits, '-' and '_'".into()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `/run` passes the goal after `--` (B6): a goal that starts with `-` is the goal, not a flag.
+    #[test]
+    fn a_goal_after_the_separator_is_never_a_flag() {
+        let cli = Cli::try_parse_from(["cordata-run", "run", "--detach", "--cwd", "/p", "--", "--publish $(id)"]).expect("parses");
+        let Command::Run { goal, cwd, detach, .. } = cli.command else { panic!("a run") };
+        assert_eq!((goal.as_str(), cwd.as_deref(), detach), ("--publish $(id)", Some(std::path::Path::new("/p")), true));
+    }
 }

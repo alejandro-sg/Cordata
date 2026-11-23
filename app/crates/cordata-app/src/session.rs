@@ -281,6 +281,15 @@ impl Session {
                 });
                 Ok(())
             }
+            Effect::Exec { program, args } => {
+                let (cwd, tx) = (self.view.project_dir(), self.local.clone());
+                cx.global::<Runtime>().0.spawn_blocking(move || {
+                    let outcome = shell::run_argv(&program, &args, &cwd, shell::TIMEOUT);
+                    let command = shell::display_argv(&program, &args);
+                    let _ = tx.send(LocalEvent::ShellDone { command, outcome, share: false, as_diff: false });
+                });
+                Ok(())
+            }
             Effect::ClearScreen => {
                 self.view.messages.clear();
                 Ok(())

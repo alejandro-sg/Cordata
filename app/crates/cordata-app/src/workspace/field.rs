@@ -855,10 +855,9 @@ impl Workspace {
                 let step_id = step.id.clone();
                 let step_name = step.name.clone();
                 let reason = step.blocked_reason.clone().unwrap_or_else(|| "action needs permission".to_string());
-                let rid_allow = run_id.clone();
-                let sid_allow = step_id.clone();
-                let rid_deny = run_id.clone();
-                let sid_deny = step_id.clone();
+                // No Allow or Deny here (B1): the runner never read what those buttons wrote ("allow" against
+                // "allowed"), so they did nothing while looking like a grant. They come back with a typed Permission
+                // path (harness RFC M1b). Until then the step is shown with the command that answers it.
                 rail = rail.child(
                     div().flex().flex_col().gap(px(8.)).p(px(12.)).rounded(px(4.)).border_1().border_color(c(tk.attention))
                         .bg(ca(tk.attention, 0.08))
@@ -868,17 +867,8 @@ impl Workspace {
                             .child(SharedString::from(format!("{step_id} {step_name}"))))
                         .child(div().font_family(mono(cx)).text_size(px(t::TEXT_META)).text_color(c(tk.text_secondary))
                             .child(SharedString::from(reason)))
-                        .child(div().flex().gap(px(6.))
-                            .child(ui::button(SharedString::from(format!("rail-allow-{run_id}-{step_id}")), "Allow ↵", Kind::Primary, cx)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let _ = runs::request_permission(&cordata_home(), &rid_allow, &sid_allow, true);
-                                    this.refresh_runs(cx);
-                                })))
-                            .child(ui::button(SharedString::from(format!("rail-deny-{run_id}-{step_id}")), "Deny", Kind::Ghost, cx)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let _ = runs::request_permission(&cordata_home(), &rid_deny, &sid_deny, false);
-                                    this.refresh_runs(cx);
-                                }))))
+                        .child(div().font_family(mono(cx)).text_size(px(t::TEXT_META)).text_color(c(tk.text_secondary))
+                            .child(SharedString::from(run.answer_command())))
                 );
             }
         } else if let Some(slot) = self.rack_selected_slot {

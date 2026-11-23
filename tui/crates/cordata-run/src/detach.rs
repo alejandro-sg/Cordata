@@ -15,6 +15,19 @@ pub fn log_path(home: &Path, run_id: &str) -> PathBuf {
     machine::artifacts_dir(home, run_id).join("run.log")
 }
 
+/// The arguments a detached run re-executes itself with: `args` (subcommand first) without `--detach`, plus
+/// `--run-id <id>` when one was minted. Both edits stop at a `--`: what follows is the goal, kept verbatim, so a goal
+/// that reads `--detach` stays the goal and the id never lands inside it (B6: `/run` passes the goal after `--`).
+pub fn reexec_args(args: &[String], minted_id: Option<&str>) -> Vec<String> {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let mut out: Vec<String> = args[..end].iter().filter(|a| *a != "--detach").cloned().collect();
+    if let Some(id) = minted_id {
+        out.extend(["--run-id".to_owned(), id.to_owned()]);
+    }
+    out.extend(args[end..].iter().cloned());
+    out
+}
+
 /// States where the run has stopped and is waiting on a person or is over.
 fn stopped(state: &str) -> bool {
     TERMINAL.contains(&state) || matches!(state, "paused" | "to_review" | "usage_low")
@@ -114,6 +127,16 @@ pub fn attach(run_id: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_detached_reexec_keeps_the_goal_after_the_separator() {
+        let s = |v: &[&str]| v.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            reexec_args(&s(&["run", "--detach", "--cwd", "/p", "--", "--detach -x"]), Some("run-a")),
+            s(&["run", "--cwd", "/p", "--run-id", "run-a", "--", "--detach -x"]),
+        );
+        assert_eq!(reexec_args(&s(&["run", "goal", "--detach"]), None), s(&["run", "goal"]));
+    }
 
     #[test]
     fn log_lives_beside_the_run() {

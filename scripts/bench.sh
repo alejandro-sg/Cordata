@@ -4,13 +4,12 @@
 #   cold starts · git
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-ms() { # median wall time of 11 runs of "$@", in ms
-  python3 -I -c 'import subprocess,sys,time,statistics
-t=[]
-for _ in range(11):
-    s=time.perf_counter(); subprocess.run(sys.argv[1:],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); t.append((time.perf_counter()-s)*1e3)
-print(f"{statistics.median(t):.1f}")' "$@"
+ms() { # median wall time of 11 runs of "$@", in ms (harness-bench: no Python, AGENTS.md invariant 1)
+  "$ROOT/tui/target/release/harness-bench" --time --runs 11 -- "$@"
 }
+
+log "=== baseline (hermetic: scripted provider, synthetic fixtures; tui/bench/baseline.json)"
+(cd "$ROOT/tui" && cargo run -q --release -p harness-bench -- --check bench/baseline.json)
 
 log "=== micro (release, hermetic)"
 (cd "$ROOT/tui" && cargo test -q --release -p cordata-guard bench_ -- --ignored --nocapture 2>/dev/null | grep BENCH)

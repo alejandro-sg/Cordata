@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/acp-core", "crates/acp-tui", "crates/cordata-ledger", "crates/cordata-doctor", "crates/cordata-orchestrator", "crates/cordata-checkpoints", "crates/cordata-run", "crates/cordata-guard", "crates/cordata-economizer", "crates/cordata-floorplan", "crates/cordata-bus", "crates/cordata-repomap"]
+members = ["crates/acp-core", "crates/acp-tui", "crates/cordata-ledger", "crates/cordata-doctor", "crates/cordata-orchestrator", "crates/cordata-checkpoints", "crates/cordata-run", "crates/cordata-guard", "crates/cordata-economizer", "crates/cordata-floorplan", "crates/cordata-bus", "crates/cordata-repomap", "crates/harness-bench"]
 
 [workspace.package]
 edition = "2024"
