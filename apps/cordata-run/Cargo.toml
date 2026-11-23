@@ -20,6 +20,7 @@ acp-core.workspace = true
 clap.workspace = true
 cordata-checkpoints = { path = "../../crates/cordata-checkpoints" }
 cordata-doctor = { path = "../cordata-doctor" }
+cordata-evolve = { path = "../cordata-evolve" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
 cordata-quota = { path = "../cordata-quota" }
 harness-orchestra = { path = "../../crates/harness-orchestra" }

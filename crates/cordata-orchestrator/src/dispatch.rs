@@ -84,25 +84,7 @@ pub fn classify(goal: &str, complexity: Option<f64>) -> String {
     if large { format!("{kind}/large") } else { kind.to_owned() }
 }
 
-/// A runnable worker/model pair, as the policy sees it. (The worker itself lives with the executor.)
-#[derive(Debug, Clone, PartialEq)]
-pub struct Candidate {
-    pub worker_id: String,
-    /// Provider family (`claude_code`, `antigravity`, `ollama`) — what the quota pools match on.
-    pub family: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    /// The vendor behind the model; the harden role compares these.
-    pub model_family: String,
-}
-
-impl Candidate {
-    pub fn key(&self) -> String {
-        // Effort is part of the arm: `opus@high` earns its own record apart from `opus@medium`.
-        let effort = self.effort.as_deref().filter(|e| !e.is_empty()).map_or(String::new(), |e| format!("@{e}"));
-        format!("{}:{}{effort}", self.worker_id, self.model.as_deref().unwrap_or("default"))
-    }
-}
+pub use harness_orchestra::roster::{Candidate, Outcome};
 
 #[derive(Debug, Clone)]
 pub struct Spec {
@@ -152,16 +134,7 @@ impl Dispatcher for StaticDispatcher {
     }
 }
 
-/// One run's verdict on a candidate. `reward` is the continuous per-step reward in [-1, 1] (`rlaif.py`).
-#[derive(Debug, Clone, Default)]
-pub struct Outcome {
-    pub ok: bool,
-    pub norm_cost: Option<f64>,
-    pub reward: Option<f64>,
-    pub final_: bool,
-    pub step_id: Option<String>,
-    pub reward_version: Option<Value>,
-}
+// `Outcome` is re-exported from `harness_orchestra::roster`.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {

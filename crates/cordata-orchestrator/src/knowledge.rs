@@ -87,6 +87,20 @@ impl Knowledge {
     }
 }
 
+impl pipeline_coding::LessonHook for Knowledge {
+    fn brief(&self) -> String {
+        Knowledge::brief(self)
+    }
+
+    fn record_lessons(&mut self, record: &RunRecord) -> Result<(), String> {
+        let now = cordata_checkpoints::now();
+        for (key, summary) in lessons(record) {
+            self.learn(&key, &summary, &record.run_id, now);
+        }
+        self.save().map_err(|e| e.to_string())
+    }
+}
+
 /// The lessons a finished run teaches, as `(key, summary)`.
 pub fn lessons(record: &RunRecord) -> Vec<(String, String)> {
     let mut out = Vec::new();

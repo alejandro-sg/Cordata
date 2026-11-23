@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 harness-orchestra = { path = "../harness-orchestra" }
+pipeline-coding = { path = "../pipeline-coding" }
 harness-store = { path = "../harness-store" }
 harness-security = { path = "../harness-security" }
 cordata-checkpoints = { path = "../cordata-checkpoints" }

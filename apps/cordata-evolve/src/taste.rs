@@ -1,6 +1,6 @@
 //! Design Engineering Taste, Verification, and Constraint Evaluator.
 //!
-//! Evaluates code changes against the Design Engineering checks the audit runs (`audit.rs`): colocated pods over
+//! Evaluates code changes against Design Engineering checks: colocated pods over
 //! shared `utils.rs`, and fallback views when lists or collections are empty.
 
 use std::path::Path;
@@ -152,5 +152,4 @@ mod tests {
         let res2 = lint_source_ergonomics(dummy_source, &pod_path);
         assert!(!res2.findings.iter().any(|f| f.category == TasteCategory::AntiDryViolation));
     }
-
 }
