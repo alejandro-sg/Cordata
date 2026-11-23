@@ -439,3 +439,26 @@ mod tests {
         assert!(target.exists(), "a folder from chat.writable may be written");
     }
 }
+
+/// Harness RFC M2b: the chat profile, pinned before it moves to `sandbox-seatbelt` (that crate's
+/// `seatbelt_profile_golden` holds the same files). `UPDATE_GOLDEN=1` re-records.
+#[cfg(test)]
+mod golden_before_move {
+    use super::*;
+
+    fn check(name: &str, text: &str) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sandbox-seatbelt/tests/golden").join(name);
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            std::fs::write(&path, text).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{name}");
+    }
+
+    #[test]
+    fn chat_profiles_keep_their_bytes() {
+        let writable = [PathBuf::from("/nonexistent/golden/extra")];
+        let project = Path::new("/nonexistent/golden/project");
+        check("chat-offline.sb", &profile("/Users/golden", &Confinement { project, network: false, writable: &writable }));
+        check("chat-online.sb", &profile("/Users/golden", &Confinement { project, network: true, writable: &[] }));
+    }
+}

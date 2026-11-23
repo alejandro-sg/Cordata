@@ -459,3 +459,27 @@ mod tests {
         assert!(with_bus.contains("(deny file-read* file-write* (subpath \"/Users/x/.cordata\"))"), "the folder stays shut");
     }
 }
+
+/// Harness RFC M2b: the worker profiles, pinned before they move to `sandbox-seatbelt` (that crate's
+/// `seatbelt_profile_golden` holds the same files). `UPDATE_GOLDEN=1` re-records.
+#[cfg(test)]
+mod golden_before_move {
+    use super::*;
+
+    fn check(name: &str, text: &str) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sandbox-seatbelt/tests/golden").join(name);
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            std::fs::write(&path, text).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{name}");
+    }
+
+    #[test]
+    fn worker_profiles_keep_their_bytes() {
+        let scope = ["src/lib.rs", "docs/", "tests/*.rs", "Cargo.toml"];
+        let root = "/nonexistent/golden/project";
+        check("worker-bus.sb", &scoped_profile_with_bus(root, &scope, "/Users/golden", Some("/Users/golden/.cordata/bus/run-1.sock")));
+        check("worker-readonly.sb", &scoped_profile_with_bus(root, &[] as &[&str], "/Users/golden", None));
+        check("worker-agy.sb", &(agy_home_rules("/Users/golden").join("\n") + "\n"));
+    }
+}
