@@ -30,7 +30,7 @@ use super::vault::Egress;
 use super::{prompting, tree};
 use crate::scope;
 use crate::secrets;
-use crate::worker::{EventSink, TaskPacket, Worker, WorkerEvent, WorkerResult};
+use crate::worker::{EventSink, Role, TaskPacket, Worker, WorkerEvent, WorkerResult};
 
 pub const MAX_PROMPT_CHARS: usize = 60_000;
 pub const MAX_OUTPUT_CHARS: usize = 60_000;
@@ -245,8 +245,8 @@ impl CliWorker {
     }
 
     pub fn validate(&self, task: &TaskPacket) -> Option<String> {
-        if !["plan", "execute", "harden", "audit"].contains(&task.role.as_str()) {
-            return Some(format!("unknown role {}", scope::py_repr(&task.role)));
+        if !matches!(task.role, Role::Plan | Role::Execute | Role::Harden | Role::Audit) {
+            return Some(format!("unknown role {}", scope::py_repr(task.role.as_str())));
         }
         if task.prompt.trim().is_empty() {
             return Some("the task has no prompt".into());
@@ -410,7 +410,7 @@ impl CliWorker {
         let wrapped: Vec<String> = if confined {
             // Seatbelt matches resolved paths: a symlinked HOME would make every home deny miss.
             let home = self.environ.get("HOME").map(|h| std::fs::canonicalize(h).map_or_else(|_| h.clone(), |p| p.to_string_lossy().into_owned())).unwrap_or_default();
-            let bus = task.bus.as_ref().map(|b| b.socket.display().to_string());
+            let bus = task.extensions.get::<cordata_bus::BusGrant>().map(|b| b.socket.display().to_string());
             let mut profile = scope::scoped_profile_with_bus(root_str, writable, &home, bus.as_deref());
             for rule in self.dialect.home_rules(&home) {
                 profile.push_str(&rule);
@@ -424,7 +424,7 @@ impl CliWorker {
         if !child_env.iter().any(|(k, _)| k == "PATH") {
             child_env.push(("PATH".into(), "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin".into()));
         }
-        let bus_env = task.bus.as_ref().map(cordata_bus::BusGrant::env).unwrap_or_default();
+        let bus_env = task.extensions.get::<cordata_bus::BusGrant>().map(cordata_bus::BusGrant::env).unwrap_or_default();
         for (k, v) in env.into_iter().chain(bus_env) {
             if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !k.starts_with(|c: char| c.is_ascii_digit()) {
                 child_env.retain(|(existing, _)| *existing != k);
@@ -456,7 +456,7 @@ impl CliWorker {
         };
         let pid = child.id();
         // The bus serves this token only to this process and what it starts (its MCP server).
-        if let (Some(bus), Some(pid)) = (&task.bus, pid) {
+        if let (Some(bus), Some(pid)) = (task.extensions.get::<cordata_bus::BusGrant>(), pid) {
             bus.pid.set(pid);
         }
         self.running.lock().unwrap().insert(task.task_id.clone(), Running { pid, cancelled: false, stdin_tx: None });

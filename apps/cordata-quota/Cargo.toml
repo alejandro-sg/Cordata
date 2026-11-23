@@ -1,5 +1,6 @@
 [package]
-name = "cordata-ledger"
+name = "cordata-quota"
+description = "L4 Cordata subscription quota pools and pricing ledger over store-sqlite (harness RFC M6a)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -7,11 +8,13 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-harness-security = { path = "../harness-security" }
+harness-orchestra = { path = "../../crates/harness-orchestra" }
+harness-store = { path = "../../crates/harness-store" }
 regex.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+store-sqlite = { path = "../../crates/store-sqlite" }
 thiserror.workspace = true
 
 [dev-dependencies]

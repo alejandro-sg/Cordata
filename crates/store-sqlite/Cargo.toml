@@ -1,0 +1,19 @@
+[package]
+name = "store-sqlite"
+description = "L3 SQLite WAL persistence backend for harness-store traits and orchestrator handoffs (harness RFC M6a)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+harness-orchestra = { path = "../harness-orchestra" }
+harness-security = { path = "../harness-security" }
+harness-store = { path = "../harness-store" }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

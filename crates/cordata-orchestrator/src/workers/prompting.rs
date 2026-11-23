@@ -5,19 +5,19 @@
 use serde_json::Value;
 
 use crate::secrets;
-use crate::worker::TaskPacket;
+use crate::worker::{Role, TaskPacket};
 
 pub const FENCE_OPEN: &str = "<<<UNTRUSTED_HANDOFF_DATA>>>";
 pub const FENCE_CLOSE: &str = "<<<END_UNTRUSTED_HANDOFF_DATA>>>";
 pub const MAX_HANDOFF_CHARS: usize = 40_000;
 
-pub fn role_brief(role: &str) -> &'static str {
+pub fn role_brief(role: Role) -> &'static str {
     match role {
-        "plan" => "You are the PLANNER of a coding orchestrator. Read the project as needed, then produce a plan as a single JSON object that satisfies the schema you are given. Do not change any file. Each step must name the exact files it may touch (file_scope) and every acceptance criterion must be checkable by a command or a file test.",
-        "execute" => "You are the EXECUTOR of a coding orchestrator, working on one step of an approved plan. Change only the files in the scope below — writes elsewhere are refused by the sandbox. Do not commit, push or ask questions: make the best decision and say what you assumed. End with a short report of what you changed.",
-        "harden" => "You are the HARDENER of a coding orchestrator: a reviewer from a different model family than the one that wrote this change. Review the diff for bugs, missed edge cases and security problems, fix what you find within the scope below, and end with a short report of each issue and what you did about it.",
-        "audit" => "You are the AUDITOR of a coding orchestrator. Compare the change against the goal and acceptance criteria. Do not change any file. Answer as a single JSON object that satisfies the schema you are given.",
-        _ => "",
+        Role::Plan => "You are the PLANNER of a coding orchestrator. Read the project as needed, then produce a plan as a single JSON object that satisfies the schema you are given. Do not change any file. Each step must name the exact files it may touch (file_scope) and every acceptance criterion must be checkable by a command or a file test.",
+        Role::Execute => "You are the EXECUTOR of a coding orchestrator, working on one step of an approved plan. Change only the files in the scope below — writes elsewhere are refused by the sandbox. Do not commit, push or ask questions: make the best decision and say what you assumed. End with a short report of what you changed.",
+        Role::Harden => "You are the HARDENER of a coding orchestrator: a reviewer from a different model family than the one that wrote this change. Review the diff for bugs, missed edge cases and security problems, fix what you find within the scope below, and end with a short report of each issue and what you did about it.",
+        Role::Audit => "You are the AUDITOR of a coding orchestrator. Compare the change against the goal and acceptance criteria. Do not change any file. Answer as a single JSON object that satisfies the schema you are given.",
+        Role::Research | Role::Conformance => "",
     }
 }
 
@@ -111,15 +111,15 @@ pub const BUS_NOTE: &str = "Other workers are doing other steps of this plan at 
 /// The whole prompt a worker sends: role brief, the task, scope, handoff, and — when the worker cannot enforce a
 /// schema itself — the schema to answer in.
 pub fn compose(task: &TaskPacket, native_schema: bool, can_run_commands: bool) -> String {
-    let mut parts = vec![role_brief(&task.role).to_owned(), task.prompt.trim().to_owned()];
+    let mut parts = vec![role_brief(task.role).to_owned(), task.prompt.trim().to_owned()];
     if !can_run_commands {
         parts.push(NO_COMMANDS_NOTE.into());
     }
     let scope = task.writable_scope();
-    if matches!(task.role.as_str(), "execute" | "harden") {
+    if matches!(task.role, Role::Execute | Role::Harden) {
         parts.push(format!("Files you may change (project-relative): {}", if scope.is_empty() { "(none — report only)".to_owned() } else { scope.join(", ") }));
     }
-    if task.bus.is_some() {
+    if task.extensions.contains::<cordata_bus::BusGrant>() {
         parts.push(BUS_NOTE.into());
     }
     let handoff = render_handoff(task.handoff_context.as_ref());
@@ -286,12 +286,12 @@ mod tests {
 
     #[test]
     fn compose_includes_scope_commands_note_and_schema_only_when_needed() {
-        let mut task = TaskPacket::new("t", "execute", " do it ", "/p");
+        let mut task = TaskPacket::new("t", Role::Execute, " do it ", "/p");
         task.file_scope = vec!["a.py".into()];
         let text = compose(&task, true, false);
         assert!(text.starts_with("You are the EXECUTOR") && text.contains("\n\ndo it\n\n") && text.contains(NO_COMMANDS_NOTE));
         assert!(text.ends_with("Files you may change (project-relative): a.py"));
-        task.role = "audit".into();
+        task.role = Role::Audit;
         task.json_schema = Some(json!({"type": "object"}));
         assert!(!compose(&task, true, true).contains("Answer with ONLY"));
         assert!(compose(&task, false, true).ends_with("{\"type\":\"object\"}"));

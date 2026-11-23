@@ -17,12 +17,15 @@ layer_of() {
     harness-security) echo 1 ;;
     harness-sandbox) echo 1 ;;
     harness-store) echo 1 ;;
+    harness-orchestra) echo 2 ;;
     sandbox-seatbelt) echo 3 ;;
+    store-sqlite) echo 3 ;;
+    cordata-quota) echo 4 ;;
     harness-bench) echo dev ;;
     *) echo "" ;;
   esac
 }
-PLACED=(harness-protocol harness-security harness-store harness-sandbox sandbox-seatbelt harness-bench)
+PLACED=(harness-protocol harness-security harness-store harness-sandbox harness-orchestra sandbox-seatbelt store-sqlite cordata-quota harness-bench)
 # Files allowed to start a process in an L0-L2 crate, each with its reason:
 #   harness-security credentials.rs: Keychain reads through /usr/bin/security, which created the items (no prompt).
 SPAWN_OK="crates/harness-security/src/credentials.rs"
@@ -51,7 +54,7 @@ graph() { tree "$1" -e normal,features --prefix none --format '{p} {f}'; }
 for name in "${PLACED[@]}"; do
   layer="$(layer_of "$name")"
   [[ "$layer" == dev ]] && continue
-  [[ -d "crates/$name" ]] || { bad "$name has a layer but no crates/$name"; continue; }
+  [[ -d "crates/$name" || -d "apps/$name" ]] || { bad "$name has a layer but no crates/$name or apps/$name"; continue; }
   if (( layer <= 2 )); then
     g="$(graph "$name")" || exit 2
     grep -Eq '^(tree-sitter[a-z-]*|rusqlite|libsqlite3-sys|model2vec-rs) ' <<<"$g" && bad "$name (L$layer) links a heavy native dependency: $(grep -Eo '^(tree-sitter[a-z-]*|rusqlite|libsqlite3-sys|model2vec-rs) ' <<<"$g" | sort -u | tr '\n' ' ')"

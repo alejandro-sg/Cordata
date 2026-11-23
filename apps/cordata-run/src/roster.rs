@@ -5,12 +5,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cordata_ledger::Ledger;
 use cordata_orchestrator::bandit::Bandit;
 use cordata_orchestrator::dispatch::{Candidate, Dispatcher, LearnedDispatcher, Mode, Outcome, Spec, tier_rank};
 use cordata_orchestrator::executor::Runnable;
 use cordata_orchestrator::machine::Roster;
 use cordata_orchestrator::worker::Worker;
+use cordata_quota::Ledger;
 use sha1::{Digest, Sha1};
 
 /// `<home>/bandit/<sha1(realpath(project))[:16]>.json` — the table the Python dispatcher shares.
@@ -32,7 +32,7 @@ impl<'a> LearnedRoster<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(specs: Vec<Spec>, table: Bandit, ledger: &'a Ledger, workers: HashMap<String, Arc<dyn Worker>>, mode: Mode, lam: f64, mu: f64, available: impl Fn(&Spec) -> bool + 'static) -> Self {
         let mut dispatcher = LearnedDispatcher::new(specs, table);
-        dispatcher.ledger = Some(ledger);
+        dispatcher.quota = Some(ledger);
         dispatcher.mode = mode;
         dispatcher.lam = lam;
         dispatcher.mu = mu;
@@ -42,7 +42,7 @@ impl<'a> LearnedRoster<'a> {
 
     fn flush_events(&mut self) {
         for event in self.dispatcher.take_events() {
-            let _ = self.ledger.append_event(&event.kind, &event.payload, None, Some(event.source));
+            let _ = self.ledger.store().append_event(&event.kind, &event.payload, None, Some(event.source));
         }
     }
 }

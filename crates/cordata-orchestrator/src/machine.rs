@@ -27,8 +27,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cordata_ledger::Ledger;
-use serde::{Deserialize, Serialize};
+use harness_orchestra::{Allowance, HandoffStore, QuotaLedger};
+pub use harness_orchestra::{ConfigDrift, ControlRequest, RunConfig, RunControls, RunRecord, config_drift, short_id};
+use harness_store::{EventLog, RunStore};
 use serde_json::{Value, json};
 
 use crate::audit::{self, AuditEnv, AuditReport, Gap};
@@ -38,7 +39,7 @@ use crate::executor::{self, Config as ExecConfig, ExecResult, Runnable, StepExec
 use crate::handoff::{self, HandoffPacket};
 use crate::plan::{self, Options, Plan, PlanError, Step};
 use crate::secrets;
-use crate::worker::{EventSink, TaskPacket, WorkerEvent, WorkerResult};
+use crate::worker::{EventSink, Role, TaskPacket, WorkerEvent, WorkerResult};
 
 /// States a run never leaves: the one list, in `harness-protocol` (B12).
 pub use harness_protocol::TERMINAL;
@@ -60,253 +61,20 @@ pub fn draft_schema() -> Value {
         "verifier_commands": {"type": "array", "items": {"type": "string"}}, "assumptions": {"type": "array", "items": {"type": "string"}}}})
 }
 
-// ---------------------------------------------------------------------------------------------- config drift
-
-/// Safety guards: a resume that turns one of these from on to off is refused unless the person says so.
-const GUARDS: [&str; 5] = ["harden", "tier2", "screen", "conformance", "isolate_waves"];
-
-/// How the settings of a resume differ from the ones the run was started with.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ConfigDrift {
-    /// Guards that were on and are now off.
-    pub weakened: Vec<String>,
-    /// Every setting that differs, as `name: was → now` (a superset of `weakened`).
-    pub changed: Vec<String>,
-}
-
-/// Compare `now` with the settings recorded in `record`. A record with none (older run) has no drift to report.
-pub fn config_drift(record: &RunRecord, now: &RunConfig) -> ConfigDrift {
-    let Some(then) = &record.config else { return ConfigDrift::default() };
-    let (Ok(Value::Object(then)), Ok(Value::Object(now))) = (serde_json::to_value(then), serde_json::to_value(now)) else {
-        return ConfigDrift::default();
-    };
-    let mut drift = ConfigDrift::default();
-    for (key, was) in &then {
-        let is = now.get(key).unwrap_or(&Value::Null);
-        if was != is {
-            drift.changed.push(format!("{key}: {was} → {is}"));
-            if GUARDS.contains(&key.as_str()) && *was == Value::Bool(true) && *is == Value::Bool(false) {
-                drift.weakened.push(key.clone());
-            }
-        }
-    }
-    drift
-}
-
-// ---------------------------------------------------------------------------------------------- the record
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RunConfig {
-    pub max_usd: f64,
-    pub max_tokens: Option<i64>,
-    pub max_drift_retries: i64,
-    pub max_replans: i64,
-    /// How many times a step that failed every attempt is tried again — strongest worker first, told to work in small
-    /// pieces — before the run gives up on the plan. Completed steps are kept.
-    pub max_step_recoveries: i64,
-    pub harden: bool,
-    pub tier2: bool,
-    /// A reviewer model screens the audit's commands before any runs (`audit::screen`).
-    #[serde(default = "d_true")]
-    pub screen: bool,
-    pub step_timeout_s: f64,
-    pub plan_timeout_s: f64,
-    pub research: bool,
-    pub conformance: bool,
-    pub max_rounds: i64,
-    pub max_parallel: usize,
-    pub isolate_waves: bool,
-    pub max_synth_fixes: i64,
-    #[serde(default = "d_land")]
-    pub land: String,
-    /// Build-check every step that changed build inputs (`audit::build_check_command`).
-    #[serde(default = "d_true")]
-    pub step_check: bool,    /// End in `to_review` with the work kept, rather than restore, when a sound change fails only a few checks.
-    #[serde(default = "d_true")]
-    pub keep_for_review: bool,
-    /// Stop after every plan is written (the first, and a replan after a failed audit), so a person reads its expected
-    /// behavior before any worker spawns; a resume then executes it.
-    #[serde(default)]
-    pub review_plan: bool,
-    /// How long a step that told the person it is blocked stays parked for an answer before it counts as a failed
-    /// attempt (today's behavior), so an unattended run still finishes. `0` does not wait.
-    #[serde(default = "d_blocked_wait")]
-    pub blocked_wait_s: f64,
-}
-
-impl Default for RunConfig {
-    fn default() -> Self {
-        Self {
-            max_usd: 2.0,
-            max_tokens: None,
-            max_drift_retries: 2,
-            max_replans: 1,
-            max_step_recoveries: 2,
-            harden: true,
-            tier2: true,
-            screen: true,
-            step_timeout_s: 1800.0,
-            plan_timeout_s: 600.0,
-            research: false,
-            conformance: true,
-            max_rounds: 3,
-            max_parallel: 3,
-            isolate_waves: true,
-            max_synth_fixes: 1,
-            land: "all".into(),
-            step_check: true,
-            keep_for_review: true,
-            review_plan: false,
-            blocked_wait_s: 600.0,
-        }
-    }
-}
-
-fn d_blocked_wait() -> f64 {
-    600.0
-}
-
-fn d_land() -> String {
-    "all".into()
-}
-
-fn d_true() -> bool {
-    true
-}
-fn d_state() -> String {
-    "plan".into()
-}
-fn d_class() -> String {
-    "general".into()
-}
-fn d_workers() -> HashMap<String, Vec<String>> {
-    ["research", "plan", "execute", "harden", "audit", "conformance"].iter().map(|r| ((*r).to_owned(), Vec::new())).collect()
-}
 fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// Persisted in `orch_runs.record_json`. Every field but the identity has a default and unknown fields are ignored, so a
-/// record written by an older or newer build loads. (The Python machine this document was once shared with is gone from
-/// the repository; nothing here is checked against it.)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RunRecord {
-    pub run_id: String,
-    pub goal: String,
-    pub cwd: String,
-    #[serde(default = "d_state")]
-    pub state: String,
-    #[serde(default = "d_class")]
-    pub task_class: String,
-    #[serde(default)]
-    pub plan: Option<Value>,
-    #[serde(default)]
-    pub start_checkpoint: Option<String>,
-    #[serde(default)]
-    pub drift_retries: i64,
-    #[serde(default)]
-    pub replans: i64,
-    #[serde(default)]
-    pub recoveries: i64,
-    #[serde(default)]
-    pub reason: String,
-    #[serde(default)]
-    pub audit: Option<Value>,
-    #[serde(default = "d_workers")]
-    pub workers: HashMap<String, Vec<String>>,
-    #[serde(default)]
-    pub research: Option<Value>,
-    #[serde(default)]
-    pub planner: Option<String>,
-    #[serde(default)]
-    pub rounds: i64,
-    #[serde(default)]
-    pub usage: Vec<Value>,
-    #[serde(default)]
-    pub handoffs: Vec<String>,
-    #[serde(default)]
-    pub warnings: Vec<String>,
-    #[serde(default)]
-    pub history: Vec<Value>,
-    #[serde(default)]
-    pub session_id: Option<String>,
-    /// The phase a person's pause stopped it in: a resume goes back there, not to EXECUTE.
-    #[serde(default)]
-    pub resume_state: Option<String>,
-    #[serde(default)]
-    pub synthesis: Option<Value>,
-    #[serde(default)]
-    pub synth_fixes: i64,
-    /// step id → every attempt at it (worker, status, cost, files, scope escapes).
-    #[serde(default)]
-    pub step_log: HashMap<String, Vec<Value>>,
-    #[serde(default = "now")]
-    pub created: f64,
-    #[serde(default = "now")]
-    pub updated: f64,
-    /// The settings this run was started (or last resumed) with. A resume compares against it, so a run is not quietly
-    /// continued with its safety guards switched off. `None` on a run recorded before this existed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config: Option<RunConfig>,
+pub fn load(runs: &dyn RunStore, run_id: &str) -> Option<RunRecord> {
+    harness_orchestra::load_run(runs, run_id).ok().flatten().map(|(r, _)| r)
 }
 
-impl RunRecord {
-    pub fn new(run_id: &str, goal: &str, cwd: &str, task_class: &str, session_id: Option<&str>) -> Self {
-        Self {
-            run_id: run_id.into(),
-            goal: goal.into(),
-            cwd: cwd.into(),
-            state: d_state(),
-            task_class: task_class.into(),
-            plan: None,
-            start_checkpoint: None,
-            drift_retries: 0,
-            replans: 0,
-            recoveries: 0,
-            reason: String::new(),
-            audit: None,
-            workers: d_workers(),
-            research: None,
-            planner: None,
-            rounds: 0,
-            usage: Vec::new(),
-            handoffs: Vec::new(),
-            warnings: Vec::new(),
-            history: Vec::new(),
-            session_id: session_id.map(Into::into),
-            resume_state: None,
-            synthesis: None,
-            synth_fixes: 0,
-            step_log: HashMap::new(),
-            created: now(),
-            updated: now(),
-            config: None,
-        }
-    }
-
-    pub fn to_json(&self) -> Value {
-        serde_json::to_value(self).expect("a record serializes")
-    }
-
-    pub fn from_json(data: &Value) -> Option<Self> {
-        let mut record: Self = serde_json::from_value(data.clone()).ok()?;
-        for (role, list) in d_workers() {
-            record.workers.entry(role).or_insert(list); // a record from before a role existed
-        }
-        Some(record)
-    }
-
-    fn workers_of(&self, role: &str) -> &[String] {
-        self.workers.get(role).map_or(&[], Vec::as_slice)
-    }
+pub fn load_versioned(runs: &dyn RunStore, run_id: &str) -> Option<(RunRecord, u64)> {
+    harness_orchestra::load_run(runs, run_id).ok().flatten()
 }
 
-pub fn load(ledger: &Ledger, run_id: &str) -> Option<RunRecord> {
-    RunRecord::from_json(&ledger.load_run(run_id)?)
-}
-
-pub fn recent(ledger: &Ledger, limit: usize) -> Vec<RunRecord> {
-    ledger.recent_runs(limit).iter().filter_map(RunRecord::from_json).collect()
+pub fn recent(runs: &dyn RunStore, limit: usize) -> Vec<RunRecord> {
+    harness_orchestra::recent_runs(runs, limit)
 }
 
 /// `<home>/orchestrator/<run_id>/` — where a run's readable artifacts live.
@@ -496,24 +264,6 @@ pub trait Synthesis {
     fn check(&self, project: &str, files: &[String]) -> Vec<String>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ControlRequest {
-    /// `pause` | `cancel` | `say` | `interrupt` | `answer` | `permission`
-    pub kind: String,
-    pub by: String,
-    /// A cancel that also puts the project back to the plan-start checkpoint.
-    pub restore: bool,
-    pub step: Option<String>,
-    pub text: Option<String>,
-    pub allowed: Option<bool>,
-}
-
-/// The person's pause/cancel (`control.Controls`), asked at every safe point.
-pub trait RunControls: Send + Sync {
-    fn pending(&self) -> Option<ControlRequest>;
-    fn clear(&self);
-}
-
 struct ExecControls(Arc<dyn RunControls>);
 
 impl executor::Controls for ExecControls {
@@ -535,10 +285,14 @@ pub type EventListener = Arc<dyn Fn(Value) + Send + Sync>;
 pub struct Machine<'a> {
     pub record: RunRecord,
     pub plan: Option<Plan>,
+    run_version: Option<u64>,
     project: String,
     config: RunConfig,
     roster: &'a mut dyn Roster,
-    ledger: &'a Ledger,
+    runs: &'a dyn RunStore,
+    events: &'a dyn EventLog,
+    handoffs: &'a dyn HandoffStore,
+    quota: &'a dyn QuotaLedger,
     checkpoints: &'a dyn Checkpoints,
     audit_env: AuditEnv<'a>,
     research: Option<&'a dyn Research>,
@@ -567,7 +321,10 @@ pub struct Machine<'a> {
 /// Everything a machine needs from the world besides its goal.
 pub struct World<'a> {
     pub roster: &'a mut dyn Roster,
-    pub ledger: &'a Ledger,
+    pub runs: &'a dyn RunStore,
+    pub events: &'a dyn EventLog,
+    pub handoffs: &'a dyn HandoffStore,
+    pub quota: &'a dyn QuotaLedger,
     pub checkpoints: &'a dyn Checkpoints,
     pub audit_env: AuditEnv<'a>,
     pub research: Option<&'a dyn Research>,
@@ -605,14 +362,19 @@ impl<'a> Machine<'a> {
         let plan = record.plan.as_ref().and_then(|p| Plan::from_json(p).ok());
         let project = std::fs::canonicalize(&record.cwd).map_or_else(|_| record.cwd.clone(), |p| p.to_string_lossy().into_owned());
         let knowledge = crate::knowledge::Knowledge::load(crate::knowledge::Knowledge::path_for(&world.home, Path::new(&project)));
+        let run_version = world.runs.load_run(&record.run_id).ok().map(|v| v.version);
         Self {
             knowledge,
             project,
             plan,
+            run_version,
             record,
             config,
             roster: world.roster,
-            ledger: world.ledger,
+            runs: world.runs,
+            events: world.events,
+            handoffs: world.handoffs,
+            quota: world.quota,
             checkpoints: world.checkpoints,
             audit_env: world.audit_env,
             research: world.research,
@@ -636,7 +398,9 @@ impl<'a> Machine<'a> {
 
     fn persist(&mut self) {
         self.record.updated = now();
-        let _ = self.ledger.save_run(&self.record.to_json()); // never fails a run
+        if let Ok(v) = self.runs.save_run(&self.record.run_id, &self.record.to_json(), self.run_version) {
+            self.run_version = Some(v);
+        }
     }
 
     fn transition(&mut self, state: &str, detail: Value) {
@@ -655,12 +419,12 @@ impl<'a> Machine<'a> {
             self.record.plan = Some(plan.to_json());
         }
         if TERMINAL.contains(&state) || state == "paused" {
-            self.record.usage = self.ledger.run_usage(&self.record.run_id);
+            self.record.usage = self.quota.run_usage(&self.record.run_id);
         }
         self.persist();
         let mut payload = json!({"run_id": self.record.run_id});
         payload.as_object_mut().expect("object").extend(entry.as_object().cloned().unwrap_or_default());
-        let _ = self.ledger.append_event("orchestrator", &payload, Some(&self.record.run_id), Some("orchestrator"));
+        let _ = self.events.append("orchestrator", &payload);
         self.emit(harness_protocol::RunEventKind::State, entry);
         self.write_artifacts();
         if matches!(state, "done" | "failed") {
@@ -677,29 +441,29 @@ impl<'a> Machine<'a> {
             // Durable: dispatches, step results, handoffs, rollbacks, waves.
             let scrubbed = secrets::scrub(&event.to_string()).0;
             if let Ok(value) = serde_json::from_str::<Value>(&scrubbed) {
-                let _ = self.ledger.append_event("orchestrator_event", &value, Some(&self.record.run_id), Some("orchestrator"));
+                let _ = self.events.append("orchestrator_event", &value);
             }
         }
     }
 
     fn emit_usage(&self) {
-        let rows = self.ledger.run_usage(&self.record.run_id);
+        let rows = self.quota.run_usage(&self.record.run_id);
         let sum_i = |k: &str| rows.iter().map(|r| r.get(k).and_then(Value::as_i64).unwrap_or(0)).sum::<i64>();
         let cost: f64 = rows.iter().map(|r| r.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0)).sum::<f64>() + 0.0;
-        let envelope = self.ledger.envelope(&self.record.run_id, Some(self.config.max_usd), self.config.max_tokens);
+        let envelope = self.quota.envelope(&self.record.run_id, Some(self.config.max_usd), self.config.max_tokens);
         self.emit(
             harness_protocol::RunEventKind::Usage,
             json!({"pods": rows, "totals": {"tokens_in": sum_i("tokens_in"), "tokens_out": sum_i("tokens_out"), "cost_usd": (cost * 1e4).round() / 1e4, "calls": sum_i("calls")},
-                   "pools": self.ledger.states(), "envelope": envelope}),
+                   "pools": self.quota.states(), "envelope": envelope}),
         );
     }
 
     fn pool_id(&self, c: &Runnable) -> String {
-        self.ledger.pool_for(&c.candidate.family, c.candidate.model.as_deref()).pool_id
+        self.quota.pool_id_for(&c.candidate.family, c.candidate.model.as_deref())
     }
 
     fn level(&self, c: &Runnable) -> &'static str {
-        self.ledger.level(&c.candidate.family, c.candidate.model.as_deref())
+        self.quota.level(&c.candidate.family, c.candidate.model.as_deref())
     }
 
     fn usable(&self, ranked: Vec<Runnable>) -> Vec<Runnable> {
@@ -716,7 +480,7 @@ impl<'a> Machine<'a> {
     }
 
     fn envelope_left(&self) -> (Option<f64>, Option<i64>, bool) {
-        let env = self.ledger.envelope(&self.record.run_id, Some(self.config.max_usd), self.config.max_tokens);
+        let env = self.quota.envelope(&self.record.run_id, Some(self.config.max_usd), self.config.max_tokens);
         (env.remaining_usd, env.remaining_tokens, env.exhausted)
     }
 
@@ -783,11 +547,11 @@ impl<'a> Machine<'a> {
     /// One worker call. `role` is the worker's role (what its sandbox allows); `label` is the machine's phase — the task
     /// id's middle part, the ledger's role and the record's `workers` key.
     #[allow(clippy::too_many_arguments)]
-    async fn one_shot(&mut self, role: &str, candidate: &Runnable, prompt: &str, schema: Option<Value>, scope: Vec<String>, timeout: f64, label: &str) -> WorkerResult {
+    async fn one_shot(&mut self, role: Role, candidate: &Runnable, prompt: &str, schema: Option<Value>, scope: Vec<String>, timeout: f64, label: &str) -> WorkerResult {
         let (usd, tokens, _) = self.envelope_left();
-        let allowance = self.ledger.step_allowance(&candidate.candidate.family, candidate.candidate.model.as_deref());
+        let allowance = self.quota.step_allowance(&candidate.candidate.family, candidate.candidate.model.as_deref());
         let mut full_prompt = prompt.to_owned();
-        if role == "plan" {
+        if role == Role::Plan {
             let repomap = cordata_repomap::render_cached(std::path::Path::new(&self.project), prompt, &[], 2000);
             if !repomap.trim().is_empty() {
                 full_prompt.push_str(&format!(
@@ -798,8 +562,8 @@ impl<'a> Machine<'a> {
         }
         let mut task = TaskPacket::new(&format!("{}:{label}:{}", self.record.run_id, self.record.history.len()), role, &full_prompt, &self.project);
         task.file_scope = scope;
-        task.budget_usd = self.ledger.hold_back(&self.record.run_id, json_min(usd, if let cordata_ledger::Allowance::Usd(v) = allowance { Some(v) } else { None }));
-        task.budget_tokens = json_min(tokens, if let cordata_ledger::Allowance::Tokens(v) = allowance { Some(v) } else { None });
+        task.budget_usd = self.quota.hold_back(&self.record.run_id, json_min(usd, if let Allowance::Usd(v) = allowance { Some(v) } else { None }));
+        task.budget_tokens = json_min(tokens, if let Allowance::Tokens(v) = allowance { Some(v) } else { None });
         task.timeout_s = timeout;
         task.model = candidate.candidate.model.clone();
         task.effort = candidate.candidate.effort.clone();
@@ -808,7 +572,7 @@ impl<'a> Machine<'a> {
         self.emit(harness_protocol::RunEventKind::Dispatch, json!({"role": label, "worker": candidate.key(), "pool_id": pool}));
         let art_dir = artifacts_dir(&self.home, &self.record.run_id);
         let tape = Arc::new(crate::tape::StepTape::new(&art_dir, &self.record.run_id, label, 1, None, None));
-        tape.record_prompt(&task.prompt, &task.task_id, task.model.as_deref(), &task.role);
+        tape.record_prompt(&task.prompt, &task.task_id, task.model.as_deref(), task.role.as_str());
         let sink: EventSink = {
             let listener = self.on_event.clone();
             let (run_id, label_str, key, pool) = (self.record.run_id.clone(), label.to_owned(), candidate.key(), pool.clone());
@@ -827,7 +591,7 @@ impl<'a> Machine<'a> {
         let result = candidate.worker.run(task, sink).await;
         tape.record_result(&result.status, &serde_json::to_value(&result).unwrap_or(json!({})));
         let model = candidate.candidate.model.clone().or_else(|| result.model.clone());
-        self.ledger.record_result(&self.record.run_id, Some(label), &candidate.candidate.family, model.as_deref(), &result.ledger_outcome(), Some(label), Some(&candidate.key()));
+        self.quota.record_result(&self.record.run_id, Some(label), &candidate.candidate.family, model.as_deref(), &result.usage_outcome(), Some(label), Some(&candidate.key()));
         self.record.workers.entry(label.to_owned()).or_default().push(candidate.key());
         self.emit_usage();
         result
@@ -848,7 +612,7 @@ impl<'a> Machine<'a> {
             for attempt in 1..=2 {
                 let prompt = research.prompt(&self.record.goal, &feedback);
                 let timeout = self.config.plan_timeout_s;
-                let result = self.one_shot("plan", &candidate, &prompt, Some(research.schema()), Vec::new(), timeout, "research").await;
+                let result = self.one_shot(Role::Plan, &candidate, &prompt, Some(research.schema()), Vec::new(), timeout, "research").await;
                 if result.status != "completed" {
                     problems.push(format!("{}: {}", candidate.key(), result.error_message.clone().unwrap_or_else(|| result.status.clone())));
                     break;
@@ -906,7 +670,7 @@ impl<'a> Machine<'a> {
         queue.reverse();
         while let Some((candidate, retried)) = queue.pop() {
             let timeout = self.config.plan_timeout_s;
-            let result = self.one_shot("plan", &candidate, &prompt, Some(draft_schema()), Vec::new(), timeout, "plan").await;
+            let result = self.one_shot(Role::Plan, &candidate, &prompt, Some(draft_schema()), Vec::new(), timeout, "plan").await;
             if result.status != "completed" {
                 problems.push(format!("{}: {}", candidate.key(), result.error_message.clone().unwrap_or_else(|| result.status.clone())));
                 self.observe("plan", &candidate.candidate, Outcome::default());
@@ -1018,11 +782,14 @@ impl<'a> Machine<'a> {
             blocked_wait_s: self.config.blocked_wait_s,
             ..ExecConfig::default()
         };
-        let executor = StepExecutor::new(&self.record.run_id, Path::new(&self.project), plan, candidates, self.ledger, self.checkpoints, cfg);
+        let executor = StepExecutor::new(&self.record.run_id, Path::new(&self.project), plan, candidates, self.runs, self.events, self.handoffs, self.quota, self.checkpoints, cfg);
         let result = executor.run().await;
         let ran_plan = executor.plan.lock().unwrap().clone();
         let used_candidates = executor.candidates.lock().unwrap().clone();
         drop(executor);
+        if let Ok(v) = self.runs.load_run(&self.record.run_id) {
+            self.run_version = Some(v.version);
+        }
         for key in &result.benched {
             if !self.benched.contains(key) {
                 self.record.warnings.push(format!("{key} gave up after a refused command; the rest of the run prefers other workers"));
@@ -1094,7 +861,7 @@ impl<'a> Machine<'a> {
             if scope.is_empty() { "(none)".to_owned() } else { scope.join(", ") }
         );
         let timeout = self.config.step_timeout_s;
-        let result = self.one_shot("harden", &candidate, &prompt, None, scope, timeout, "harden").await;
+        let result = self.one_shot(Role::Harden, &candidate, &prompt, None, scope, timeout, "harden").await;
         let bad = result.status != "completed" || !result.out_of_scope.is_empty();
         if bad && snap.ok
             && let Some(id) = &snap.id {
@@ -1154,7 +921,7 @@ impl<'a> Machine<'a> {
                 Some(candidate) => {
                     let (screen, result) = audit::screen(&plan.goal, &fresh, &self.project, &candidate, &self.record.run_id, self.config.plan_timeout_s).await;
                     let model = candidate.candidate.model.clone().or_else(|| result.model.clone());
-                    self.ledger.record_result(&self.record.run_id, Some("audit"), &candidate.candidate.family, model.as_deref(), &result.ledger_outcome(), Some("screen"), Some(&candidate.key()));
+                    self.quota.record_result(&self.record.run_id, Some("audit"), &candidate.candidate.family, model.as_deref(), &result.usage_outcome(), Some("screen"), Some(&candidate.key()));
                     self.record.workers.entry("screen".into()).or_default().push(candidate.key());
                     self.emit_usage();
                     self.screened.scores.extend(screen.scores);
@@ -1183,7 +950,7 @@ impl<'a> Machine<'a> {
         let report = audit::audit(&plan, &self.project, start.as_deref(), reviewer.as_ref(), &self.record.run_id, &self.audit_env, self.config.plan_timeout_s, &screen).await;
         if let (Some(result), Some(reviewer)) = (&report.tier2_result, &reviewer) {
             let model = reviewer.candidate.model.clone().or_else(|| result.model.clone());
-            self.ledger.record_result(&self.record.run_id, Some("audit"), &reviewer.candidate.family, model.as_deref(), &result.ledger_outcome(), Some("audit"), Some(&reviewer.key()));
+            self.quota.record_result(&self.record.run_id, Some("audit"), &reviewer.candidate.family, model.as_deref(), &result.usage_outcome(), Some("audit"), Some(&reviewer.key()));
             self.record.workers.entry("audit".into()).or_default().push(reviewer.key());
             self.emit_usage();
         }
@@ -1249,7 +1016,7 @@ impl<'a> Machine<'a> {
         // The machine's own one-shot call keeps the ledger.
         let prompt = audit::conformance_request(&plan, brief_text.as_deref(), &report, &self.project, start.as_deref(), self.checkpoints);
         let timeout = self.config.plan_timeout_s;
-        let called = self.one_shot("plan", &candidate, &prompt, Some(audit::conformance_schema()), Vec::new(), timeout, "conformance").await;
+        let called = self.one_shot(Role::Plan, &candidate, &prompt, Some(audit::conformance_schema()), Vec::new(), timeout, "conformance").await;
         let (verdict, gaps, result) = audit::conformance_verdict(called);
 
         let items: Vec<String> = gaps.iter().map(|g: &Gap| format!("{}: {} ({})", g.reference, g.missing, g.severity)).collect();
@@ -1496,7 +1263,7 @@ impl<'a> Machine<'a> {
             self.transition(&first, json!({}));
         }
         if self.record.state == "paused" {
-            self.resume_packet = handoff::for_session(self.ledger, &self.record.run_id).pop();
+            self.resume_packet = handoff::for_session(self.handoffs, &self.record.run_id).pop();
             self.record.reason.clear();
             // A person's pause between phases goes back to that phase; a pause inside EXECUTE (quota, or a pause at a step)
             // goes back to EXECUTE, which skips the steps already done.
@@ -1694,18 +1461,8 @@ fn synthetic_step() -> Step {
     }
 }
 
-pub fn short_id() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-    hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
-    format!("{:010x}", hasher.finish() & 0xff_ffff_ffff)
-}
-
-/// Continue a paused (or interrupted, non-terminal) run from `state.db`. A terminal or unknown run comes back as it is.
-///
-/// Refuses (`Err`) when `config` turns a safety guard off that the run was started with, unless `allow_weaker`.
 pub async fn resume(run_id: &str, config: RunConfig, world: World<'_>, allow_weaker: bool) -> Result<Option<RunRecord>, ConfigDrift> {
-    let Some(record) = load(world.ledger, run_id) else { return Ok(None) };
+    let Some(record) = load(world.runs, run_id) else { return Ok(None) };
     if TERMINAL.contains(&record.state.as_str()) {
         return Ok(Some(record));
     }

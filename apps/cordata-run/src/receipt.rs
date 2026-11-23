@@ -5,11 +5,11 @@
 use std::path::Path;
 use std::time::Duration;
 
-use cordata_ledger::Ledger;
 use cordata_orchestrator::checkpoints::Checkpoints;
 use cordata_orchestrator::machine::{RunRecord, artifacts_dir};
 use cordata_orchestrator::plan::Plan;
 use cordata_orchestrator::scope;
+use cordata_quota::Ledger;
 use serde_json::{Value, json};
 
 pub fn build(record: &RunRecord, ledger: &Ledger, checkpoints: &dyn Checkpoints, wall: Duration) -> Value {

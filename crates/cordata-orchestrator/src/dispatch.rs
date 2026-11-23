@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cordata_ledger::Ledger;
+use harness_orchestra::QuotaLedger;
 use regex::Regex;
 use serde_json::{Value, json};
 
@@ -226,7 +226,7 @@ fn default_rng() -> Box<dyn FnMut() -> f64> {
 
 pub struct LearnedDispatcher<'a> {
     pub specs: Vec<Spec>,
-    pub ledger: Option<&'a Ledger>,
+    pub quota: Option<&'a dyn QuotaLedger>,
     pub mode: Mode,
     pub lam: f64,
     pub mu: f64,
@@ -252,7 +252,7 @@ impl<'a> LearnedDispatcher<'a> {
     pub fn new(specs: Vec<Spec>, table: Bandit) -> Self {
         Self {
             specs,
-            ledger: None,
+            quota: None,
             mode: Mode::Shadow,
             lam: 0.3,
             mu: 0.5,
@@ -285,7 +285,7 @@ impl<'a> LearnedDispatcher<'a> {
                 (s.roles.contains(gate_role) || s.roles.contains(role))
                     && !exclude.contains(&s.candidate.model_family)
                     && (self.available)(s)
-                    && self.ledger.is_none_or(|l| !matches!(l.level(&s.candidate.family, s.candidate.model.as_deref()), "hard" | "exhausted"))
+                    && self.quota.is_none_or(|l| !matches!(l.level(&s.candidate.family, s.candidate.model.as_deref()), "hard" | "exhausted"))
             })
             .collect()
     }
@@ -344,9 +344,8 @@ impl<'a> LearnedDispatcher<'a> {
     }
 
     pub fn scarcity(&self, spec: &Spec) -> f64 {
-        let Some(ledger) = self.ledger else { return 0.0 };
-        let pool = ledger.pool_for(&spec.candidate.family, spec.candidate.model.as_deref());
-        ledger.state(&pool).pct.clamp(0.0, 1.0)
+        let Some(quota) = self.quota else { return 0.0 };
+        quota.pool_pct(&spec.candidate.family, spec.candidate.model.as_deref()).clamp(0.0, 1.0)
     }
 
     pub fn score(&self, spec: &Spec, role: &str, task_class: &str) -> f64 {
@@ -657,13 +656,12 @@ mod tests {
 
     #[test]
     fn a_ledger_past_its_hard_line_removes_the_candidate() {
-        let dir = tempfile::tempdir().unwrap();
-        let pools = vec![cordata_ledger::Pool::new("cc", "claude_code").limit(100.0)];
-        let ledger = Ledger::open(&dir.path().join("s.db"), pools).unwrap();
-        let spent = cordata_ledger::Outcome { tokens_in: 96, ..Default::default() };
-        ledger.record_result("r", None, "claude_code", Some("opus"), &spent, None, None);
+        let pools = vec![crate::testkit::TestPool::new("cc", "claude_code").limit(100.0)];
+        let quota = crate::testkit::PoolQuota::new(pools);
+        let spent = harness_orchestra::UsageOutcome { tokens_in: 96, ..Default::default() };
+        quota.record_result("r", None, "claude_code", Some("opus"), &spent, None, None);
         let mut d = live(Bandit::in_memory());
-        d.ledger = Some(&ledger);
+        d.quota = Some(&quota);
         assert_eq!(keys(&d.rank("execute", "general", &HashSet::new())), ["agy:gemini"]);
     }
 

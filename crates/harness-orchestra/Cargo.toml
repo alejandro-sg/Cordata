@@ -1,0 +1,21 @@
+[package]
+name = "harness-orchestra"
+description = "L2 sans-I/O orchestrator contracts: Role, StepStatus, RunState, Extensions, Worker, Transport, RunHandle, RunRecord, QuotaLedger (harness RFC M6a)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# L2 sans-I/O kernel: no multi-thread runtime, no rusqlite, no tree-sitter, no process spawning.
+[dependencies]
+futures.workspace = true
+harness-protocol = { path = "../harness-protocol" }
+harness-store = { path = "../harness-store" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

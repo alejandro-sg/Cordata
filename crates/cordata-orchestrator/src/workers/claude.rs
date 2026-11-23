@@ -354,7 +354,7 @@ impl Dialect for ClaudeDialect {
     fn build_argv(&self, binary: &str, task: &TaskPacket, resume: Option<&str>, model: Option<&str>) -> Vec<String> {
         let read_only = task.writable_scope().is_empty();
         let mut allowed: Vec<&str> = if read_only { READ_ONLY_TOOLS.to_vec() } else { ALLOWED_TOOLS.to_vec() };
-        if task.bus.is_some() {
+        if task.extensions.contains::<cordata_bus::BusGrant>() {
             allowed.extend(if read_only { &BUS_READ_TOOLS[..] } else { &BUS_TOOLS[..] });
         }
         let denied: Vec<&str> = DENIED_TOOLS.iter().chain(DENIED_MORE.iter()).copied().collect();
@@ -367,7 +367,7 @@ impl Dialect for ClaudeDialect {
         .map(|s| (*s).to_owned())
         .collect();
         // `--strict-mcp-config` above keeps the person's own MCP servers out; this is the only one the worker gets.
-        if let Some(bus) = &task.bus {
+        if let Some(bus) = task.extensions.get::<cordata_bus::BusGrant>() {
             argv.extend(["--mcp-config".into(), bus.mcp_config().to_string()]);
         }
         if let Some(usd) = task.budget_usd {
