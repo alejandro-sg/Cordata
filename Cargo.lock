@@ -55,24 +55,17 @@ name = "acp-core"
 version = "0.5.0"
 dependencies = [
  "cordata-economizer",
- "cordata-guard",
- "cordata-repomap",
  "futures",
+ "harness-core",
  "harness-mcp",
  "harness-protocol",
  "harness-providers",
  "harness-sandbox",
  "harness-security",
  "harness-tools",
- "ignore",
- "libc",
- "regex",
  "sandbox-seatbelt",
- "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
 ]
 
@@ -3655,12 +3648,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "harness-core"
+version = "0.5.0"
+dependencies = [
+ "cordata-economizer",
+ "futures",
+ "harness-protocol",
+ "harness-sandbox",
+ "harness-security",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "harness-mcp"
 version = "0.5.0"
 dependencies = [
  "futures",
+ "harness-core",
  "harness-protocol",
- "harness-providers",
  "harness-sandbox",
  "harness-security",
  "harness-tools",
@@ -3701,6 +3710,7 @@ version = "0.5.0"
 dependencies = [
  "futures",
  "genai",
+ "harness-core",
  "harness-protocol",
  "harness-security",
  "serde_json",
@@ -3744,8 +3754,8 @@ version = "0.5.0"
 dependencies = [
  "cordata-repomap",
  "futures",
+ "harness-core",
  "harness-protocol",
- "harness-providers",
  "harness-sandbox",
  "harness-security",
  "ignore",

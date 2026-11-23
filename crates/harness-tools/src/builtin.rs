@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use harness_core::ToolSpec;
 use harness_protocol::ToolKind;
-use harness_providers::ToolSpec;
 use harness_sandbox::{BoxFuture, ExecPlan};
 use harness_security::guard::is_secret_path;
 use harness_security::policy::wants_network;
@@ -552,7 +552,7 @@ fn code_search(args: &Value, cwd: &Path, offload: &Path) -> Result<String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ToolRegistry, limit_output, offload_dir_in, run_tool};
+    use crate::{default_registry, limit_output, offload_dir_in, run_tool};
     use harness_sandbox::{Capabilities, ConfinedChild, Confinement, Exit, Sandbox, SandboxError, Unavailable};
 
     struct FailSandbox;
@@ -586,7 +586,7 @@ mod tests {
     }
 
     async fn exec(name: &str, args: Value, cwd: &Path) -> Result<String, String> {
-        let reg = ToolRegistry::with_builtins();
+        let reg = default_registry();
         let confinement = Confinement { project: cwd.to_path_buf(), write_roots: vec![], network: false, timeout: Duration::from_secs(600) };
         reg.run(name, ToolCx::new(cwd), args, &EchoSandbox, &confinement).await
     }

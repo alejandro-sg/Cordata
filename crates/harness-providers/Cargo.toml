@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+harness-core = { path = "../harness-core" }
 harness-protocol = { path = "../harness-protocol" }
 harness-security = { path = "../harness-security" }
 futures.workspace = true

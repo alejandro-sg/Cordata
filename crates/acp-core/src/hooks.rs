@@ -181,6 +181,16 @@ impl HooksRegistry {
     }
 }
 
+impl harness_core::Hooks for HooksRegistry {
+    fn evaluate_pre_tool_use(&self, tool_name: &str, tool_args: &serde_json::Value) -> HookDecision {
+        HooksRegistry::evaluate_pre_tool_use(self, tool_name, tool_args)
+    }
+
+    fn evaluate_post_tool_use(&self, tool_name: &str, tool_args: &serde_json::Value, output: &str, success: bool) -> HookDecision {
+        HooksRegistry::evaluate_post_tool_use(self, tool_name, tool_args, output, success)
+    }
+}
+
 
 /// A hook gets this long when it names no `timeout_secs`; then it is killed and the call is blocked.
 const DEFAULT_HOOK_TIMEOUT_SECS: u64 = 30;
@@ -196,7 +206,7 @@ fn run_command_hook(cmd: &str, payload: &serde_json::Value, cwd: &Path, timeout_
     let limit = timeout_secs.unwrap_or(DEFAULT_HOOK_TIMEOUT_SECS);
     // Its own process group, so a timeout stops everything the hook started, not only the shell.
     let mut command = if confined {
-        match crate::native::sandbox::hook_command(cmd, cwd) {
+        match sandbox_seatbelt::chat::hook_command(cmd, cwd) {
             Some(command) => command,
             None => return HookDecision::Block { reason: format!("hook `{cmd}` did not run: the Seatbelt sandbox cannot be applied here") },
         }
@@ -364,7 +374,7 @@ mod tests {
     fn a_project_hook_runs_inside_the_sandbox() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".env"), "TOKEN=hook-should-not-see-this").unwrap();
-        if crate::native::sandbox::hook_command("true", dir.path()).is_none() {
+        if sandbox_seatbelt::chat::hook_command("true", dir.path()).is_none() {
             return eprintln!("skipped: sandbox-exec cannot be applied here");
         }
         let d = run_command_hook("cat .env", &serde_json::json!({}), dir.path(), Some(5), true);

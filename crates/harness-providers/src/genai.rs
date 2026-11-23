@@ -37,7 +37,7 @@ impl GenaiProvider {
             let key = first(credentials.as_ref(), &provider_uris(provider)).map(|s| AuthData::from_single(s.into_inner()));
             Ok(key)
         });
-        let client = Client::builder().with_auth_resolver(resolver).build().map_err(ProviderError::from_genai)?;
+        let client = Client::builder().with_auth_resolver(resolver).build().map_err(crate::from_genai)?;
         let model = model.into();
         Ok(Self { ollama: OllamaChat::for_model(&model), client, model })
     }
@@ -105,7 +105,7 @@ impl Provider for GenaiProvider {
                 .client
                 .exec_chat_stream(&self.model, request, Some(&options))
                 .await
-                .map_err(ProviderError::from_genai)?;
+                .map_err(crate::from_genai)?;
             let stream = response.stream.flat_map(|event| {
                 let items: Vec<Result<Delta, ProviderError>> = match event {
                     Ok(ChatStreamEvent::Chunk(c)) => vec![Ok(Delta::Text(c.content))],
@@ -132,7 +132,7 @@ impl Provider for GenaiProvider {
                         )
                         .collect(),
                     Ok(_) => Vec::new(),
-                    Err(e) => vec![Err(ProviderError::from_genai(e))],
+                    Err(e) => vec![Err(crate::from_genai(e))],
                 };
                 stream::iter(items)
             });

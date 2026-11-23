@@ -8,10 +8,9 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+harness-core = { path = "../harness-core" }
 harness-protocol = { path = "../harness-protocol" }
-harness-providers = { path = "../harness-providers" }
 harness-sandbox = { path = "../harness-sandbox" }
-harness-tools = { path = "../harness-tools" }
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -20,6 +19,7 @@ tokio.workspace = true
 
 [dev-dependencies]
 harness-security = { path = "../harness-security" }
+harness-tools = { path = "../harness-tools" }
 libc.workspace = true
 sandbox-seatbelt = { path = "../sandbox-seatbelt" }
 tempfile.workspace = true

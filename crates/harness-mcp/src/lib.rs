@@ -13,10 +13,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use harness_core::{Tool, ToolCx, ToolPlan, ToolSpec};
 use harness_protocol::ToolKind;
-use harness_providers::ToolSpec;
 use harness_sandbox::{BoxFuture, ConfinedHandle, Confinement, ExecPlan, Sandbox};
-use harness_tools::{Tool, ToolCx, ToolPlan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};

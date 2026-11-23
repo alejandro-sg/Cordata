@@ -1,7 +1,8 @@
-//! The agent engine and its session API, with no UI: `acp-tui` and `cordata-app` both consume `SessionHandle` and
-//! `AppEvent`, so the engine, its tools and the approval round-trip exist exactly once.
+//! Thin re-export and L3 wiring shim over [`harness_core`] (harness RFC M4c).
+//!
+//! `acp-tui`, `cordata-app`, and `cordata-run`'s native worker continue consuming `SessionHandle` and `AppEvent`
+//! from here while the remaining hosts migrate in M8a.
 
-pub mod acp_registry;
 /// The person's rules and the auto judge now live in `harness_security::policy` (harness RFC M3a).
 pub use harness_security::policy::{self, auto};
 pub mod error;
