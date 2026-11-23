@@ -49,7 +49,7 @@ pub(crate) async fn run(options: SessionOptions, commands: Commands, events: Eve
         Ok(provider) => {
             let env = HarnessEnv::from_process();
             let off = std::env::var_os("CORDATA_ECONOMIZER").is_some_and(|v| v == "off");
-            let state_dir = if off { None } else { cordata_economizer::default_state_dir() };
+            let state_dir = if off { None } else { harness_context::default_state_dir() };
             let policy = Policy::load(&options.cwd);
             let sessions_home = policy::cordata_home();
             let history_home = if policy.history && options.history { sessions_home.clone() } else { None };

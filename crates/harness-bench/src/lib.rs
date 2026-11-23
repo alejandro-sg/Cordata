@@ -93,6 +93,45 @@ pub fn differences(recorded: &Baseline, current: &Baseline) -> Vec<String> {
         .collect()
 }
 
+/// Checks whether `current` regresses beyond `max_regress` (a non-negative fraction, e.g. `0.0` = no regression)
+/// relative to `recorded`. Tokens/breaks must not rise; passed tasks, coverage, and MRR must not fall.
+pub fn regressions(recorded: &Baseline, current: &Baseline, max_regress: f64) -> Vec<String> {
+    let mut out = Vec::new();
+    if current.schema_version != recorded.schema_version {
+        out.push(format!("schema_version: {} -> {}", recorded.schema_version, current.schema_version));
+    }
+    if current.fixture_version != recorded.fixture_version {
+        out.push(format!("fixture_version: {} -> {}", recorded.fixture_version, current.fixture_version));
+    }
+    if current.tasks_passed < recorded.tasks_passed {
+        out.push(format!("tasks_passed fell: {} -> {}", recorded.tasks_passed, current.tasks_passed));
+    }
+    if current.tasks_failed > recorded.tasks_failed {
+        out.push(format!("tasks_failed rose: {} -> {}", recorded.tasks_failed, current.tasks_failed));
+    }
+    let check_max = |out: &mut Vec<String>, name: &str, rec: f64, cur: f64| {
+        let limit = rec * (1.0 + max_regress);
+        if cur > limit + 1e-9 {
+            out.push(format!("{name} rose: {rec} -> {cur} (max allowed {limit})"));
+        }
+    };
+    let check_min = |out: &mut Vec<String>, name: &str, rec: f64, cur: f64| {
+        let limit = rec * (1.0 - max_regress);
+        if cur + 1e-9 < limit {
+            out.push(format!("{name} fell: {rec} -> {cur} (min allowed {limit})"));
+        }
+    };
+    check_max(&mut out, "tokens_per_task", recorded.tokens_per_task, current.tokens_per_task);
+    check_max(&mut out, "tokens_failed", recorded.tokens_failed as f64, current.tokens_failed as f64);
+    check_max(&mut out, "prefix_breaks", recorded.prefix_breaks as f64, current.prefix_breaks as f64);
+    check_max(&mut out, "prefix_bytes_per_request", recorded.prefix_bytes_per_request, current.prefix_bytes_per_request);
+    check_min(&mut out, "coverage_1024", recorded.coverage_1024, current.coverage_1024);
+    check_min(&mut out, "coverage_4096", recorded.coverage_4096, current.coverage_4096);
+    check_min(&mut out, "mrr_code_words", recorded.mrr_code_words, current.mrr_code_words);
+    check_min(&mut out, "mrr_described", recorded.mrr_described, current.mrr_described);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,5 +175,27 @@ mod tests {
         // A 22,000-character build log would be 5,500 tokens raw; compacted to 4,000 characters it is about 1,000.
         assert!(cost.input_tokens < 5_500, "{cost:?}");
         assert_eq!(std::fs::read_dir(dir.path().join("o")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn regressions_enforces_token_and_coverage_guardrails() {
+        let base = measure().unwrap();
+        assert!(regressions(&base, &base, 0.0).is_empty());
+
+        let mut improved = base.clone();
+        improved.tokens_per_task -= 100.0;
+        improved.coverage_1024 = 1.0;
+        assert!(regressions(&base, &improved, 0.0).is_empty());
+
+        let mut worse_tokens = base.clone();
+        worse_tokens.tokens_per_task += 1.0;
+        let reg = regressions(&base, &worse_tokens, 0.0);
+        assert!(reg.iter().any(|r| r.contains("tokens_per_task rose")), "{reg:?}");
+        assert!(regressions(&base, &worse_tokens, 0.01).is_empty());
+
+        let mut worse_cov = base.clone();
+        worse_cov.coverage_1024 -= 0.05;
+        let reg = regressions(&base, &worse_cov, 0.0);
+        assert!(reg.iter().any(|r| r.contains("coverage_1024 fell")), "{reg:?}");
     }
 }

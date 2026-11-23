@@ -4,8 +4,7 @@
 //! 1. static prefix (identity, guardrails; the tool list is sent by the provider right after it)
 //! 2. session-stable micro-skills
 //! 3. conversation history (append only; owned by the caller)
-//! 4. ephemeral tail (clock, uncommitted changes, running tasks)
-
+//! 4. ephemeral tail (clock, uncommitted changes, running tasks, repo-map slice)
 
 use ahash::RandomState;
 
@@ -29,7 +28,7 @@ pub fn layout(static_prefix: &str, skills: &[String], volatile: &[String]) -> La
 }
 
 /// Watches the prefix across requests and counts how often it changed.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PrefixTracker {
     hasher: RandomState,
     last: Option<u64>,
@@ -56,6 +55,10 @@ impl PrefixTracker {
         stable
     }
 
+    /// Share of requests after the first that broke the prefix (`breaks / requests`).
+    pub fn break_rate(&self) -> f64 {
+        if self.requests == 0 { 0.0 } else { self.breaks as f64 / self.requests as f64 }
+    }
 }
 
 #[cfg(test)]
@@ -83,6 +86,8 @@ mod tests {
             jittery.observe(&format!("sys {round}"), "tools");
         }
         assert!(stable.breaks == 0 && jittery.breaks >= 19);
+        assert_eq!(stable.break_rate(), 0.0);
+        assert!(jittery.break_rate() > 0.9);
     }
 
     #[test]

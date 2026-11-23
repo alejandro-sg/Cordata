@@ -12,6 +12,7 @@ pub use builtin::{
     CodeMapTool, CodeOutlineTool, CodeSearchTool, EditFileTool, ReadFileTool, RunCommandTool, builtin_tools,
     default_specs, kind_of, needs_approval, preview_edit,
 };
+pub use harness_context::{OffloadOutcome, OffloadStore};
 pub use harness_core::{
     FileDiff, OFFLOAD_CHARS, OUTLINE_LINES, Tool, ToolCx, ToolOutput, ToolPlan, ToolRegistry, ToolSpec,
     format_sandbox_result, limit_output, run_tool,
@@ -33,5 +34,5 @@ pub fn offload_dir() -> PathBuf {
 
 /// [`offload_dir`] from explicit `CORDATA_HOME` and `HOME` values (an empty one counts as unset).
 pub fn offload_dir_in(cordata_home: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> PathBuf {
-    harness_core::offload_dir_in(cordata_home, home, ".cordata")
+    harness_context::offload_dir_in(cordata_home, home, ".cordata")
 }

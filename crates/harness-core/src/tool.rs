@@ -5,9 +5,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+pub use harness_context::DEFAULT_OFFLOAD_CHARS as OFFLOAD_CHARS;
 pub use harness_protocol::ToolKind as ProtocolToolKind;
 pub use harness_sandbox::{BoxFuture, Confinement, ExecPlan, Exit, Sandbox, SandboxError};
 use harness_security::HarnessEnv;
@@ -17,9 +17,6 @@ use crate::provider::ToolSpec;
 
 /// Files over this many lines come back as an outline unless a range is asked for.
 pub const OUTLINE_LINES: usize = 1_200;
-/// Tool output over this many characters is written to disk and replaced by a head + pointer.
-pub const OFFLOAD_CHARS: usize = 6_000;
-const HEAD_CHARS: usize = 2_000;
 
 /// One file an edit tool call changes. `old_text` is read from disk before the call runs (`None` for a new file).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,26 +201,14 @@ impl ToolRegistry {
     }
 }
 
-/// Output over [`OFFLOAD_CHARS`] goes to `dir`; the model gets the head and the path.
+/// Output over [`OFFLOAD_CHARS`] goes to `dir` via the unified [`harness_context::OffloadStore`].
 pub fn limit_output(text: String, dir: &Path) -> String {
-    let total = text.chars().count();
-    if total <= OFFLOAD_CHARS {
-        return text;
-    }
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let file = dir.join(format!("native-{stamp}-{n}.txt"));
-    let head: String = text.chars().take(HEAD_CHARS).collect();
-    match std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&file, &text)) {
-        Ok(()) => format!("{head}\n…[{total} chars; full output offloaded to {} — read it with read_file offset/limit]", file.display()),
-        Err(_) => format!("{head}\n…[{total} chars; truncated, offload failed]"),
-    }
+    harness_context::OffloadStore::new(dir).offload(&text, OFFLOAD_CHARS).text
 }
 
 /// Offload directory inside a validated [`HarnessEnv`].
 pub fn offload_dir_for(env: &HarnessEnv) -> PathBuf {
-    env.home.join("offloaded")
+    harness_context::offload_dir_for(env)
 }
 
 /// Offload directory from explicit home-override and user-home values with a fallback dot-folder name.
@@ -232,6 +217,5 @@ pub fn offload_dir_in(
     user_home: Option<std::ffi::OsString>,
     dot_dir: &str,
 ) -> PathBuf {
-    let home = user_home.filter(|h| !h.is_empty()).map_or_else(|| PathBuf::from("."), PathBuf::from);
-    override_home.filter(|h| !h.is_empty()).map_or_else(|| home.join(dot_dir), PathBuf::from).join("offloaded")
+    harness_context::offload_dir_in(override_home, user_home, dot_dir)
 }

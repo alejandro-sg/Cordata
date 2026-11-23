@@ -77,6 +77,11 @@ pub trait Provider: Send + Sync {
     /// The model name shown in the banner.
     fn model(&self) -> &str;
 
+    /// Context window in tokens for this provider/model (feeds the compactor, T2/B4).
+    fn window(&self) -> usize {
+        harness_context::window_for_model(self.model())
+    }
+
     /// Start a streamed reply to `history`.
     fn stream<'a>(
         &'a self,

@@ -679,7 +679,7 @@ async fn a_fixed_command_becomes_a_fact_for_the_next_session() {
         cmd_tx.send(Command::Shutdown).unwrap();
     };
     tokio::join!(driver, script);
-    let tools = cordata_economizer::toolprune::ToolPruner::load(&state.join("tools.json"));
+    let tools = harness_context::toolprune::ToolPruner::load(&state.join("tools.json"));
     assert_eq!(tools.usage(dir.path(), "run_command"), 2);
     assert!(state.join("skills.json").exists());
 }
@@ -900,4 +900,121 @@ async fn context_overflow_variant_triggers_compaction_and_retry_without_word_mat
         events.iter().any(|e| matches!(e, AppEvent::TurnFailed(m) if m == "context token maximum too long")),
         "ProviderError::Other with context words does not trigger compaction"
     );
+}
+
+#[tokio::test]
+async fn context_event_surfaces_prefix_tracker_usage_and_offload_metrics() {
+    let dir = tempfile::tempdir().unwrap();
+    let big_file = format!("START\n{}\nEND", "a".repeat(8_000));
+    std::fs::write(dir.path().join("big.txt"), &big_file).unwrap();
+    let state = dir.path().join("state");
+
+    let fake = Fake::new(vec![
+        vec![
+            call("c1", "read_file", json!({"path": "big.txt"})),
+            Ok(Delta::Usage(TokenUsage { input: 1_000, output: 50, cached: 0 })),
+        ],
+        vec![
+            text("done"),
+            Ok(Delta::Usage(TokenUsage { input: 1_200, output: 30, cached: 900 })),
+        ],
+    ]);
+    let setup = Setup { state_dir: Some(state.clone()), ..plain(dir.path()) };
+    let events = session_in(&fake, dir.path(), setup, &["read big.txt"], |_| ApprovalDecision::Reject).await;
+
+    let last_ctx = events
+        .iter()
+        .rev()
+        .find_map(|e| if let AppEvent::Context(c) = e { Some(c) } else { None })
+        .expect("Context event emitted");
+
+    assert_eq!(last_ctx.metrics.prefix_requests, 2);
+    assert_eq!(last_ctx.metrics.prefix_breaks, 0);
+    assert_eq!(last_ctx.metrics.offloads, 1);
+    assert_eq!(last_ctx.metrics.input_tokens, 2_200);
+    assert_eq!(last_ctx.metrics.cached_tokens, 900);
+    assert!((last_ctx.metrics.cache_hit_rate() - 900.0 / 2_200.0).abs() < 1e-9);
+
+    // B2: only the sandbox-readable `offload` folder receives the offloaded file; `state_dir/offloaded` stays absent.
+    assert_eq!(std::fs::read_dir(dir.path().join(".offload")).unwrap().count(), 1);
+    assert!(!state.join("offloaded").exists());
+}
+
+#[tokio::test]
+async fn window_aware_compaction_triggers_at_eighty_percent_and_preserves_tool_pairs() {
+    struct SmallWindow(Mutex<VecDeque<Vec<Result<Delta, ProviderError>>>>, Mutex<Vec<Vec<Msg>>>);
+    impl Provider for SmallWindow {
+        fn model(&self) -> &str {
+            "small-window"
+        }
+        fn window(&self) -> usize {
+            // 0.8 * 250 = 200 tokens threshold.
+            250
+        }
+        fn stream<'a>(
+            &'a self,
+            _system: &'a str,
+            history: Vec<Msg>,
+            _tools: &'a [ToolSpec],
+        ) -> BoxFuture<'a, Result<BoxStream<'a, Result<Delta, ProviderError>>, ProviderError>> {
+            self.1.lock().unwrap().push(history);
+            let items = self.0.lock().unwrap().pop_front().unwrap();
+            Box::pin(async move { Ok(stream::iter(items).boxed()) })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "x".repeat(600)).unwrap();
+    let provider = SmallWindow(
+        Mutex::new(VecDeque::from([
+            vec![call("c1", "read_file", json!({"path": "a.txt"}))],
+            vec![text(&"reply ".repeat(80))],
+            vec![call("c2", "read_file", json!({"path": "a.txt"}))],
+            vec![text("done")],
+        ])),
+        Mutex::new(Vec::new()),
+    );
+
+    let events = {
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let driver = drive(&provider, dir.path().to_path_buf(), cmd_rx, ev_tx, plain(dir.path()));
+        let run = async {
+            let mut out = Vec::new();
+            for p in ["turn one", "turn two"] {
+                cmd_tx.send(prompt(p)).unwrap();
+                loop {
+                    let ev = ev_rx.recv().await.expect("events open");
+                    let done = matches!(ev, AppEvent::TurnComplete(_) | AppEvent::TurnFailed(_));
+                    out.push(ev);
+                    if done {
+                        break;
+                    }
+                }
+            }
+            cmd_tx.send(Command::Shutdown).unwrap();
+            while let Some(ev) = ev_rx.recv().await {
+                out.push(ev);
+            }
+            out
+        };
+        tokio::join!(driver, run).1
+    };
+
+    assert!(events.iter().any(|e| matches!(e, AppEvent::Compacted { .. })));
+    // Every request seen by the provider has zero orphaned ToolResults.
+    for req in provider.1.lock().unwrap().iter() {
+        let mut seen = std::collections::HashSet::new();
+        for m in req {
+            match m {
+                Msg::Assistant { calls, .. } => {
+                    for c in calls {
+                        seen.insert(c.id.clone());
+                    }
+                }
+                Msg::ToolResult { id, .. } => assert!(seen.contains(id), "orphaned ToolResult {id} in {req:?}"),
+                Msg::User { .. } => {}
+            }
+        }
+    }
 }

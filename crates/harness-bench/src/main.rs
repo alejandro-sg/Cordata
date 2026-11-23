@@ -1,6 +1,6 @@
-//! `harness-bench`            prints the measured baseline as JSON
-//! `harness-bench --write P`  records it to `P`
-//! `harness-bench --check P`  recomputes and exits 1 if anything differs from `P`
+//! `harness-bench`                              prints the measured baseline as JSON
+//! `harness-bench --write P`                    records it to `P`
+//! `harness-bench --check P [--max-regress N]`  recomputes and fails on difference (or regression > N)
 //! `harness-bench --time [--runs N] -- CMD ARGS…`  prints the median wall time of `CMD` in ms (for `make bench`)
 
 use std::process::ExitCode;
@@ -32,11 +32,43 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             println!("harness-bench: baseline written to {path}");
             Ok(ExitCode::SUCCESS)
         }
-        Some("--check") => {
-            let path = args.get(1).ok_or("--check needs a path")?;
+        Some("--check" | "--max-regress") => {
+            let mut path: Option<&str> = None;
+            let mut max_regress: Option<f64> = None;
+            let mut i = 0;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--check" => {
+                        path = Some(args.get(i + 1).map(String::as_str).ok_or("--check needs a path")?);
+                        i += 2;
+                    }
+                    "--max-regress" => {
+                        let raw = args.get(i + 1).ok_or("--max-regress needs a number")?;
+                        let val: f64 = raw.parse().map_err(|_| format!("invalid --max-regress value `{raw}`"))?;
+                        if !val.is_finite() || val < 0.0 {
+                            return Err(format!("--max-regress must be non-negative, got `{raw}`"));
+                        }
+                        max_regress = Some(val);
+                        i += 2;
+                    }
+                    other => return Err(format!("unknown argument {other}")),
+                }
+            }
+            let path = path.ok_or("--check needs a path")?;
             let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
             let recorded: harness_bench::Baseline = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
-            let diff = harness_bench::differences(&recorded, &measured()?);
+            let current = measured()?;
+            if let Some(limit) = max_regress {
+                let reg = harness_bench::regressions(&recorded, &current, limit);
+                if reg.is_empty() {
+                    println!("harness-bench: matches {path} (max-regress {limit})");
+                    return Ok(ExitCode::SUCCESS);
+                }
+                eprintln!("harness-bench: regression against {path} (max-regress {limit}):");
+                reg.iter().for_each(|r| eprintln!("  {r}"));
+                return Ok(ExitCode::FAILURE);
+            }
+            let diff = harness_bench::differences(&recorded, &current);
             if diff.is_empty() {
                 println!("harness-bench: matches {path}");
                 return Ok(ExitCode::SUCCESS);

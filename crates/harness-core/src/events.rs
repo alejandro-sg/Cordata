@@ -6,6 +6,7 @@ use tokio::sync::oneshot;
 
 use crate::permission::{ApprovalDecision, PermissionInfo};
 pub use crate::tool::FileDiff;
+pub use harness_context::{ContextBreakdown, ContextMetrics};
 pub use harness_protocol::TokenUsage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,18 +227,6 @@ pub enum Restored {
     Agent(String),
     /// A tool call: its name and a one-line summary of its input.
     Tool { name: String, summary: String },
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
-pub struct ContextBreakdown {
-    pub system_tokens: usize,
-    pub skills_tokens: usize,
-    pub tools_tokens: usize,
-    pub pruned_tools_count: usize,
-    pub user_tokens: usize,
-    pub assistant_tokens: usize,
-    pub tool_results_tokens: usize,
-    pub total_estimated_tokens: usize,
 }
 
 #[derive(Debug)]

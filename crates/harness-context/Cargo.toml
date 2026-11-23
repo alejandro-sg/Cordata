@@ -1,11 +1,13 @@
 [package]
-name = "cordata-economizer"
+name = "harness-context"
+description = "L1 context economy: one OffloadStore, window-aware pair-safe compaction, tool pruning, micro-skills, loop guard, prefix cache alignment, and ContextMetrics (harness RFC M5)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
 
+# L1 pure logic: only L0/L1 dependencies, no multi-thread runtime, no heavy native deps, no process spawning.
 [dependencies]
 harness-protocol = { path = "../harness-protocol" }
 harness-security = { path = "../harness-security" }

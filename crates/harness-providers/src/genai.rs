@@ -85,6 +85,14 @@ impl Provider for GenaiProvider {
         &self.model
     }
 
+    fn window(&self) -> usize {
+        if let Some(ollama) = &self.ollama {
+            ollama.num_ctx() as usize
+        } else {
+            harness_core::window_for_model(&self.model)
+        }
+    }
+
     fn stream<'a>(
         &'a self,
         system: &'a str,

@@ -35,6 +35,10 @@ impl OllamaChat {
         Self { addr: addr.to_owned(), num_ctx }
     }
 
+    pub fn num_ctx(&self) -> u64 {
+        self.num_ctx
+    }
+
     pub fn body(&self, model: &str, system: &str, history: &[Msg], tools: &[ToolSpec]) -> Value {
         let mut messages = vec![json!({"role": "system", "content": system})];
         messages.extend(history.iter().map(|m| match m {

@@ -8,8 +8,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-cordata-economizer = { path = "../cordata-economizer" }
 cordata-repomap = { path = "../cordata-repomap" }
+harness-context = { path = "../harness-context" }
 harness-protocol = { path = "../harness-protocol" }
 serde.workspace = true
 serde_json.workspace = true

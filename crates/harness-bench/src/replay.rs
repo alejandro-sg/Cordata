@@ -4,10 +4,10 @@
 
 use std::path::Path;
 
-use cordata_economizer::cache_align::{PrefixTracker, layout};
-use cordata_economizer::compactor::{age, compact};
-use cordata_economizer::toolprune::{ToolDefinition, ToolPruner};
-use cordata_economizer::{Profile, estimate_tokens};
+use harness_context::cache_align::{PrefixTracker, layout};
+use harness_context::compactor::age;
+use harness_context::toolprune::{ToolDefinition, ToolPruner};
+use harness_context::{OffloadStore, Profile, estimate_tokens};
 use harness_protocol::ToolKind;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -79,6 +79,7 @@ pub fn replay(task: &Task, repo: &Path, offload: &Path) -> TaskCost {
     let mut pruner = ToolPruner::default();
     let mut tracker = PrefixTracker::default();
     let mut history: Vec<Entry> = Vec::new();
+    let offload_store = OffloadStore::new(offload);
     let offload_shown = offload.display().to_string();
     let mut cost = TaskCost { name: task.name.into(), passed: task.passed, requests: 0, input_tokens: 0, output_tokens: 0, prefix_bytes: 0, prefix_breaks: 0 };
     for (turn_index, turn) in task.turns.iter().enumerate() {
@@ -105,7 +106,7 @@ pub fn replay(task: &Task, repo: &Path, offload: &Path) -> TaskCost {
             for call in round.calls {
                 let raw = fixtures::output(call.tool, call.output_chars);
                 // The offload path differs per machine; the bench counts a fixed stand-in so the numbers do not.
-                let text = compact(&raw, profile.output_chars, offload).text.replace(&offload_shown, "<offload>");
+                let text = offload_store.offload(&raw, profile.output_chars).text.replace(&offload_shown, "<offload>");
                 history.push(Entry::Result { tool: call.tool, turn: turn_index, text });
                 pruner.record_tool_invoked(repo, call.tool);
             }

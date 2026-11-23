@@ -552,7 +552,7 @@ fn code_search(args: &Value, cwd: &Path, offload: &Path) -> Result<String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{default_registry, limit_output, offload_dir_in, run_tool};
+    use crate::{OffloadStore, default_registry, limit_output, offload_dir_in, run_tool};
     use harness_sandbox::{Capabilities, ConfinedChild, Confinement, Exit, Sandbox, SandboxError, Unavailable};
 
     struct FailSandbox;
@@ -722,9 +722,15 @@ mod tests {
         let dir = tmp();
         let small = limit_output("x".repeat(100), dir.path());
         assert_eq!(small.len(), 100);
-        let big = limit_output("y".repeat(7000), dir.path());
+        let body = format!("START{}END", "y".repeat(7000));
+        let big = limit_output(body.clone(), dir.path());
         assert!(big.contains("offloaded to"));
-        assert!(big.chars().count() < 2400);
+        assert!(big.starts_with("START") && big.ends_with("END"));
+        assert!(big.chars().count() < 4300);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        // Same output deduplicates via content-addressed OffloadStore.
+        let again = OffloadStore::new(dir.path()).offload(&body, crate::OFFLOAD_CHARS);
+        assert_eq!(again.text, big);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 

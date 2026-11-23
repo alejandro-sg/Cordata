@@ -1,14 +1,14 @@
 # One workspace for Cordata (harness RFC M1a): library crates under crates/, hosts and tools under apps/.
 #
-#   crates/  acp-core, cordata-guard, cordata-economizer, cordata-repomap, cordata-orchestrator,
+#   crates/  acp-core, cordata-guard, cordata-repomap, cordata-orchestrator,
 #            cordata-checkpoints, cordata-bus, cordata-view, harness-*, store-sqlite, sandbox-seatbelt
 #   apps/    cordata-run, acp-tui, cordata-app (Cordata.app, docs/app.md), cordata-doctor, cordata-floorplan,
 #            cordata-quota, cordata-theme
 [workspace]
 resolver = "3"
 members = [
-    "crates/acp-core", "crates/cordata-bus", "crates/cordata-checkpoints", "crates/cordata-economizer", "crates/cordata-guard",
-    "crates/cordata-orchestrator", "crates/cordata-repomap", "crates/cordata-view", "crates/harness-bench", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-tools", "crates/sandbox-seatbelt", "crates/store-sqlite",
+    "crates/acp-core", "crates/cordata-bus", "crates/cordata-checkpoints", "crates/cordata-guard",
+    "crates/cordata-orchestrator", "crates/cordata-repomap", "crates/cordata-view", "crates/harness-bench", "crates/harness-context", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-tools", "crates/sandbox-seatbelt", "crates/store-sqlite",
     "apps/acp-tui", "apps/cordata-app", "apps/cordata-doctor", "apps/cordata-floorplan", "apps/cordata-quota", "apps/cordata-run", "apps/cordata-theme",
 ]
 

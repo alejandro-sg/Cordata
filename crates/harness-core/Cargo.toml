@@ -9,7 +9,7 @@ publish = false
 
 # L2 kernel: no multi-thread runtime, no rusqlite, no tree-sitter, no model2vec-rs, no process spawning.
 [dependencies]
-cordata-economizer = { path = "../cordata-economizer", version = "0.5.0" }
+harness-context = { path = "../harness-context" }
 harness-protocol = { path = "../harness-protocol" }
 harness-sandbox = { path = "../harness-sandbox" }
 harness-security = { path = "../harness-security" }

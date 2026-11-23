@@ -8,11 +8,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use cordata_economizer::Profile;
-use cordata_economizer::cache_align::{self, PrefixTracker};
-use cordata_economizer::loopguard::{GuardDecision, LoopGuard, ToolCall};
-use cordata_economizer::microskills::{CommandOutcome, MicroSkills};
-use cordata_economizer::toolprune::ToolPruner;
+use harness_context::cache_align::{self, PrefixTracker};
+use harness_context::loopguard::{GuardDecision, LoopGuard, ToolCall};
+use harness_context::microskills::{CommandOutcome, MicroSkills};
+use harness_context::toolprune::ToolPruner;
+use harness_context::{ContextMetrics, OffloadStore, Profile};
 use futures::StreamExt;
 use harness_protocol::{Call, Msg};
 use harness_sandbox::{Confinement, Sandbox};
@@ -26,14 +26,14 @@ use tokio::sync::oneshot;
 
 use crate::brand::{default_system_prompt, project_instructions};
 use crate::compact::{
-    age_history, compact_history_if_needed, compact_tool_output, estimate_context_breakdown, window_limit_for,
+    age_history, compact_history_if_needed, estimate_context_breakdown, force_compact_history,
 };
 use crate::events::{AppEvent, Restored, SessionInfo, StopReason, ToolCallInfo, ToolCallPatch, ToolKind, ToolStatus};
 use crate::history;
 use crate::hooks::Hooks;
 use crate::permission::{self, ApprovalDecision, Verdict};
 use crate::provider::{Delta, Provider, ProviderError, ToolSpec};
-use crate::tool::{ProtocolToolKind, ToolCx, ToolRegistry, limit_output};
+use crate::tool::{ProtocolToolKind, ToolCx, ToolRegistry};
 
 /// Model round-trips per prompt before the turn is cut off.
 pub const MAX_ROUNDS: usize = 25;
@@ -245,6 +245,7 @@ struct Economizer {
     skills: MicroSkills,
     guard: LoopGuard,
     prefix: PrefixTracker,
+    metrics: ContextMetrics,
     /// Tools sent so far this session. It only grows, so the tool list (part of the cached prefix) changes rarely.
     active: BTreeSet<String>,
     /// The system prompt, fixed at the first prompt of the session.
@@ -265,6 +266,7 @@ impl Economizer {
             skills,
             guard: LoopGuard::default(),
             prefix: PrefixTracker::default(),
+            metrics: ContextMetrics::new(),
             active: BTreeSet::new(),
             system: None,
             commands: Vec::new(),
@@ -427,80 +429,101 @@ impl Agent<'_> {
         let specs = self.choose_tools(&prompt);
         let system = self.system_prompt(&prompt).to_owned();
         let tools_json = specs.iter().map(|s| format!("{}{}", s.name, s.schema)).collect::<String>();
-        self.economizer.prefix.observe(&system, &tools_json);
 
         // G4: age older tool results in history
         age_history(history, &self.economizer.profile);
 
-        // G5: estimate and emit context breakdown
-        let total_tools = self.tools.len();
-        let pruned_count = total_tools.saturating_sub(specs.len());
-        let breakdown = estimate_context_breakdown(&system, history, &specs, pruned_count);
-        let _ = events.send(AppEvent::Context(breakdown));
-
-        // G4: threshold compaction
-        let window_limit = window_limit_for(&self.economizer.profile);
-        if let Some((before, after, summary)) = compact_history_if_needed(history, window_limit) {
+        // G4 / T2: window-aware, pair-safe compaction at 0.8 * Provider::window()
+        let window_tokens = self.llm().window();
+        if let Some((before, after, summary)) = compact_history_if_needed(history, window_tokens) {
+            self.economizer.metrics.record_compaction();
             let _ = events.send(AppEvent::Compacted { before, after, summary });
         }
 
+        let total_tools = self.tools.len();
+        let pruned_count = total_tools.saturating_sub(specs.len());
+
         for _ in 0..MAX_ROUNDS {
-            let stream = match interruptible(self.llm().stream(&system, history.clone(), &specs), commands, events, &self.mode).await {
-                Ok(Ok(stream)) => stream,
-                Ok(Err(error)) => {
-                    if error.is_context_overflow() && history.len() > 4 {
-                        if let Some((before, after, summary)) = compact_history_if_needed(history, 1) {
-                            let _ = events.send(AppEvent::Compacted { before, after, summary });
-                            match interruptible(self.llm().stream(&system, history.clone(), &specs), commands, events, &self.mode).await {
-                                Ok(Ok(s)) => s,
-                                Ok(Err(err2)) => {
-                                    self.fail(history, events, err2.to_string());
-                                    return Ok(());
+            self.economizer.prefix.observe(&system, &tools_json);
+            self.economizer.metrics.record_prefix(&self.economizer.prefix);
+            let breakdown = estimate_context_breakdown(&system, history, &specs, pruned_count, self.economizer.metrics);
+            let _ = events.send(AppEvent::Context(breakdown));
+
+            let (mut text, mut calls, mut round_usage) = (String::new(), Vec::<Call>::new(), Vec::new());
+            for attempt in 0..2 {
+                enum StreamOutcome {
+                    Done,
+                    Overflow(ProviderError),
+                    Failed(ProviderError),
+                    Interrupted(Interrupt),
+                }
+                let outcome = match interruptible(self.llm().stream(&system, history.clone(), &specs), commands, events, &self.mode).await {
+                    Ok(Ok(mut stream)) => {
+                        let mut out = StreamOutcome::Done;
+                        loop {
+                            let item = match interruptible(stream.next(), commands, events, &self.mode).await {
+                                Ok(item) => item,
+                                Err(interrupt) => {
+                                    out = StreamOutcome::Interrupted(interrupt);
+                                    break;
                                 }
-                                Err(interrupt) => return self.interrupted(interrupt, history, String::new(), events),
+                            };
+                            match item {
+                                Some(Ok(Delta::Text(t))) => {
+                                    text.push_str(&t);
+                                    let _ = events.send(AppEvent::AgentText(t));
+                                }
+                                Some(Ok(Delta::Thought(t))) => {
+                                    let _ = events.send(AppEvent::AgentThought(t));
+                                }
+                                Some(Ok(Delta::Call(call))) => calls.push(call),
+                                Some(Ok(Delta::Usage(usage))) => {
+                                    round_usage.push(usage);
+                                    let _ = events.send(AppEvent::Usage(usage));
+                                }
+                                Some(Err(error)) => {
+                                    out = StreamOutcome::Failed(error);
+                                    break;
+                                }
+                                None => break,
                             }
-                        } else {
-                            self.fail(history, events, error.to_string());
-                            return Ok(());
                         }
-                    } else {
+                        out
+                    }
+                    Ok(Err(error)) if attempt == 0 && error.is_context_overflow() => StreamOutcome::Overflow(error),
+                    Ok(Err(error)) => StreamOutcome::Failed(error),
+                    Err(interrupt) => StreamOutcome::Interrupted(interrupt),
+                };
+                match outcome {
+                    StreamOutcome::Done => break,
+                    StreamOutcome::Overflow(error) => {
+                        if let Some((before, after, summary)) = force_compact_history(history) {
+                            self.economizer.metrics.record_compaction();
+                            let _ = events.send(AppEvent::Compacted { before, after, summary });
+                            continue;
+                        }
                         self.fail(history, events, error.to_string());
                         return Ok(());
                     }
-                }
-                Err(interrupt) => return self.interrupted(interrupt, history, String::new(), events),
-            };
-            let mut stream = stream;
-            let (mut text, mut calls) = (String::new(), Vec::<Call>::new());
-            loop {
-                let item = match interruptible(stream.next(), commands, events, &self.mode).await {
-                    Ok(item) => item,
-                    Err(interrupt) => return self.interrupted(interrupt, history, text, events),
-                };
-                match item {
-                    Some(Ok(Delta::Text(t))) => {
-                        text.push_str(&t);
-                        let _ = events.send(AppEvent::AgentText(t));
-                    }
-                    Some(Ok(Delta::Thought(t))) => {
-                        let _ = events.send(AppEvent::AgentThought(t));
-                    }
-                    Some(Ok(Delta::Call(call))) => calls.push(call),
-                    Some(Ok(Delta::Usage(usage))) => {
-                        let _ = events.send(AppEvent::Usage(usage));
-                    }
-                    Some(Err(error)) => {
+                    StreamOutcome::Failed(error) => {
                         if !text.is_empty() {
                             history.push(Msg::Assistant { text, calls: Vec::new() });
                         }
                         self.fail(history, events, error.to_string());
                         return Ok(());
                     }
-                    None => break,
+                    StreamOutcome::Interrupted(interrupt) => {
+                        return self.interrupted(interrupt, history, text, events);
+                    }
                 }
             }
-            // The reply is read; the stream borrows the model, and running the calls needs the agent.
-            drop(stream);
+            if !round_usage.is_empty() {
+                for usage in round_usage {
+                    self.economizer.metrics.record_usage(usage);
+                }
+                let breakdown = estimate_context_breakdown(&system, history, &specs, pruned_count, self.economizer.metrics);
+                let _ = events.send(AppEvent::Context(breakdown));
+            }
             if calls.is_empty() {
                 if !text.is_empty() {
                     history.push(Msg::Assistant { text, calls });
@@ -512,8 +535,7 @@ impl Agent<'_> {
             for (index, call) in calls.iter().enumerate() {
                 match self.run_call(call, commands, events).await {
                     Ok(output) => {
-                        let compact_out = compact_tool_output(&output, &self.economizer.profile, self.economizer.state_dir.as_deref(), self.env.brand);
-                        history.push(Msg::ToolResult { id: call.id.clone(), output: compact_out });
+                        history.push(Msg::ToolResult { id: call.id.clone(), output });
                     }
                     Err(interrupt) => {
                         // Every call the model made needs a result, or the next request is malformed.
@@ -536,7 +558,7 @@ impl Agent<'_> {
             spec: &'a ToolSpec,
             kind: ProtocolToolKind,
         }
-        impl cordata_economizer::toolprune::Named for NamedSpec<'_> {
+        impl harness_context::toolprune::Named for NamedSpec<'_> {
             fn tool_name(&self) -> &str {
                 &self.spec.name
             }
@@ -722,7 +744,11 @@ impl Agent<'_> {
             let cmd = call.args.get("cmd").and_then(|v| v.as_str()).unwrap_or_default().to_owned();
             self.economizer.commands.push(CommandOutcome { cmd, ok: status == ToolStatus::Completed });
         }
-        let mut output = limit_output(output, &self.offload);
+        let offloaded = OffloadStore::new(&self.offload).offload(&output, self.economizer.profile.output_chars);
+        if offloaded.path.is_some() {
+            self.economizer.metrics.record_offload();
+        }
+        let mut output = offloaded.text;
         // Lifecycle hooks ($c_8): post-tool interceptor inside the tool loop.
         match self.hooks.evaluate_post_tool_use(&call.name, &call.args, &output, status == ToolStatus::Completed) {
             HookDecision::Block { reason } => {
