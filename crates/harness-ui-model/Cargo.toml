@@ -9,3 +9,5 @@ publish = false
 
 [dependencies]
 harness-protocol = { path = "../harness-protocol" }
+serde.workspace = true
+serde_json.workspace = true

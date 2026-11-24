@@ -3840,6 +3840,8 @@ name = "harness-ui-model"
 version = "0.5.0"
 dependencies = [
  "harness-protocol",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

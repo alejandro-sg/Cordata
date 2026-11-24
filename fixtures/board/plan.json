@@ -1,0 +1,10 @@
+{
+  "plan_id": "plan-board-1",
+  "goal": "A synthetic two-lane run for the board tests (M8c)",
+  "steps": [
+    {"step_id": "s1", "name": "Define RunHandle", "description": "x", "file_scope": ["crates/a/"]},
+    {"step_id": "s2", "name": "Use RunHandle", "description": "x", "file_scope": ["crates/b/"], "depends_on": ["s1"], "lane": "core"},
+    {"step_id": "s3", "name": "Remote attach", "description": "x", "file_scope": ["apps/r/"], "lane": "remote"},
+    {"step_id": "s4", "name": "Docs", "description": "x", "file_scope": ["docs/"]}
+  ]
+}

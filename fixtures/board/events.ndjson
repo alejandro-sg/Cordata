@@ -1,0 +1,12 @@
+{"kind":"state","run_id":"r-board","ts":1700000000.0,"state":"execute"}
+{"kind":"step_dispatch","run_id":"r-board","ts":1700000010.0,"step_id":"s1","worker":"claude_code:sonnet","pool_id":"claude_code"}
+{"kind":"bus_messages","run_id":"r-board","ts":1700000011.0,"messages":[{"seq":1,"ts":1700000011.0,"from_step":"s1","from_worker":"orchestrator","topic":"run","kind":"brief","body":"Brief for s1: Define RunHandle\n\nTask\n  x"}]}
+{"kind":"step_result","run_id":"r-board","ts":1700000100.0,"step_id":"s1","worker":"claude_code:sonnet","status":"completed","cost_usd":0.05,"tokens_in":1000,"tokens_out":200}
+{"kind":"step_dispatch","run_id":"r-board","ts":1700000110.0,"step_id":"s2","worker":"claude_code:sonnet","pool_id":"claude_code"}
+{"kind":"step_dispatch","run_id":"r-board","ts":1700000115.0,"step_id":"s3","worker":"agy:gemini","pool_id":"agy"}
+{"kind":"bus_messages","run_id":"r-board","ts":1700000120.0,"messages":[{"seq":2,"ts":1700000118.0,"from_step":"s3","from_worker":"agy:gemini","topic":"api","kind":"question","body":"keep the old field name?","to":"s2"},{"seq":3,"ts":1700000119.0,"from_step":"s2","from_worker":"claude_code:sonnet","topic":"run","kind":"note","body":"[done] all good?\nmore text"}]}
+{"kind":"progress","run_id":"r-board","ts":1700000180.0,"step_id":"s2","n":40}
+{"kind":"needs_you","run_id":"r-board","ts":1700000200.0,"step_id":"s3","worker":"agy:gemini","question":"keep the old field name?","wait_s":600}
+{"kind":"step_dispatch","run_id":"r-board","ts":1700000210.0,"step_id":"s4","worker":"claude_code:haiku","pool_id":"claude_code"}
+{"kind":"bus_messages","run_id":"r-board","ts":1700000230.0,"messages":[{"seq":4,"ts":1700000229.0,"from_step":"s4","from_worker":"claude_code:haiku","topic":"run","kind":"worker_done","body":"[done] docs written"}]}
+{"kind":"step_result","run_id":"r-board","ts":1700000300.0,"step_id":"s4","worker":"claude_code:haiku","status":"failed","cost_usd":0.01,"tokens_in":300,"tokens_out":50,"error":"criterion c1 failed"}
