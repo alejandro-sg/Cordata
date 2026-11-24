@@ -124,11 +124,16 @@ pub fn attach(run_id: &str) -> i32 {
     }
 }
 
+/// Longest line a peer may send to `attach --json`.
+const ATTACH_MAX_LINE: usize = 64 * 1024;
+/// How long `attach --json` waits for the peer's `Hello` before refusing.
+const ATTACH_HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// `cordata attach RUN_ID --json`: live NDJSON push stream starting with `Hello`, reading optional `Hello` +
 /// `ControlCommand` NDJSON frames from stdin and forwarding them to the running run (harness RFC M7).
 pub async fn attach_json(run_id: &str) -> i32 {
     use harness_protocol::{ControlCommand, HandshakeError, Hello, PeerKind, RunEvent, decode_ndjson_line};
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::AsyncWriteExt;
 
     let environ = harness_security::env::vars();
     let home = crate::cli::cordata_home(&environ);
@@ -141,46 +146,49 @@ pub async fn attach_json(run_id: &str) -> i32 {
         return 1;
     }
 
-    let (handshake_err_tx, mut handshake_err_rx) = tokio::sync::oneshot::channel::<HandshakeError>();
-    let art_for_stdin = art_dir.clone();
-    let hello_for_stdin = local_hello.clone();
-    tokio::spawn(async move {
-        let mut stdin = BufReader::new(tokio::io::stdin());
-        let mut line = String::new();
-        match stdin.read_line(&mut line).await {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {
-                let peer = match Hello::from_ndjson_line(&line) {
-                    Ok(h) => h,
-                    Err(e) => {
-                        let _ = handshake_err_tx.send(e);
-                        return;
+    // The peer's lines come from a plain thread, not tokio's stdin: a blocking read there would hold the runtime open
+    // after the run stops (M7 review). Each line is capped; a longer one ends the peer's input.
+    let (lines_tx, mut lines_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    std::thread::spawn(move || {
+        use std::io::{BufRead as _, Read as _};
+        let stdin = std::io::stdin();
+        let mut lock = stdin.lock();
+        loop {
+            let mut buf = Vec::new();
+            match (&mut lock).take(ATTACH_MAX_LINE as u64 + 1).read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) if buf.len() > ATTACH_MAX_LINE => break,
+                Ok(_) => {
+                    if lines_tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
+                        break;
                     }
-                };
-                if let Err(e) = hello_for_stdin.negotiate(&peer) {
-                    let _ = handshake_err_tx.send(e);
-                    return;
                 }
             }
         }
-        loop {
-            line.clear();
-            match stdin.read_line(&mut line).await {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    match decode_ndjson_line::<ControlCommand>(trimmed) {
-                        Ok(cmd) => {
-                            let _ = crate::controls::send_command(&art_for_stdin, cmd);
-                        }
-                        Err(e) => {
-                            eprintln!("cordata-run attach: invalid control command: {e}");
-                        }
-                    }
+    });
+
+    // Hello first, both ways: nothing is streamed until the peer's Hello arrives and matches (harness RFC M7).
+    let peer = match tokio::time::timeout(ATTACH_HELLO_TIMEOUT, lines_rx.recv()).await {
+        Ok(Some(line)) => Hello::from_ndjson_line(&line),
+        Ok(None) => Err(HandshakeError::UnexpectedEof),
+        Err(_) => Err(HandshakeError::InvalidFrame(format!("no Hello within {}s", ATTACH_HELLO_TIMEOUT.as_secs()))),
+    };
+    if let Err(e) = peer.and_then(|p| local_hello.negotiate(&p)) {
+        eprintln!("handshake failed: {e}");
+        return 1;
+    }
+    let art_for_stdin = art_dir.clone();
+    tokio::spawn(async move {
+        while let Some(line) = lines_rx.recv().await {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            match decode_ndjson_line::<ControlCommand>(trimmed) {
+                Ok(cmd) => {
+                    let _ = crate::controls::send_command(&art_for_stdin, cmd);
                 }
+                Err(e) => eprintln!("cordata-run attach: invalid control command: {e}"),
             }
         }
     });
@@ -190,15 +198,7 @@ pub async fn attach_json(run_id: &str) -> i32 {
     let mut state = load_state();
     if state.is_none() && art_dir.exists() {
         for _ in 0..40 {
-            tokio::select! {
-                err = &mut handshake_err_rx => {
-                    if let Ok(e) = err {
-                        eprintln!("handshake failed: {e}");
-                    }
-                    return 1;
-                }
-                _ = tokio::time::sleep(Duration::from_millis(50)) => {}
-            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
             state = load_state();
             if state.is_some() {
                 break;
@@ -206,16 +206,6 @@ pub async fn attach_json(run_id: &str) -> i32 {
         }
     }
     if state.is_none() {
-        // Give a client with an incompatible Hello a moment to be noticed before reporting missing run.
-        tokio::select! {
-            err = &mut handshake_err_rx => {
-                if let Ok(e) = err {
-                    eprintln!("handshake failed: {e}");
-                    return 1;
-                }
-            }
-            _ = tokio::time::sleep(Duration::from_millis(20)) => {}
-        }
         eprintln!("no run {run_id}");
         return 2;
     }
@@ -223,10 +213,6 @@ pub async fn attach_json(run_id: &str) -> i32 {
     let mut pos = 0u64;
     let mut idle_after_stop = 0;
     loop {
-        if let Ok(e) = handshake_err_rx.try_recv() {
-            eprintln!("handshake failed: {e}");
-            return 1;
-        }
         let Some(cur_state) = load_state() else {
             eprintln!("no run {run_id}");
             return 2;
@@ -269,15 +255,7 @@ pub async fn attach_json(run_id: &str) -> i32 {
         } else {
             idle_after_stop = 0;
         }
-        tokio::select! {
-            err = &mut handshake_err_rx => {
-                if let Ok(e) = err {
-                    eprintln!("handshake failed: {e}");
-                }
-                return 1;
-            }
-            _ = tokio::time::sleep(Duration::from_millis(40)) => {}
-        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
     }
 }
 
