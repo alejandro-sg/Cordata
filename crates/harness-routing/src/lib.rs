@@ -31,7 +31,7 @@ pub enum Stage {
     Audit,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct RouterConfig {
     /// The strongest worker each stage may use, whatever escalation asks: a cost and blast-radius cap. A stage with
     /// no ceiling routes nothing: the person is asked (closed by default).
@@ -41,12 +41,6 @@ pub struct RouterConfig {
     /// Must be false: with no candidate the router asks the person. A config that sets it is refused.
     pub fail_open: bool,
     pub escalation: EscalationConfig,
-}
-
-impl Default for RouterConfig {
-    fn default() -> Self {
-        Self { ceilings: BTreeMap::new(), fallbacks: Vec::new(), fail_open: false, escalation: EscalationConfig::default() }
-    }
 }
 
 /// What the orchestrator reports about a step.
