@@ -142,8 +142,10 @@ A blocked agent sends a notification when the terminal is not in front of you (S
 `~/Library/Application Support/Cordata/detect.toml` — a file that does not parse is flagged in the strip and the
 built-in rules stay.
 
-One JSON line each way over `~/Library/Application Support/Cordata/cordata-app.sock` (owner-only; the window checks
-the connecting process's user, not just the file's mode). A prompt sent this way still asks before any edit or command,
+NDJSON over `~/Library/Application Support/Cordata/cordata-app.sock` (owner-only; the window checks the connecting
+process's user, not just the file's mode): each side sends a `harness-protocol` `Hello` first, and a peer with another
+`schema_version` is refused; then one typed `AppCommand` and one `AppResponse` (harness RFC M7). An untyped line from an
+older client is refused. A prompt sent this way still asks before any edit or command,
 and the chat sandbox cannot reach the socket. `CORDATA_APP_CONTROL=off` keeps the window from listening.
 
 ## Crates (`apps/cordata-app`, `apps/cordata-theme`, `crates/cordata-view`)

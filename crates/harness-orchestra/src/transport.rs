@@ -10,6 +10,21 @@ use futures::{SinkExt, StreamExt};
 use harness_protocol::{ControlCommand, Decision, Hello, Place, RunEvent, decode_ndjson_line, encode_ndjson_line};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
+/// Longest frame a peer may send; a longer line is an error, never an ever-growing buffer.
+pub const MAX_FRAME: usize = 1 << 20;
+/// How long a peer has to send its `Hello`.
+pub const HELLO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// One line of at most [`MAX_FRAME`] bytes; `Ok(0)` at end of stream.
+async fn read_capped_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>, line: &mut String) -> std::io::Result<usize> {
+    use tokio::io::AsyncReadExt as _;
+    let n = (&mut *reader).take(MAX_FRAME as u64 + 1).read_line(line).await?;
+    if n > MAX_FRAME {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("frame over {MAX_FRAME} bytes")));
+    }
+    Ok(n)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ControlRequest {
     /// `pause` | `cancel` | `say` | `interrupt` | `answer` | `permission`
@@ -160,9 +175,10 @@ impl Channel {
 
         let mut buf_reader = BufReader::new(reader);
         let mut first_line = String::new();
-        let n = buf_reader
-            .read_line(&mut first_line)
+        // A peer must send its Hello promptly and in one bounded line (M7 review: no unbounded buffer, no hang).
+        let n = tokio::time::timeout(HELLO_TIMEOUT, read_capped_line(&mut buf_reader, &mut first_line))
             .await
+            .map_err(|_| TransportError::Handshake(format!("no Hello within {}s", HELLO_TIMEOUT.as_secs())))?
             .map_err(|e| TransportError::Io(e.to_string()))?;
         if n == 0 {
             return Err(TransportError::Handshake("unexpected EOF waiting for Hello frame".into()));
@@ -178,7 +194,7 @@ impl Channel {
             let mut line = String::new();
             loop {
                 line.clear();
-                match reader.read_line(&mut line).await {
+                match read_capped_line(&mut reader, &mut line).await {
                     Ok(0) => return None,
                     Ok(_) => {
                         let trimmed = line.trim_end_matches(['\r', '\n']);
