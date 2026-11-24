@@ -1,0 +1,20 @@
+[package]
+name = "harness-learn"
+description = "L2 bounded learning gate of the Cordata harness: the SurfaceSpec validator, a replay gate with the base in the pool, a weekly cap, an adoption log and revert (harness RFC M10)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# No runtime: the host grades and schedules; this crate decides what may be adopted, keeps the log and changes the
+# files. Only L4 hosts may depend on it (scripts/check-layers.sh): learners use harness-learner.
+[dependencies]
+harness-learner = { path = "../harness-learner" }
+harness-security = { path = "../harness-security" }
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

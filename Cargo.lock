@@ -3673,6 +3673,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "harness-learn"
+version = "0.5.0"
+dependencies = [
+ "harness-learner",
+ "harness-security",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "harness-learner"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "harness-mcp"
 version = "0.5.0"
 dependencies = [
