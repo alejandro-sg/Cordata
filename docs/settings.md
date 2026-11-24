@@ -80,7 +80,7 @@ Each is capped at 20,000 characters. `/memory` lists what was found and `/init` 
 `expanded`); `/thinking` and `/tools` flip them for the session.
 
 ## Orchestrator (`cordata run`)
-<!-- covers: apps/cordata-run/src/config.rs @ d90cb26 -->
+<!-- covers: apps/cordata-run/src/config.rs, apps/cordata-quota/src/lib.rs @ d90cb26 -->
 
 | key | values | default | what |
 |---|---|---|---|

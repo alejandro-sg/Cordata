@@ -12,7 +12,7 @@ family reviews, and the planner checks the result against its own plan.
 ```
 
 ## Using it
-<!-- covers: apps/cordata-run/src/main.rs, apps/cordata-run/src/cli.rs, apps/cordata-run/src/receipt.rs @ d90cb26 -->
+<!-- covers: apps/cordata-run/src/main.rs, apps/cordata-run/src/cli.rs, apps/cordata-run/src/cli/resume.rs, apps/cordata-run/src/show.rs, apps/cordata-run/src/detach.rs, apps/cordata-run/src/receipt.rs, crates/worker-cli/src/claude.rs @ d90cb26 -->
 
 ```bash
 cordata run "Add retries to the HTTP client and test them" --cwd ~/proj --allow-direct
@@ -36,7 +36,9 @@ to `~/.cordata/orchestrator/<run_id>/steps/<step>-<attempt>.ndjson`; add `--atte
 `run --land review` finishes the run in `to_review` instead of `done`, with the work left in the project for you to read
 (the default, `--land all`, is the old behavior). `run --detach` prints the run id and starts the run in its own session (`setsid`), with console output in
 `~/.cordata/orchestrator/<run_id>/run.log`, so it survives the terminal that launched it. `caffeinate` keeps the Mac awake
-while it runs, `cordata attach <run_id>` follows the log until the run stops, and a macOS notification says when it
+while it runs, `cordata attach <run_id>` follows the log until the run stops (`attach <run_id> --json` instead streams the run's typed
+events, `events.ndjson`, scrubbed and capped at 16 MiB, as NDJSON after a `Hello` exchange: the peer's `Hello` is due
+within 10 s, and `ControlCommand` lines it writes to stdin go to the run's control file), and a macOS notification says when it
 finishes, needs you (`paused`, `usage_low`), is ready to review or stops. The notification names only the run id and
 state. `cordata resume` picks up a run whose process is gone. Keep Antigravity to attended runs: Google does not support
 unattended background use on consumer plans. `--session-id` ties a run
@@ -45,10 +47,10 @@ to the chat thread that started it (`/run` in the chat passes it).
 `cordata evolve [repomap|economizer|guard|custom] [--threshold N] [--dry-run] [--mutate CMD | --propose [TEXT]]` is a
 self-improvement cycle for Cordata's own subsystems: a candidate change is made in a copy-on-write sandbox and harvested
 only if it passes four gates (it compiles, the hermetic tests pass, the evaluator files are untouched, and a fitness
-score improves by at least the threshold).
+score improves by at least the threshold). The `economizer` target improves `harness-context`.
 
 `run` also takes `--workers claude_code,antigravity,ollama` (`ollama` is Ollama Cloud through Cordata's own engine and needs a key rather than a CLI), `--run-id ID`, `--max-usd N`, `--max-rounds N`, `--max-parallel N` (default 3),
-`--no-research`, `--no-harden`, `--no-tier2`, `--no-step-check`, `--no-screen`, `--no-conformance` and `--json`. With no installed worker, `run` and
+`--no-research`, `--no-harden`, `--no-tier2`, `--no-step-check`, `--no-screen`, `--no-conformance` and `--json`. With no installed worker, or no egress (no vault and no `--allow-direct`), `run` and
 `resume` exit 78 before doing anything. Ctrl+C stops the run where it is and records it `cancelled`. Every run has a control file, `~/.cordata/orchestrator/<run_id>/control.ndjson`: a line `{"cmd":"pause"}` pauses the run at its next safe point (never mid-call), and the window's Hold button writes exactly that. `cordata resume <run_id> --direction "…"` adds your words to the next unfinished step's task and notes it on the run; `--workers` picks who continues. `--redo-step <step_id>` runs a step again, even a completed one, with its worker and acceptance checks; an ended run goes back to `execute`, so later steps, hardening and the audit run again, and `--direction` then goes on that step (cancelled runs refuse). Every run writes
 `~/.cordata/orchestrator/<run_id>/plan.md` and `walkthrough.md`. Every run (and resume) also writes `receipt.json` there:
 criteria results, diffstat, cost, wall time and audit findings, and prints a one-line summary (not with `--json`). Its
@@ -81,15 +83,15 @@ half. Each request re-sends a longer conversation, hence the doubling. Claude Co
 (`--include-partial-messages`): Cordata prices every request as it streams, sub-agents' included, from Anthropic's list
 prices per model (a version the table does not name takes its family's dearest price, an unknown family the dearest of
 all; hour-long cache writes at 2x, the long-context tiers), and stops the CLI at the first update past the budget. Checked
-against a real Claude Code 2.1.317 call (`tests/fixtures/claude_haiku_5_5_partial_stream.jsonl`): the estimate came
+against a real Claude Code 2.1.317 call (`crates/worker-cli/tests/fixtures/claude_haiku_5_5_partial_stream.jsonl`): the estimate came
 within 1% of the reported cost. What a request can still add after the line is its input (known when it starts) and the
-output of one update. The prices are a table in `workers/claude.rs` (from 2026-11-03); a price rise Anthropic makes later
+output of one update. The prices are a table in `crates/worker-cli/src/claude.rs` (from 2026-11-03); a price rise Anthropic makes later
 would make the estimate low until it is updated. Antigravity and Ollama Cloud steps are metered by the hold alone.
 
 Other `orchestrator.*` settings are in [`settings.md`](settings.md).
 
 ## How a run goes
-<!-- covers: crates/cordata-orchestrator/src/machine.rs, crates/cordata-orchestrator/src/plan.rs @ d90cb26 -->
+<!-- covers: crates/harness-orchestra/src/kernel.rs, crates/harness-orchestra/src/plan.rs, crates/harness-orchestra/src/executor, crates/pipeline-coding/src @ d90cb26 -->
 
 1. **Research** (on by default). The planner, read-only, writes a brief of findings with evidence (`path:line` plus a
    quote). A deterministic check, no model, verifies each file reference; unverifiable findings are dropped, and the
@@ -99,7 +101,7 @@ Other `orchestrator.*` settings are in [`settings.md`](settings.md).
    directory), a `complexity` and `depends_on`. A plan with an unknown dependency,
    a cycle, or no step grounded in a finding is refused.
 3. **Execute.** Steps whose dependencies are done and whose write scopes are disjoint run together in copy-on-write
-   sandboxes; a rollback restores only that step's scope. Before a step's output is harvested, the project's copy of every file the step touched is compared with what the sandbox was cloned from; if the project changed any of them meanwhile, nothing is written and those files are reported as conflicts. A step that defeats every attempt is retried with the strongest
+   sandboxes (`crates/isolation-cow`); a rollback restores only that step's scope. Before a step's output is harvested, the project's copy of every file the step touched is compared with what the sandbox was cloned from; if the project changed any of them meanwhile, nothing is written and those files are reported as conflicts. A step that defeats every attempt is retried with the strongest
    worker before the run replans. Before a replan or a failure restores the project, the discarded work is saved as
    `discarded-NNN.patch` beside the plan.
 4. **Harden.** A worker from another model family runs the acceptance commands and fixes real failures inside the scope.
@@ -125,7 +127,7 @@ rolled back, a handoff packet (step, checkpoint, partial diff, failed attempts, 
 untrusted data) is saved, and the same step continues on another pool.
 
 ## Dispatch
-<!-- covers: crates/cordata-orchestrator/src/dispatch.rs, crates/cordata-orchestrator/src/bandit.rs @ d90cb26 -->
+<!-- covers: crates/cordata-orchestrator/src/dispatch.rs, crates/cordata-orchestrator/src/bandit.rs, crates/harness-orchestra/src/roster.rs @ d90cb26 -->
 
 Hard gates come first and are never learned: the role, the CLI being installed, the pool being under its hard line, and
 the reviewer coming from a family that wrote none of the change. Then the order: the cheapest competent worker per role.
@@ -158,9 +160,9 @@ left.
   criterion; prefer `command` or `file_exists` criteria for such suites.
 
 ## The run bus (workers talking to each other)
-<!-- covers: crates/cordata-bus @ d90cb26 -->
+<!-- covers: crates/peer-bus @ d90cb26 -->
 
-Parallel steps coordinate through one message bus per run (`crates/cordata-bus`), modelled on herdr's socket API
+Parallel steps coordinate through one message bus per run (`crates/peer-bus`, binary `cordata-bus`), modelled on herdr's socket API
 but built for untrusted workers:
 
 - The orchestrator owns a unix socket at `~/.cordata/bus/<random>/bus.sock` for the life of the run (no daemon). The
@@ -168,7 +170,8 @@ but built for untrusted workers:
   socket, so it cannot replace that socket, bind a fake one, or reach another run's.
 - Each Claude Code step gets a 256-bit token in its environment (`CORDATA_BUS_TOKEN`, never argv) and
   `--mcp-config` naming `cordata-bus mcp`. `--strict-mcp-config` keeps every other MCP server out. The bus serves a
-  token only to the worker process it was issued to, or one of that process's descendants. It stamps the sender itself.
+  token only to the worker process it was issued to, or one of that process's descendants (checked with `LOCAL_PEERPID`
+  on macOS, `SO_PEERCRED` on Linux). It stamps the sender itself.
 - Tools: `read` (long-poll up to 30 s), `post` (note/question/answer/finding/blocked/worker_done, ≤4 KiB, scrubbed, 20/min), `status`,
   `peers`, `claim`/`release`. Claims are advisory and only allowed inside the step's own scope.
   Plan and audit steps may only read and set status.
@@ -199,12 +202,21 @@ and only the orchestrator takes them (`Bus::take_return`, once each).
   worker's account, not proof. The step is still judged by its checks and the audit.
 
 ## Code
-<!-- covers: crates/cordata-orchestrator, apps/cordata-run @ d90cb26 -->
+<!-- covers: crates/cordata-orchestrator, crates/harness-orchestra, crates/pipeline-coding, crates/worker-cli, crates/worker-native, crates/isolation-cow, crates/harness-checkpoints, apps/cordata-run, apps/cordata-quota, crates/store-sqlite @ d90cb26 -->
 
-`crates/cordata-orchestrator`: `machine.rs` (the durable state machine in `state.db`), `research.rs`, `plan.rs`,
-`executor.rs`, `audit.rs`, `handoff.rs`, `dispatch.rs` and `bandit.rs`, `synthesizer.rs`, `scope.rs`, `checkpoints.rs`,
-and `workers/` (one streaming contract, adapters for `claude` and `agy`, the Seatbelt profile and the vault gate; the profile's denials and composition are `crates/sandbox-seatbelt`, shared with the chat engine). The `ollama` worker is `apps/cordata-run/src/native_worker.rs`: it drives `acp-core` and answers the engine's approvals for the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
-`apps/cordata-run` is the command (`detach.rs`: the detached run's log, `caffeinate`, notification and `attach`); `cordata-ledger` holds the quota pools and run records.
+`crates/harness-orchestra` (L2): `kernel.rs` (the durable state machine), `plan.rs`, `executor/`, `handoff.rs`,
+`tape.rs`, `scope.rs`, `recovery.rs`, `epoch.rs` and `ensure.rs`. `crates/pipeline-coding` (L3): `phases.rs` (the
+coding phases), `research.rs` and `audit.rs`. `crates/cordata-orchestrator`: `dispatch.rs` and `bandit.rs`,
+`knowledge.rs`, `synthesizer.rs`, and re-exports of the above. `crates/worker-cli`: `cli.rs` (one streaming contract),
+`claude.rs`, `agy.rs`, `scope.rs` (the Seatbelt write scope) and `vault.rs` (the vault gate); the profile's denials and
+composition are `crates/sandbox-seatbelt`, shared with the chat engine. `crates/isolation-cow` holds the clonefile
+waves and `crates/harness-checkpoints` the checkpoint store. The `ollama` worker is `crates/worker-native`
+(`apps/cordata-run/src/native_worker.rs` re-exports it): it drives `harness-core` and answers the engine's approvals for
+the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
+`apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `show.rs` (show, export, evolve), `direction.rs`,
+`display.rs` (`events.ndjson`) and `detach.rs` (the detached run's log, `caffeinate`, the notification, `attach` and
+`attach --json`). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and
+handoffs, and `apps/cordata-evolve` the self-improvement cycle.
 
 ## What a project teaches
 

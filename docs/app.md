@@ -149,14 +149,15 @@ older client is refused. A prompt sent this way still asks before any edit or co
 and the chat sandbox cannot reach the socket. `CORDATA_APP_CONTROL=off` keeps the window from listening.
 
 ## Crates (`apps/cordata-app`, `apps/cordata-theme`, `crates/cordata-view`)
-<!-- covers: Cargo.toml @ d90cb26 -->
+<!-- covers: apps/cordata-app/src, apps/cordata-theme, crates/cordata-view/src @ d90cb26 -->
 
 - `cordata-view`: the state the terminal and the app share: the reducer (`App::on_event`), slash commands, input, menus,
-  the settings schema and editor, run board, the field, run feed and menu bar models, and the secret-masking table (`redact.rs`, tested against
+  the settings schema and editor, run board, the field, run feed and menu bar models, and the secret masking (`redact.rs`, re-exporting `harness_security::redact`, tested against
   `proto/fixtures/redact_cases.json`).
 - `cordata-theme`: colour roles with WCAG contrast tests; the terminal's palette reads it.
 - `cordata-app`: the window: `session.rs` (acp-core on a tokio runtime → the reducer → effects), `workspace.rs` and its
-  modules (`field.rs`, `menubar.rs`, ...), `transcript.rs`, `platform.rs`, `tray.rs` (the native status item).
+  modules (`field.rs`, `menubar.rs`, ...), `transcript.rs`, `platform.rs`, `tray.rs` (the native status item), `control.rs` (the typed `harness-protocol` NDJSON control
+  socket behind `cordata-app status|ls|do`).
 
 The UI thread only draws; the agent's events reach it over channels a task drains.
 
