@@ -18,6 +18,7 @@
 //! * [`executor`]    Generic DAG/wave `StepExecutor`, `Config`, `ExecResult`, `PeerBus`.
 //! * [`kernel`]      Generic durable `Kernel` state-machine runner and `PhasePipeline` trait.
 
+pub mod brief;
 pub mod checkpoints;
 pub mod ensure;
 pub mod epoch;

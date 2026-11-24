@@ -25,13 +25,15 @@ fn tools() -> Value {
                 "topic": {"type": "string", "description": "run (everyone), step/<id> (one step), or a subject like api, db, tests"},
                 "kind": {"type": "string", "enum": KINDS},
                 "body": {"type": "string", "maxLength": crate::MAX_BODY},
-                "reply_to": {"type": "integer", "description": "seq of the question this answers"}
+                "reply_to": {"type": "integer", "description": "seq of the question this answers"},
+                "to": {"type": "string", "description": "question or answer only: the step id it is for (a filter on reads; it wakes nobody)"}
             }}
         },
         {
             "name": "read",
             "description": "Messages from the other workers since `since` (start at 0, then pass the returned `next`). Set wait_ms to wait for an answer.",
             "inputSchema": {"type": "object", "properties": {
+                "to_me": {"type": "boolean", "description": "only questions and answers addressed to your step"},
                 "since": {"type": "integer", "minimum": 0},
                 "topics": {"type": "array", "items": {"type": "string"}},
                 "wait_ms": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_MS}

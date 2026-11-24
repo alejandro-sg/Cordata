@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 harness-orchestra = { path = "../harness-orchestra" }
+harness-protocol = { path = "../harness-protocol" }
 harness-sandbox = { path = "../harness-sandbox" }
 harness-security = { path = "../harness-security" }
 libc.workspace = true

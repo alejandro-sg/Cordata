@@ -12,6 +12,11 @@ use crate::quota::{Allowance, EnvelopeState, Headroom};
 use crate::roster::Runnable;
 use crate::scope;
 use crate::types::Role;
+
+/// M8c: the most often a `progress` event is recorded for one step.
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+/// M8c: how often the bus is reported to the record while a worker runs.
+const BUS_FLUSH_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 use crate::worker::{EventSink, GAVE_UP, TaskPacket, WorkerResult};
 
 use super::{Parked, StepCtx, StepExecutor, diff_paths, min_opt, step_prompt, unix_now, usage_low_note};
@@ -225,6 +230,13 @@ impl<'a> StepExecutor<'a> {
                     "handoff": ctx.packet.as_ref().map(|p| p.handoff_id.clone())
                 }),
             );
+            // M8c: the board's brief, built from plan fields only, once per step.
+            if attempt == 1
+                && let Some(bus) = &self.cfg.bus
+            {
+                let criteria = self.plan.lock().unwrap().acceptance_criteria.clone();
+                bus.post_system(&step.step_id, "orchestrator", "run", "brief", &crate::brief::brief(&step, "execute", false, &criteria));
+            }
             let attempt_num = attempt as usize;
             self.notify(&ObserveEvent::TaskPrompt {
                 run_id: &self.run_id,
@@ -239,7 +251,11 @@ impl<'a> StepExecutor<'a> {
             let step_id_for_sink = step.step_id.clone();
             let listener_for_sink = self.cfg.on_event.clone();
             let run_id_for_sink = self.run_id.clone();
+            // M8c: worker output is live only; count it so a durable `progress` tick can say the worker is alive.
+            let produced = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let produced_for_sink = produced.clone();
             let sink: EventSink = Arc::new(move |event| {
+                produced_for_sink.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 observer_for_sink.on(&ObserveEvent::WorkerEvent {
                     run_id: &run_id_for_sink,
                     step_id: &step_id_for_sink,
@@ -271,6 +287,8 @@ impl<'a> StepExecutor<'a> {
             let mut poll_interval = tokio::time::interval(std::time::Duration::from_millis(200));
             let mut result;
             let mut asked: Option<String> = None;
+            // M8c: a durable sign of life at most once a minute while output flows, and the bus reported every 30 s.
+            let (mut ticked, mut ticked_n, mut flushed) = (std::time::Instant::now(), 0u64, std::time::Instant::now());
             loop {
                 tokio::select! {
                     res = &mut worker_run => {
@@ -278,10 +296,20 @@ impl<'a> StepExecutor<'a> {
                         break;
                     }
                     _ = poll_interval.tick() => {
+                        let n = produced.load(std::sync::atomic::Ordering::Relaxed);
+                        if n > ticked_n && ticked.elapsed() >= PROGRESS_EVERY {
+                            self.emit(harness_protocol::RunEventKind::Progress, json!({"step_id": step_id_ref, "n": n}));
+                            (ticked, ticked_n) = (std::time::Instant::now(), n);
+                        }
+                        if flushed.elapsed() >= BUS_FLUSH_EVERY {
+                            self.report_bus();
+                            flushed = std::time::Instant::now();
+                        }
                         if asked.is_none()
                             && let Some(bus) = &self.cfg.bus
                             && let Some(body) = bus.take_return(&step_id_ref, "blocked")
                         {
+                            self.report_bus();
                             asked = Some(body);
                             let _ = worker_ref.cancel(&task_id_ref).await;
                         }
@@ -392,6 +420,8 @@ impl<'a> StepExecutor<'a> {
                 });
                 self.emit(harness_protocol::RunEventKind::WorkerDone, json!({"step_id": step.step_id, "worker": candidate.key(), "evidence": done_body, "verified": false}));
             }
+            // M8c: what the step said before it stopped reaches the record now, not at the end of the wave.
+            self.report_bus();
             let refused = result.status == "failed" && result.error_message.as_deref().is_some_and(|e| e.starts_with(GAVE_UP));
             if (asked.is_some() || refused) && self.cfg.blocked_wait_s <= 0.0 {
                 if let Some(q) = &asked {

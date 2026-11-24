@@ -70,6 +70,10 @@ pub struct RunConfig {
     pub review_plan: bool,
     #[serde(default = "d_blocked_wait")]
     pub blocked_wait_s: f64,
+    /// M8c: a running step with no sign of life (step event, usage, bus post or status, progress tick) this long is
+    /// shown as stalled (`Silent`) on the board. Tune it from the trial log, never inside a gate.
+    #[serde(default = "d_quiet_after")]
+    pub quiet_after_s: f64,
 }
 
 impl Default for RunConfig {
@@ -96,11 +100,16 @@ impl Default for RunConfig {
             keep_for_review: true,
             review_plan: false,
             blocked_wait_s: 600.0,
+            quiet_after_s: 600.0,
         }
     }
 }
 
 fn d_blocked_wait() -> f64 {
+    600.0
+}
+
+fn d_quiet_after() -> f64 {
     600.0
 }
 fn d_land() -> String {

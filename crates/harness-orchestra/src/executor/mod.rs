@@ -106,6 +106,8 @@ pub trait PeerBus: Send + Sync {
     fn digest(&self, max_chars: usize) -> Option<String>;
     fn take_return(&self, step_id: &str, kind: &str) -> Option<String>;
     fn post_system(&self, step_id: &str, worker_key: &str, from: &str, kind: &str, body: &str);
+    /// The run's step ids, the only ones a post's `to` may name (M8c). A bus that never hears them accepts no `to`.
+    fn set_steps(&self, _steps: &[String]) {}
 }
 
 pub type Rerank = Box<dyn Fn(&Step, &[Runnable]) -> Vec<Runnable> + Send + Sync>;
@@ -519,6 +521,9 @@ impl<'a> StepExecutor<'a> {
 
     pub async fn run(&self) -> ExecResult {
         self.out(|o| *o = ExecResult { status: "completed".into(), benched: self.cfg.benched.clone(), ..Default::default() });
+        if let Some(bus) = &self.cfg.bus {
+            bus.set_steps(&self.plan.lock().unwrap().steps.iter().map(|s| s.step_id.clone()).collect::<Vec<_>>());
+        }
         if self.plan.lock().unwrap().steps.iter().any(|s| !s.depends_on.is_empty()) {
             self.run_waves().await;
         } else {

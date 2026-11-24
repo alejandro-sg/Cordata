@@ -1,0 +1,14 @@
+Brief for s2: Add RunHandle to the transport
+
+Task
+  Add a RunHandle that owns the socket and the Hello exchange.
+  Keep the NDJSON framing as it is.
+  Observable when done: attach --json streams events after one Hello.
+
+Guardrails
+  Role: execute (may edit its scope)
+  File scope: crates/harness-orchestra/src/transport.rs, apps/cordata-run/tests/
+
+Definition of Done
+  - c1: `cargo test -p cordata-run --test transport_parity` exits 0
+  - c2: `scripts/check-layers.sh` exits 0

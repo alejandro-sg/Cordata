@@ -6103,6 +6103,7 @@ name = "peer-bus"
 version = "0.5.0"
 dependencies = [
  "harness-orchestra",
+ "harness-protocol",
  "harness-sandbox",
  "harness-security",
  "libc",

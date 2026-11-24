@@ -84,6 +84,8 @@ pub enum RunEventKind {
     ShareSpent,
     BusMessages,
     BusUnavailable,
+    /// A sign of life while a worker produces output: `{step_id, n}`, counts only, at most once a minute (M8c).
+    Progress,
 }
 
 impl RunEventKind {
@@ -113,6 +115,7 @@ impl RunEventKind {
             Self::ShareSpent => "share_spent",
             Self::BusMessages => "bus_messages",
             Self::BusUnavailable => "bus_unavailable",
+            Self::Progress => "progress",
         }
     }
 

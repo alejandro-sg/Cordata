@@ -36,7 +36,8 @@ use tokio::task::JoinHandle;
 
 pub const ENV_SOCKET: &str = "CORDATA_BUS_SOCKET";
 pub const ENV_TOKEN: &str = "CORDATA_BUS_TOKEN";
-/// What a message may be.
+/// What a worker may post: every [`harness_protocol::PostKind`] but `brief`, which only the orchestrator posts
+/// ([`Bus::post_system`]).
 pub const KINDS: [&str; 6] = ["note", "question", "answer", "finding", "blocked", "worker_done"];
 /// The two kinds that go one way, to the orchestrator and the person: no peer reads them (`collect`, `digest`), and
 /// only `Bus::take_return` hands them on, once each.
@@ -67,6 +68,9 @@ pub struct Message {
     pub body: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<u64>,
+    /// The one step a `question` or `answer` is for: a filter on reads, never a doorbell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 /// The process a grant is bound to, filled in once the worker is spawned.
@@ -137,6 +141,8 @@ struct State {
     leases: BTreeMap<String, (String, f64)>,
     /// Return messages (`RETURN_KINDS`) already handed to the orchestrator.
     taken: std::collections::HashSet<u64>,
+    /// The run's step ids, for checking `to`. `None` until the orchestrator sets them: then no `to` is accepted.
+    steps: Option<std::collections::BTreeSet<String>>,
 }
 
 
@@ -288,8 +294,17 @@ impl Bus {
         self.inner.state.lock().unwrap().messages.clone()
     }
 
-    /// A message from the orchestrator (e.g. reporting what a worker without a direct bus connection completed).
+    /// The run's steps, the only ids a `to` may name.
+    pub fn set_steps<S: AsRef<str>>(&self, steps: &[S]) {
+        self.inner.state.lock().unwrap().steps = Some(steps.iter().map(|s| s.as_ref().to_owned()).collect());
+    }
+
+    /// A message from the orchestrator: a step's `brief`, or what a worker without a direct bus connection completed.
+    /// The only way a `brief` is posted. An unknown kind or a bad topic posts nothing.
     pub fn post_system(&self, from_step: &str, from_worker: &str, topic: &str, kind: &str, body: &str) -> Option<u64> {
+        if harness_protocol::PostKind::parse(kind).is_none() || !valid_topic(topic) {
+            return None;
+        }
         let body = clean(body);
         if body.trim().is_empty() {
             return None;
@@ -308,6 +323,7 @@ impl Bus {
             kind: kind.into(),
             body,
             reply_to: None,
+            to: None,
         };
         st.bytes += message.body.len();
         st.messages.push(message.clone());
@@ -387,6 +403,10 @@ impl harness_orchestra::executor::PeerBus for Bus {
 
     fn post_system(&self, step_id: &str, worker_key: &str, from: &str, kind: &str, body: &str) {
         Bus::post_system(self, step_id, worker_key, from, kind, body);
+    }
+
+    fn set_steps(&self, steps: &[String]) {
+        Bus::set_steps(self, steps);
     }
 }
 
@@ -474,15 +494,30 @@ async fn handle(inner: &Arc<Inner>, caller: Option<u32>, request: &Value) -> Val
             if !valid_topic(&topic) {
                 return fail("topic: 1-64 of a-z 0-9 . _ / - (e.g. run, step/s2, api)");
             }
-            if !KINDS.contains(&kind.as_str()) {
-                return fail("kind: note, question, answer, finding, blocked or worker_done");
+            match harness_protocol::PostKind::parse(&kind) {
+                Some(k) if k.worker_may_post() => {}
+                Some(_) => return fail("brief: only the orchestrator posts a step's brief"),
+                None => return fail("kind: note, question, answer, finding, blocked or worker_done"),
             }
             let body = clean(&text("body"));
             if body.trim().is_empty() {
                 return fail("empty body");
             }
+            let to = match request.get("to") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(to)) => Some(to.clone()),
+                Some(_) => return fail("to: a step id"),
+            };
             let message = {
                 let mut st = inner.state.lock().unwrap();
+                if let Some(to) = &to {
+                    if !harness_protocol::PostKind::parse(&kind).is_some_and(harness_protocol::PostKind::may_address) {
+                        return fail("to: only a question or an answer names the step it is for");
+                    }
+                    if !st.steps.as_ref().is_some_and(|steps| steps.contains(to)) {
+                        return fail("to: not a step of this run");
+                    }
+                }
                 if st.messages.len() >= RUN_MESSAGES || st.bytes + body.len() > RUN_BYTES {
                     return fail("this run's bus is full");
                 }
@@ -508,6 +543,7 @@ async fn handle(inner: &Arc<Inner>, caller: Option<u32>, request: &Value) -> Val
                     kind,
                     body,
                     reply_to: request.get("reply_to").and_then(Value::as_u64),
+                    to,
                 };
                 st.bytes += message.body.len();
                 st.messages.push(message.clone());
@@ -525,7 +561,8 @@ async fn handle(inner: &Arc<Inner>, caller: Option<u32>, request: &Value) -> Val
                 let posted = inner.posted.notified();
                 tokio::pin!(posted);
                 posted.as_mut().enable();
-                let (batch, last) = collect(inner, &step, since, &topics);
+                let to_me = request.get("to_me").and_then(Value::as_bool).unwrap_or(false);
+                let (batch, last) = collect(inner, &step, since, &topics, to_me);
                 let left = deadline.saturating_duration_since(Instant::now());
                 if !batch.is_empty() || left.is_zero() {
                     return json!({"ok": true, "messages": batch, "next": last});
@@ -573,14 +610,15 @@ async fn handle(inner: &Arc<Inner>, caller: Option<u32>, request: &Value) -> Val
 }
 
 /// Messages after `since` from other steps (on `topics`, when given), within the read caps; and the last seq seen.
-fn collect(inner: &Inner, step: &str, since: u64, topics: &[String]) -> (Vec<Message>, u64) {
+fn collect(inner: &Inner, step: &str, since: u64, topics: &[String], to_me: bool) -> (Vec<Message>, u64) {
     let st = inner.state.lock().unwrap();
     let mut out = Vec::new();
     let mut chars = 0;
     let mut last = since;
     for m in st.messages.iter().filter(|m| m.seq > since) {
         last = last.max(m.seq);
-        if RETURN_KINDS.contains(&m.kind.as_str()) || m.from_step == step || (!topics.is_empty() && !topics.iter().any(|t| m.topic == *t || m.topic.starts_with(&format!("{t}/")))) {
+        let not_for_me = to_me && m.to.as_deref() != Some(step);
+        if not_for_me || RETURN_KINDS.contains(&m.kind.as_str()) || m.from_step == step || (!topics.is_empty() && !topics.iter().any(|t| m.topic == *t || m.topic.starts_with(&format!("{t}/")))) {
             continue;
         }
         if out.len() >= READ_LIMIT || chars + m.body.len() > READ_CHARS {
@@ -615,9 +653,9 @@ mod tests {
             bus.post_system("s1", "w1", "run", "worker_done", "tests pass: 12/12");
             bus.post_system("s2", "w2", "run", "finding", "api is /v1");
             // a peer reads the finding and nothing of the return
-            let (seen, _) = collect(&bus.inner, "s2", 0, &[]);
+            let (seen, _) = collect(&bus.inner, "s2", 0, &[], false);
             assert!(seen.is_empty(), "s2 never sees s1's return: {seen:?}");
-            let (seen, _) = collect(&bus.inner, "s1", 0, &[]);
+            let (seen, _) = collect(&bus.inner, "s1", 0, &[], false);
             assert_eq!(seen.iter().map(|m| m.kind.as_str()).collect::<Vec<_>>(), ["finding"]);
             assert_eq!(bus.digest(4000).unwrap(), "[finding from s2 on run] api is /v1");
             // the orchestrator takes each once, by step and kind
