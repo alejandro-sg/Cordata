@@ -70,6 +70,8 @@ pub struct BwrapSpec {
 impl BwrapSpec {
     /// Constructs a [`BwrapSpec`] from a [`harness_sandbox::Confinement`], command `argv`, working directory,
     /// allowlisted environment, and optional home / state paths.
+    /// Hidden in every launch: the Cordata state folder, and systemd's credentials directory when this host has one, so
+    /// no worker reads a credential pushed to the proxy or another unit, whatever uid it runs as (R0b review).
     pub fn from_confinement(
         project: impl Into<PathBuf>,
         write_roots: Vec<PathBuf>,
@@ -83,7 +85,7 @@ impl BwrapSpec {
             write_roots,
             cwd: cwd.into(),
             home: None,
-            hide_dirs: vec![PathBuf::from(CORDATA_STATE_DIR)],
+            hide_dirs: default_hidden(),
             ro_binds: Vec::new(),
             unshare_net,
             socket_mounts: Vec::new(),
@@ -249,4 +251,17 @@ mod tests {
         assert!(argv.contains(&"--unshare-net".to_owned()));
         assert!(argv.contains(&"--clearenv".to_owned()));
     }
+}
+
+/// systemd's per-unit credentials (`LoadCredential=`, `systemd-creds`): never visible inside a worker.
+pub const CREDENTIALS_DIR: &str = "/run/credentials";
+
+/// [`BwrapSpec::from_confinement`]'s hidden folders: a tmpfs needs an existing mount point under the read-only root, so
+/// the credentials directory is hidden only where it exists.
+fn default_hidden() -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from(CORDATA_STATE_DIR)];
+    if std::path::Path::new(CREDENTIALS_DIR).is_dir() {
+        dirs.push(PathBuf::from(CREDENTIALS_DIR));
+    }
+    dirs
 }

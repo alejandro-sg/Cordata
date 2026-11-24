@@ -94,6 +94,9 @@ pub struct LinuxSandboxConfig {
     pub netns_bridge: Option<NetnsBridgeConfig>,
     /// Optional seccomp policy override (defaults to `SeccompPolicy::strict(arch)`).
     pub seccomp: Option<SeccompPolicy>,
+    /// The egress proxy's uid (`cordata-egress`): a worker never runs as it, since that uid holds the pushed
+    /// credentials (R-03, R-09; R0b review).
+    pub proxy_uid: Option<u32>,
 }
 
 impl Default for LinuxSandboxConfig {
@@ -104,6 +107,7 @@ impl Default for LinuxSandboxConfig {
             required_uid: None,
             netns_bridge: None,
             seccomp: None,
+            proxy_uid: None,
         }
     }
 }
@@ -143,7 +147,7 @@ impl LinuxSandbox {
         }
 
         // Stage 2: uid
-        match check_uid(self.config.required_uid) {
+        match check_uid(self.config.required_uid).and_then(|detail| not_the_proxy(detail, self.config.required_uid, self.config.proxy_uid)) {
             Ok(detail) => report.push(LauncherStage::Uid, StageOutcome::Applied { detail }),
             Err(reason) => {
                 report.push(LauncherStage::Uid, StageOutcome::Failed { reason: reason.clone() });
@@ -318,6 +322,17 @@ fn check_uid(required_uid: Option<u32>) -> Result<String, String> {
 #[cfg(not(target_os = "linux"))]
 fn check_uid(_required_uid: Option<u32>) -> Result<String, String> {
     Err("sandbox-linux requires Linux".into())
+}
+
+/// Refuses a launch as the egress proxy's uid: configured that way, or running that way.
+fn not_the_proxy(detail: String, required_uid: Option<u32>, proxy_uid: Option<u32>) -> Result<String, String> {
+    let Some(proxy) = proxy_uid else { return Ok(detail) };
+    // SAFETY: geteuid has no preconditions.
+    let euid = unsafe { libc::geteuid() };
+    if required_uid == Some(proxy) || euid == proxy {
+        return Err(format!("a worker never runs as the egress proxy's uid {proxy}: it holds the pushed credentials"));
+    }
+    Ok(detail)
 }
 
 #[cfg(target_os = "linux")]
@@ -634,5 +649,24 @@ mod network_without_bridge {
         let confinement = Confinement { project: dir.path().to_path_buf(), write_roots: vec![], network: true, timeout: Duration::from_secs(5) };
         let refused = sandbox.run(ExecPlan::new(dir.path(), ["/usr/bin/curl", "https://example.com"]), &confinement).await;
         assert!(matches!(refused, Err(SandboxError::Unavailable(why)) if why.contains("egress bridge")));
+    }
+}
+
+#[cfg(test)]
+mod proxy_identity {
+    use super::*;
+
+    /// R0b review: a worker never runs as the egress proxy's uid, configured or actual, and never sees /run/credentials.
+    #[test]
+    fn the_proxy_uid_is_refused_and_credentials_are_hidden() {
+        assert!(not_the_proxy("ok".into(), Some(990), Some(990)).is_err(), "configured as the proxy");
+        // SAFETY: geteuid has no preconditions.
+        let me = unsafe { libc::geteuid() };
+        assert!(not_the_proxy("ok".into(), Some(1000), Some(me)).is_err(), "running as the proxy");
+        assert_eq!(not_the_proxy("ok".into(), Some(me), Some(me.wrapping_add(1))), Ok("ok".to_owned()));
+        assert_eq!(not_the_proxy("ok".into(), Some(me), None), Ok("ok".to_owned()));
+        let spec = bwrap::BwrapSpec::from_confinement("/p", vec![], "/p", true, Default::default(), vec!["true".into()]);
+        let hidden = spec.hide_dirs.iter().any(|d| d == std::path::Path::new(bwrap::CREDENTIALS_DIR));
+        assert_eq!(hidden, std::path::Path::new(bwrap::CREDENTIALS_DIR).is_dir(), "hidden wherever it exists");
     }
 }
