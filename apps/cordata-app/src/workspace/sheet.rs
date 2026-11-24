@@ -8,7 +8,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use acp_core::{FileDiff as SessionFileDiff, ToolStatus};
+use harness::{FileDiff as SessionFileDiff, ToolStatus};
 use cordata_theme::tokens as t;
 use cordata_view::app::Message;
 use cordata_view::desk::{self, CheckState};
@@ -201,7 +201,7 @@ impl Workspace {
 
         if let Some(id) = saved_id
             && (self.session_exists)(&cwd, &id)
-            && let Ok(forked_id) = acp_core::history::fork(&cwd, &id, keep_prompts)
+            && let Ok(forked_id) = harness::history::fork(&cwd, &id, keep_prompts)
         {
             let entry = crate::threads::Open { id: forked_id, cwd };
             let fresh = Self::resumed(&self.connection, &entry, self.prefs.model.clone(), cx);

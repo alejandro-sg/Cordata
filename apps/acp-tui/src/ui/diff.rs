@@ -16,7 +16,7 @@
 //!    6 + let s: i32 = double(2);
 //! ```
 
-use acp_core::FileDiff;
+use harness::FileDiff;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 

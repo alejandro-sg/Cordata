@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
-use acp_core::{AppEvent, ApprovalDecision, FileDiff, Mode, PermissionInfo,Restored, SessionInfo, StopReason, ToolCallInfo, ToolKind, ToolStatus};
+use harness::{AppEvent, ApprovalDecision, FileDiff, Mode, PermissionInfo,Restored, SessionInfo, StopReason, ToolCallInfo, ToolKind, ToolStatus};
 use crate::key::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -130,14 +130,17 @@ pub enum SwitchTarget {
     Attention,
 }
 
-/// Where `SwitchTarget::Attention` goes from `active`: the next session (wrapping, the shown one last) that needs an
-/// approval, else the next that finished while nobody was looking. `None` when nothing wants the person.
+/// Where `SwitchTarget::Attention` goes from `active`: the most urgent session by the one attention order
+/// (`harness_ui_model`: an approval, then a finish nobody saw), the next one after `active` on a tie (wrapping, the shown
+/// one last). `None` when nothing wants the person.
 pub fn attention_index(states: &[TabState], active: usize) -> Option<usize> {
     let len = states.len();
-    let order = (1..=len).map(|step| (active + step) % len);
-    [TabState::NeedsApproval, TabState::Done]
-        .into_iter()
-        .find_map(|wanted| order.clone().find(|&i| states[i] == wanted))
+    (1..=len)
+        .map(|step| (active + step) % len)
+        .filter(|&i| harness_ui_model::attention::wants_person(states[i].attention()))
+        .enumerate()
+        .min_by_key(|&(order, i)| (states[i].attention(), order))
+        .map(|(_, i)| i)
 }
 
 /// One session's badge in the footer's tab strip (filled in by `main`).
@@ -160,6 +163,17 @@ pub enum TabState {
 }
 
 impl TabState {
+    /// Where this session stands on the one attention scale (`harness_ui_model`).
+    pub fn attention(self) -> harness_ui_model::Attention {
+        use harness_ui_model::Attention;
+        match self {
+            TabState::NeedsApproval => Attention::NeedsApproval,
+            TabState::Done => Attention::DoneUnseen,
+            TabState::Working => Attention::Working,
+            TabState::Connecting | TabState::Idle | TabState::Closed => Attention::Idle,
+        }
+    }
+
     /// The lifecycle word other tools use (herdr, the terminal title): `working`, `blocked`, `done` or `idle`.
     pub fn lifecycle(self) -> &'static str {
         match self {
@@ -489,16 +503,16 @@ impl App {
                 self.auto_meta.insert(id, format!("auto · {}", sanitize(&reason)));
             }
             AppEvent::PlanUpdated(plan) => match plan {
-                acp_core::PlanUpdate::Items { explanation, items } => {
+                harness::PlanUpdate::Items { explanation, items } => {
                     let header = explanation.unwrap_or_else(|| "plan:".to_string());
                     let steps = items
                         .iter()
                         .map(|item| {
                             let icon = match item.status {
-                                acp_core::PlanItemStatus::Completed => "✓",
-                                acp_core::PlanItemStatus::InProgress => "►",
-                                acp_core::PlanItemStatus::Cancelled => "✗",
-                                acp_core::PlanItemStatus::Pending => "○",
+                                harness::PlanItemStatus::Completed => "✓",
+                                harness::PlanItemStatus::InProgress => "►",
+                                harness::PlanItemStatus::Cancelled => "✗",
+                                harness::PlanItemStatus::Pending => "○",
                             };
                             format!("  {icon} {}", sanitize(&item.step))
                         })
@@ -506,7 +520,7 @@ impl App {
                         .join("\n");
                     self.messages.push(Message::Info(format!("{header}\n{steps}")));
                 }
-                acp_core::PlanUpdate::Markdown(md) => {
+                harness::PlanUpdate::Markdown(md) => {
                     self.messages.push(Message::Info(format!("plan:\n{}", sanitize(&md))));
                 }
             },

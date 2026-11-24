@@ -10,7 +10,7 @@ process.
  acp-tui (ratatui)                     Cordata.app (GPUI)
         │ SessionHandle / AppEvent             │
         ▼                                      ▼
- ┌──────────────────────────── acp-core ───────────────────────────────┐
+ ┌───────────────────────────── harness ────────────────────────────────┐
  │ native engine: genai streaming · tools (read_file, edit_file,        │
  │   run_command, code_search, code_map, code_outline) · approval gate  │
  │ Seatbelt confinement (sandbox-exec), scrubbed env, fail closed       │
@@ -27,7 +27,9 @@ process.
 
 | crate | what |
 |---|---|
-| `crates/acp-core` | a shim over `harness-core`, the session API both front ends use: `SessionHandle`, `AppEvent`, the permission round-trip, the person's rules (`policy`), saved sessions (`history`), and the native engine (`native/`) |
+| `crates/harness` | the facade (`acp-core` until harness RFC M8a; the builder and prelude arrive in M11) over `harness-core`, the session API both front ends use: `SessionHandle`, `AppEvent`, the permission round-trip, the person's rules (`policy`), saved sessions (`history`), and the native engine (`native/`) |
+| `crates/harness-ui-model` | L1, no I/O: the one attention queue every front end ranks by (rank, then age; each item with its place and link) and the effects it asks hosts to run (harness RFC M8a) |
+| `crates/harness-notify` | L3: the notification backends (terminal OSC 9/777, `osascript`, silent); system notifications stay silent from debug and test builds |
 | `apps/acp-tui` | the inline terminal client |
 | `crates/harness-core`, `crates/harness-providers`, `crates/harness-tools`, `crates/harness-mcp` | L2: the chat engine and its approval gate; L3: the provider adapters, the built-in tools and the confined MCP client (harness RFC M4a–c) |
 | `crates/harness-context` | L1 context economy: the offload store, compaction, tool pruning, micro-skills, loop guard, prefix cache alignment (harness RFC M5) |
@@ -53,9 +55,9 @@ process.
 ## A turn
 
 1. The prompt goes to the engine with the project's instructions and any attachments.
-2. The provider streams text and tool calls. The guard refuses what it must, then your `chat.deny` / `chat.allow` rules (`acp_core::policy`), then every other edit and command passes the approval gate.
+2. The provider streams text and tool calls. The guard refuses what it must, then your `chat.deny` / `chat.allow` rules (`harness::policy`), then every other edit and command passes the approval gate.
 3. Commands run under a Seatbelt profile that runs them offline (unless the call asked for the network and you approved), scopes writes to the project and caches, and drops the environment's secrets.
-4. The conversation is saved, credentials masked, to `~/.cordata/sessions` (`acp_core::history`) for `/resume`.
+4. The conversation is saved, credentials masked, to `~/.cordata/sessions` (`harness::history`) for `/resume`.
 5. Hooks (`.cordata/hooks.json`, [`docs/settings.md`](docs/settings.md#tool-hooks-hooksjson)) run around each tool call. Context is compacted when it nears the window. In auto mode ([`docs/auto-mode.md`](docs/auto-mode.md)) fixed rules replace the final ask. The chat takes no checkpoints: only `cordata run` does, so only a run can be rolled back.
 
 ## The orchestrator

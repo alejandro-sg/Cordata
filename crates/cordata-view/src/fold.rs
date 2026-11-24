@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use acp_core::{ToolKind, ToolStatus};
+use harness::{ToolKind, ToolStatus};
 
 use crate::app::{Message, ToolCard};
 

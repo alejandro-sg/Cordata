@@ -1,7 +1,7 @@
 //! `sandbox-seatbelt`: the macOS backend of `harness_sandbox::Sandbox` (harness RFC M2b, L3). One crate builds every
 //! Seatbelt profile Cordata applies, so the chat engine and the orchestrator share the denials:
 //!
-//! * [`chat`]    a chat command's profile and runner (`run_command`, project hooks), moved from acp-core;
+//! * [`chat`]    a chat command's profile and runner (`run_command`, project hooks), moved from harness;
 //! * [`worker`]  an orchestrator worker's profile (scope rules from the orchestrator, then the same denials).
 //!
 //! The generated text is pinned byte for byte (`tests/seatbelt_profile_golden.rs`).

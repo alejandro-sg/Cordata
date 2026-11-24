@@ -7,8 +7,10 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+harness-notify = { path = "../../crates/harness-notify" }
+harness-ui-model = { path = "../../crates/harness-ui-model" }
 harness-security = { path = "../../crates/harness-security" }
-acp-core.workspace = true
+harness.workspace = true
 cordata-view = { workspace = true, features = ["crossterm"] }
 cordata-theme.workspace = true
 anyhow.workspace = true

@@ -3,7 +3,7 @@
 //! the question, the answers); the after-reply links; the `/` and `@` menu; and the composer — a command line under
 //! a hairline, with the `›` hanging in the margin so your words share one edge with the transcript's.
 
-use acp_core::{ApprovalDecision, PermissionInfo};
+use harness::{ApprovalDecision, PermissionInfo};
 use cordata_theme::tokens as t;
 use cordata_view::app::{ConnState, Message};
 use cordata_view::shown;
@@ -692,7 +692,7 @@ impl Workspace {
         if info.tool_name == "ask_question" {
             return false;
         }
-        let analysis = acp_core::auto::gate_analysis(
+        let analysis = harness::auto::gate_analysis(
             &info.tool_name,
             info.raw_input.as_ref(),
             &ses.cwd,
@@ -709,7 +709,7 @@ impl Workspace {
                 .front()
                 .map(|pending| {
                     let info = &pending.info;
-                    let a = acp_core::auto::gate_analysis(
+                    let a = harness::auto::gate_analysis(
                         &info.tool_name,
                         info.raw_input.as_ref(),
                         &ses.cwd,
@@ -752,13 +752,13 @@ impl Workspace {
         let has_diff = diffs.is_some();
         let tool = info.tool_name.as_str();
         let is_ask_question = info.tool_name == "ask_question";
-        let analysis = acp_core::auto::gate_analysis(tool, input, &cwd, info.reason.as_deref());
+        let analysis = harness::auto::gate_analysis(tool, input, &cwd, info.reason.as_deref());
         let locked = !is_ask_question && analysis.high_risk && self.gate_unlocked.as_deref() != Some(info.tool_call_id.as_str());
         let risk_token = analysis.risk_token.clone().unwrap_or_else(|| "high-risk call".to_owned());
         // What saying yes means, in one line: an edit can be taken back, a command's effects cannot.
         let consequence: Option<&'static str> = match (is_ask_question, info.kind, command.is_some()) {
             (true, ..) => None,
-            (_, acp_core::ToolKind::Edit, _) => Some("An edit: you can revert it afterwards in Changes."),
+            (_, harness::ToolKind::Edit, _) => Some("An edit: you can revert it afterwards in Changes."),
             (_, _, true) => Some("A command: it runs inside the sandbox, and what it does is not undone automatically."),
             _ => None,
         };
@@ -816,7 +816,7 @@ impl Workspace {
                     // Auto mode let everything else through: say why this one still needs a person.
                     (Some(reason), ..) => format!("Auto mode asks: {}", shown(reason)),
                     (None, Some(_), _) => "Run this command?".to_owned(),
-                    (None, None, acp_core::ToolKind::Edit) => "Make this change?".to_owned(),
+                    (None, None, harness::ToolKind::Edit) => "Make this change?".to_owned(),
                     _ => format!("Allow {tool}?"),
                 };
                 // Program-scoped session grant ("Always allow run_command (cargo) this session") surfaces "(cargo)" right on the button.
@@ -1374,7 +1374,7 @@ impl Workspace {
     /// The approval mode, next to the model: `ask` muted, `auto` in amber. A click (or Shift+Tab) switches it.
     pub(super) fn mode_chip(&self, cx: &mut Context<Self>) -> AnyElement {
         let tk = tk(cx);
-        let auto = self.session.read(cx).view.mode == acp_core::Mode::Auto;
+        let auto = self.session.read(cx).view.mode == harness::Mode::Auto;
         let hover = line(cx, t::HOVER);
         div()
             .id("mode-chip")

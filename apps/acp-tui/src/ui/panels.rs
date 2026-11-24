@@ -130,7 +130,7 @@ fn permission_panel(app: &App, width: u16) -> Option<Panel> {
             lines.push(Line::styled(format!("  … +{overflow} more lines"), label));
         }
     }
-    let analysis = acp_core::auto::gate_analysis(
+    let analysis = harness::auto::gate_analysis(
         &info.tool_name,
         info.raw_input.as_ref(),
         std::path::Path::new(cwd),

@@ -112,7 +112,7 @@ The coding CLIs' traffic goes through the Agent Vault proxy, or the run is refus
 ## Tool hooks (`hooks.json`)
 
 The chat engine runs hooks around each tool call. It reads `.cordata/hooks.json` in the project when you have approved
-that exact file, otherwise `~/.cordata/hooks.json` (`$CORDATA_HOME/hooks.json`; the two are not merged). Code: `crates/acp-core/src/hooks.rs` (the runner) and `crates/harness-security/src/policy/hooks.rs` (the file format). `cordata doctor` lists your own hook commands.
+that exact file, otherwise `~/.cordata/hooks.json` (`$CORDATA_HOME/hooks.json`; the two are not merged). Code: `crates/harness/src/hooks.rs` (the runner) and `crates/harness-security/src/policy/hooks.rs` (the file format). `cordata doctor` lists your own hook commands.
 
 ```json
 { "hooks": {

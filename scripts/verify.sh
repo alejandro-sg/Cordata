@@ -10,6 +10,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 echo "=== 1. Secrets and credentials ==="
 (cd "$ROOT" && cargo run -q -p cordata-guard --bin cordata-secrets)
 
+echo "=== 1b. Layer, environment and shim rules ==="
+(cd "$ROOT" && scripts/check-layers.sh && scripts/check-no-ambient-env.sh && scripts/check-no-acp-core.sh apps)
+
 echo "=== 2. TUI tests (make tui-test) ==="
 (cd "$ROOT" && make tui-test)
 

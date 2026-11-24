@@ -105,10 +105,10 @@ pub fn osc_7501_sequence(state: TabState) -> &'static str {
 }
 
 pub fn notification(kind: Notify, title: &str, body: &str) -> Option<String> {
-    let (title, body) = (clean(title, 60), clean(body, 200));
+    // The sequences are `harness-notify`'s (one copy for every front end).
     match kind {
-        Notify::Osc9 => Some(format!("\x1b]9;{title}: {body}\x07")),
-        Notify::Osc777 => Some(format!("\x1b]777;notify;{};{}\x07", title.replace(';', ","), body.replace(';', ","))),
+        Notify::Osc9 => Some(harness_notify::Osc::Nine.sequence(title, body)),
+        Notify::Osc777 => Some(harness_notify::Osc::SevenSevenSeven.sequence(title, body)),
         Notify::Off => None,
     }
 }

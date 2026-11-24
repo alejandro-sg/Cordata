@@ -520,7 +520,7 @@ impl Workspace {
                         image: false,
                         kind: super::attachments::Kind::Code,
                         preview: None,
-                        attachment: acp_core::Attachment::Text { uri: "file:///review.diff".into(), text: diff },
+                        attachment: harness::Attachment::Text { uri: "file:///review.diff".into(), text: diff },
                     };
                     this.staged.push(staged);
                     this.composer.update(cx, |s, cx| s.set_value(prompt, window, cx));

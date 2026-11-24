@@ -1,7 +1,7 @@
 //! Which threads the window had open, so a relaunch puts them back: `threads.toml` beside `prefs.toml`.
 //!
 //! It holds ids and folders only — never conversation text. The conversations themselves are the engine's session files
-//! (`acp_core::history`, `~/.cordata/sessions`); this file is the window's list of which of them were open, in order,
+//! (`harness::history`, `~/.cordata/sessions`); this file is the window's list of which of them were open, in order,
 //! and which one was shown. Losing it costs nothing: every conversation is still under **Earlier**.
 //!
 //! Treated as untrusted on the way in (a stray or hand-edited file must not make the app do more than open a
@@ -127,7 +127,7 @@ impl Store {
     /// What the last run left, if this window is the one that owns the list; nothing otherwise.
     pub fn load(&mut self) -> Layout {
         match self.file() {
-            Some(file) if self.owns() => Layout::load_from(&file, acp_core::history::exists),
+            Some(file) if self.owns() => Layout::load_from(&file, harness::history::exists),
             _ => Layout::default(),
         }
     }
@@ -269,7 +269,7 @@ mod tests {
         // `history::exists` is the real check `load` uses: shape first, so a path never reaches the file system.
         let dir = Dir::new("climb");
         for id in ["../../etc/passwd", "a/b", "", "zz", &"a".repeat(65)] {
-            assert!(!acp_core::history::exists(&dir.0, id), "{id:?}");
+            assert!(!harness::history::exists(&dir.0, id), "{id:?}");
         }
     }
 

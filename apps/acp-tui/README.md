@@ -1,7 +1,7 @@
 # Cordata terminal client
 
 The terminal client (`apps/acp-tui`), the orchestrator and the tools around them. The agent runs inside the
-client's own process (`acp-core`'s native engine); there is no backend process. Crate layout is in
+client's own process (`harness`'s native engine); there is no backend process. Crate layout is in
 [`ARCHITECTURE.md`](../../ARCHITECTURE.md).
 
 ## Run

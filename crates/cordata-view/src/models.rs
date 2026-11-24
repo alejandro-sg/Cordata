@@ -1,4 +1,4 @@
-//! The models the chat engine can answer with, as the model switcher offers them: the genai name acp-core takes
+//! The models the chat engine can answer with, as the model switcher offers them: the genai name harness takes
 //! (`SessionHandle::set_model`, `CORDATA_NATIVE_MODEL`), who serves it, and its context window for the context gauge.
 //! Any other genai name works too (typed into the switcher); its window is then unknown and the gauge shows tokens only.
 
@@ -6,7 +6,7 @@
 pub struct Model {
     pub id: &'static str,
     pub label: &'static str,
-    /// The provider key it needs (`acp_core::native::keys`' names): `anthropic`, `openai`, `gemini`, `ollama_cloud`.
+    /// The provider key it needs (`harness::native::keys`' names): `anthropic`, `openai`, `gemini`, `ollama_cloud`.
     pub provider: &'static str,
     /// Context window in tokens.
     pub window: u64,

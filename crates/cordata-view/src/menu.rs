@@ -352,7 +352,7 @@ mod tests {
         std::fs::write(dir.path().join("src/app.rs"), "").unwrap();
         std::fs::write(dir.path().join("README.md"), "").unwrap();
         let mut app = app_with("look at @app");
-        app.session = Some(acp_core::SessionInfo {
+        app.session = Some(harness::SessionInfo {
             session_id: "s".into(),
             cwd: dir.path().to_string_lossy().into_owned(),
             transport: "stdio".into(),
@@ -372,7 +372,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("src/app.rs"), "").unwrap();
         let mut app = app_with("@sr");
-        app.session = Some(acp_core::SessionInfo {
+        app.session = Some(harness::SessionInfo {
             session_id: "s".into(),
             cwd: dir.path().to_string_lossy().into_owned(),
             transport: "stdio".into(),

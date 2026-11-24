@@ -78,7 +78,7 @@ pub fn family_available(family: &str, environ: &HashMap<String, String>) -> bool
         // account in `environ` (none, as in the hermetic tests, means no Keychain).
         "ollama" => {
             return environ.get("OLLAMA_API_KEY").is_some_and(|k| !k.trim().is_empty())
-                || (environ.get("USER").is_some_and(|u| !u.is_empty()) && acp_core::native::key_present("ollama_cloud"));
+                || (environ.get("USER").is_some_and(|u| !u.is_empty()) && harness::native::key_present("ollama_cloud"));
         }
         _ => return false,
     };

@@ -6,7 +6,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use acp_core::ApprovalDecision;
+use harness::ApprovalDecision;
 use cordata_view::flight::RackViewMode;
 use cordata_view::shown;
 use cordata_view::tray::{self, Action, GateIn, RunIn, ThreadIn};

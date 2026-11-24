@@ -7,7 +7,7 @@
 //!
 //! Everything shown is read from tool calls, approvals and edited files; nothing is guessed from a title.
 
-use acp_core::ApprovalDecision;
+use harness::ApprovalDecision;
 use cordata_theme::tokens as t;
 use cordata_view::app::{ConnState, Message, TabState};
 use cordata_view::desk::{self, Touch};
@@ -72,7 +72,7 @@ impl Workspace {
                     if matches!(decision, ApprovalDecision::Reject) {
                         return true;
                     }
-                    !acp_core::auto::gate_analysis(&p.info.tool_name, p.info.raw_input.as_ref(), &s.cwd, p.info.reason.as_deref()).high_risk
+                    !harness::auto::gate_analysis(&p.info.tool_name, p.info.raw_input.as_ref(), &s.cwd, p.info.reason.as_deref()).high_risk
                 });
                 if matches {
                     s.answer(decision.clone(), cx);
@@ -132,7 +132,7 @@ impl Workspace {
                 let (gate_title, gate_signature, gate_high_risk) = match view.pending.front() {
                     Some(p) => {
                         let summary = p.info.raw_input.as_ref().and_then(cordata_view::view::summarize_input).unwrap_or_else(|| p.info.tool_name.clone());
-                        let analysis = acp_core::auto::gate_analysis(&p.info.tool_name, p.info.raw_input.as_ref(), &ses.cwd, p.info.reason.as_deref());
+                        let analysis = harness::auto::gate_analysis(&p.info.tool_name, p.info.raw_input.as_ref(), &ses.cwd, p.info.reason.as_deref());
                         let sig = canonical_gate_signature(&ses.cwd, &p.info.tool_name, p.info.raw_input.as_ref(), p.info.reason.as_deref());
                         (Some(format!("{} · {}", p.info.tool_name, shown(&summary))), Some(sig), analysis.high_risk)
                     }

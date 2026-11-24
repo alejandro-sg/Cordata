@@ -48,7 +48,7 @@ impl Workspace {
         if let Some(runtime) = cx.try_global::<crate::session::Runtime>().map(|r| r.0.clone()) {
             cx.spawn_in(window, async move |this, cx| {
                 let keys = runtime
-                    .spawn_blocking(|| ["anthropic", "openai", "gemini", "ollama_cloud"].map(|p| (p, acp_core::native::key_present(p))).to_vec())
+                    .spawn_blocking(|| ["anthropic", "openai", "gemini", "ollama_cloud"].map(|p| (p, harness::native::key_present(p))).to_vec())
                     .await
                     .unwrap_or_default();
                 let _ = this.update(cx, |this, cx| {

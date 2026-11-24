@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use acp_core::Attachment;
+use harness::Attachment;
 use base64::Engine as _;
 
 /// Maximum size of a single attached image (20 MB).

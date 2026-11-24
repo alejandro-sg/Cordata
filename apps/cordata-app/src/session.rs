@@ -1,20 +1,20 @@
-//! One conversation: the shared reducer (`cordata_view::app::App`) fed by acp-core, and its effects carried out.
+//! One conversation: the shared reducer (`cordata_view::app::App`) fed by harness, and its effects carried out.
 //!
-//! The UI thread never blocks: acp-core runs on the tokio runtime ([`Runtime`]), its events arrive on an unbounded
+//! The UI thread never blocks: harness runs on the tokio runtime ([`Runtime`]), its events arrive on an unbounded
 //! channel that a GPUI task drains (a burst costs one redraw), and every effect is a non-blocking send or a
 //! background job whose result comes back as a `LocalEvent`. Dropping the `Session` drops the handle, which closes
-//! the connection; an approval that was never answered is denied by acp-core when its sender drops.
+//! the connection; an approval that was never answered is denied by harness when its sender drops.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use acp_core::{AppEvent, BackendTransport, SessionHandle, SessionOptions};
+use harness::{AppEvent, SessionHandle, SessionOptions};
 use cordata_view::app::{App as View, Effect, LocalEvent, Message};
 use cordata_view::shell;
 use gpui::{Context, Global};
 use tokio::sync::mpsc;
 
-/// The process's tokio runtime: acp-core's agent loop, background shell jobs. Two workers are
+/// The process's tokio runtime: harness's agent loop, background shell jobs. Two workers are
 /// plenty — everything on it is I/O.
 pub struct Runtime(pub Arc<tokio::runtime::Runtime>);
 
@@ -27,17 +27,16 @@ impl Runtime {
     }
 }
 
-/// How this app reaches the agent: in this process (`acp_core::native`).
+/// How this app reaches the agent: always in this process (`harness::native`); `BackendTransport` is retired (M8a).
 #[derive(Clone)]
 pub struct Connection {
-    pub transport: BackendTransport,
     /// What to say when there is no way to connect (shown instead of a transcript).
     pub problem: Option<String>,
 }
 
 impl Connection {
     pub fn discover() -> Self {
-        Self { transport: BackendTransport::Native, problem: None }
+        Self { problem: None }
     }
 
     pub fn describe(&self) -> &'static str {
@@ -53,7 +52,7 @@ pub struct Session {
     /// Bumped on every change, so a view can tell its cached layout is stale.
     pub version: u64,
     /// Images and files going out with the prompt being submitted right now (`submit_with`).
-    outgoing: Vec<acp_core::Attachment>,
+    outgoing: Vec<harness::Attachment>,
     local: mpsc::UnboundedSender<LocalEvent>,
     /// The saved conversation this thread was told to continue, until the engine confirms it. The engine first
     /// announces a fresh id and only then swaps in the resumed one; the window's list of open threads (`threads.rs`)
@@ -70,7 +69,7 @@ impl Session {
         view.attach_store(cordata_view::settings::Store::discover(&cwd));
         view.initial_prompt = initial_prompt;
         // The engine starts in the user file's `chat.mode`; the view shows the same from the start.
-        view.mode = acp_core::policy::Policy::load(&cwd).mode;
+        view.mode = harness::policy::Policy::load(&cwd).mode;
         let mut session = Self { view, handle: None, cwd: cwd.clone(), transport: connection.describe(), version: 0, outgoing: Vec::new(), local: local_tx, resuming: None };
         if let Some(problem) = &connection.problem {
             session.view.messages.push(Message::Error(problem.clone()));
@@ -79,11 +78,10 @@ impl Session {
 
         let runtime = cx.global::<Runtime>().0.clone();
         let (handle, mut events) = {
-            // acp-core spawns its connection task with a bare `tokio::spawn`: it needs this runtime entered.
+            // harness spawns its connection task with a bare `tokio::spawn`: it needs this runtime entered.
             let _guard = runtime.enter();
             SessionHandle::spawn(SessionOptions {
                 cwd,
-                transport: connection.transport.clone(),
                 debug_log: std::env::var_os("CORDATA_APP_DEBUG_LOG").map(PathBuf::from),
                 model,
                 history: true,
@@ -219,13 +217,13 @@ impl Session {
 
     /// A prompt with attachments. They go only with a prompt sent now: if the text was a command, or the prompt was
     /// queued behind a running turn, they are dropped (the window refuses both before calling this).
-    pub fn submit_with(&mut self, text: &str, attachments: Vec<acp_core::Attachment>, cx: &mut Context<Self>) {
+    pub fn submit_with(&mut self, text: &str, attachments: Vec<harness::Attachment>, cx: &mut Context<Self>) {
         self.outgoing = attachments;
         self.submit(text, cx);
         self.outgoing.clear();
     }
 
-    pub fn answer(&mut self, decision: acp_core::ApprovalDecision, cx: &mut Context<Self>) {
+    pub fn answer(&mut self, decision: harness::ApprovalDecision, cx: &mut Context<Self>) {
         self.view.answer(decision);
         self.settle(Vec::new(), cx);
     }
@@ -323,10 +321,10 @@ impl Session {
         }
     }
 
-    fn with_handle(&self, f: impl FnOnce(&SessionHandle) -> acp_core::Result<()>) -> acp_core::Result<()> {
+    fn with_handle(&self, f: impl FnOnce(&SessionHandle) -> harness::Result<()>) -> harness::Result<()> {
         match &self.handle {
             Some(handle) => f(handle),
-            None => Err(acp_core::Error::SessionClosed),
+            None => Err(harness::Error::SessionClosed),
         }
     }
 }

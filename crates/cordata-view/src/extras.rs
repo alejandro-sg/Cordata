@@ -138,7 +138,7 @@ pub fn git_branch(dir: &std::path::Path) -> Option<String> {
 /// A prompt worth offering after a turn, from what the turn did — no model call, so it costs nothing and is there
 /// the moment the turn ends. `None` when nothing obvious follows.
 pub fn suggest_next(messages: &[Message]) -> Option<String> {
-    use acp_core::{ToolKind, ToolStatus};
+    use harness::{ToolKind, ToolStatus};
     let start = messages.iter().rposition(|m| matches!(m, Message::User(_)))?;
     let cards: Vec<&crate::app::ToolCard> = messages[start..]
         .iter()
@@ -168,7 +168,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn card(name: &str, kind: acp_core::ToolKind, status: acp_core::ToolStatus, command: Option<&str>) -> Message {
+    fn card(name: &str, kind: harness::ToolKind, status: harness::ToolStatus, command: Option<&str>) -> Message {
         Message::Tool(crate::app::ToolCard {
             id: name.into(),
             name: name.into(),
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn what_follows_a_turn_depends_on_what_the_turn_did() {
-        use acp_core::{ToolKind::*, ToolStatus::*};
+        use harness::{ToolKind::*, ToolStatus::*};
         let user = || Message::User("fix it".into());
         assert_eq!(suggest_next(&[user(), Message::Agent("hi".into())]), None, "no edits: nothing obvious follows");
         assert_eq!(
@@ -244,7 +244,7 @@ mod run_tests {
         assert_eq!(&args[dash + 1..], [goal.to_owned()], "the goal is one argument, untouched");
         assert_eq!(&args[1..4], ["--detach".to_owned(), "--cwd".to_owned(), app.project_dir().display().to_string()]);
 
-        app.session = Some(acp_core::SessionInfo {
+        app.session = Some(harness::SessionInfo {
             session_id: "sess-b6-42".into(),
             cwd: app.project_dir().display().to_string(),
             model: "m1".into(),

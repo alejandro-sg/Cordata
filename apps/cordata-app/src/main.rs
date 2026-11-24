@@ -3,7 +3,7 @@
 //!     cordata-app [--cwd DIR] [--prompt TEXT] [--selftest]
 //!     cordata-app status | ls | do <command> [arg]     (drive the open window: `control.rs`)
 //!
-//! The window runs the agent in this process (acp-core's native engine). The UI thread only draws; I/O runs on a
+//! The window runs the agent in this process (harness's native engine). The UI thread only draws; I/O runs on a
 //! tokio runtime (`session.rs`).
 
 mod control;
@@ -128,7 +128,7 @@ fn main() {
         std::process::exit(control::client(&raw));
     }
     bootstrap_path();
-    acp_core::policy::enforce_cordata_home();
+    harness::policy::enforce_cordata_home();
     let mut args = parse_args();
     let runtime = match Runtime::new() {
         Ok(runtime) => runtime,

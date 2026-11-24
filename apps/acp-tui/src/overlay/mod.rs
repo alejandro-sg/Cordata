@@ -199,7 +199,7 @@ pub fn concrete(overlay: &mut cordata_view::overlay::Overlay) -> Option<&mut Ove
 /// real thing (or turning into a picture) without driving a terminal.
 #[cfg(test)]
 pub(crate) mod testing {
-    use acp_core::{AppEvent, SessionInfo};
+    use harness::{AppEvent, SessionInfo};
     use cordata_view::key::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::buffer::Buffer;
 

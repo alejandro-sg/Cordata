@@ -2,7 +2,7 @@
 //! result. Untrusted results get a double-line magenta border so they're
 //! impossible to mistake for the agent's own words.
 
-use acp_core::ToolStatus;
+use harness::ToolStatus;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -166,7 +166,7 @@ pub fn render_in(
 
 #[cfg(test)]
 mod tests {
-    use acp_core::ToolKind;
+    use harness::ToolKind;
 
     use super::*;
 
@@ -213,7 +213,7 @@ mod tests {
         let mut edit = card("patched");
         edit.name = "edit_file".into();
         edit.kind = ToolKind::Edit;
-        edit.diffs = vec![acp_core::FileDiff {
+        edit.diffs = vec![harness::FileDiff {
             path: "/proj/src/a.rs".into(),
             old_text: Some("let a = 1;\nlet b = 2;\n".into()),
             new_text: "let a = 1;\nlet b = 3;\n".into(),
@@ -233,7 +233,7 @@ mod tests {
     fn while_awaiting_approval_the_card_defers_the_diff_to_the_panel() {
         let mut edit = card("");
         edit.name = "edit_file".into();
-        edit.diffs = vec![acp_core::FileDiff {
+        edit.diffs = vec![harness::FileDiff {
             path: "/p/a.txt".into(),
             old_text: None,
             new_text: "x\ny\n".into(),

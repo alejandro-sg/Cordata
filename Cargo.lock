@@ -51,36 +51,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "acp-core"
-version = "0.5.0"
-dependencies = [
- "futures",
- "harness-context",
- "harness-core",
- "harness-mcp",
- "harness-protocol",
- "harness-providers",
- "harness-sandbox",
- "harness-security",
- "harness-tools",
- "sandbox-seatbelt",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
 name = "acp-tui"
 version = "0.5.0"
 dependencies = [
- "acp-core",
  "anyhow",
  "clap",
  "cordata-theme",
  "cordata-view",
  "crossterm",
  "futures",
+ "harness",
+ "harness-notify",
  "harness-security",
+ "harness-ui-model",
  "ratatui",
  "regex",
  "serde_json",
@@ -1254,7 +1237,6 @@ dependencies = [
 name = "cordata-app"
 version = "0.5.0"
 dependencies = [
- "acp-core",
  "alacritty_terminal",
  "anyhow",
  "base64 0.22.1",
@@ -1266,8 +1248,11 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "harness",
+ "harness-notify",
  "harness-protocol",
  "harness-security",
+ "harness-ui-model",
  "libc",
  "lsp-types",
  "objc2 0.6.5",
@@ -1399,18 +1384,20 @@ dependencies = [
 name = "cordata-run"
 version = "0.5.0"
 dependencies = [
- "acp-core",
  "clap",
  "cordata-doctor",
  "cordata-evolve",
  "cordata-orchestrator",
  "cordata-quota",
  "futures",
+ "harness",
  "harness-checkpoints",
+ "harness-notify",
  "harness-orchestra",
  "harness-protocol",
  "harness-security",
  "harness-store",
+ "harness-ui-model",
  "libc",
  "serde",
  "serde_json",
@@ -1429,10 +1416,11 @@ version = "0.5.0"
 name = "cordata-view"
 version = "0.5.0"
 dependencies = [
- "acp-core",
  "crossterm",
+ "harness",
  "harness-protocol",
  "harness-security",
+ "harness-ui-model",
  "regex",
  "serde_json",
  "tempfile",
@@ -3617,6 +3605,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "harness"
+version = "0.5.0"
+dependencies = [
+ "futures",
+ "harness-context",
+ "harness-core",
+ "harness-mcp",
+ "harness-protocol",
+ "harness-providers",
+ "harness-sandbox",
+ "harness-security",
+ "harness-tools",
+ "sandbox-seatbelt",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "harness-bench"
 version = "0.5.0"
 dependencies = [
@@ -3698,6 +3705,13 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "harness-notify"
+version = "0.5.0"
+dependencies = [
+ "harness-ui-model",
 ]
 
 [[package]]
@@ -3785,6 +3799,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "harness-ui-model"
+version = "0.5.0"
+dependencies = [
+ "harness-protocol",
 ]
 
 [[package]]

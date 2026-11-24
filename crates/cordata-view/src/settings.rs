@@ -118,7 +118,7 @@ pub const SCHEMA: &[Entry] = &[
         applies: Applies::Now,
         help: "Cordata.app shows reasoning in full",
     },
-    // The chat agent's rules, read by acp-core (`acp_core::policy`). `chat.allow` and `chat.writable` loosen what the
+    // The chat agent's rules, read by harness (`harness::policy`). `chat.allow` and `chat.writable` loosen what the
     // agent may do without asking, so they are user-file only (`USER_ONLY_PREFIXES`).
     Entry {
         key: "chat.allow",

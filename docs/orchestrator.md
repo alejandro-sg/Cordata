@@ -39,7 +39,8 @@ to `~/.cordata/orchestrator/<run_id>/steps/<step>-<attempt>.ndjson`; add `--atte
 while it runs, `cordata attach <run_id>` follows the log until the run stops (`attach <run_id> --json` instead streams the run's typed
 events, `events.ndjson`, scrubbed and capped at 16 MiB, as NDJSON after a `Hello` exchange: the peer's `Hello` is due
 within 10 s, and `ControlCommand` lines it writes to stdin go to the run's control file), and a macOS notification says when it
-finishes, needs you (`paused`, `usage_low`), is ready to review or stops. The notification names only the run id and
+finishes, needs you (`paused`, `usage_low`), is ready to review or stops (from a release build; a debug or test build
+stays silent unless `CORDATA_NOTIFY=on`, `harness-notify`). The notification names only the run id and
 state. `cordata resume` picks up a run whose process is gone. Keep Antigravity to attended runs: Google does not support
 unattended background use on consumer plans. `--session-id` ties a run
 to the chat thread that started it (`/run` in the chat passes it).

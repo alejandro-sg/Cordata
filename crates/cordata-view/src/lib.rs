@@ -1,7 +1,7 @@
 //! Cordata's front-end state, shared by the terminal (`apps/acp-tui`) and the native app (`apps/cordata-app`).
 //!
 //! Everything here is plain state and pure-ish functions over it: the conversation reducer ([`app::App::on_event`] turns
-//! acp-core's events into messages, tool cards, pending approvals, gauges), the slash commands, the composer's input
+//! harness's events into messages, tool cards, pending approvals, gauges), the slash commands, the composer's input
 //! model, menus, `@` mentions, `!` shell, custom commands, the settings schema and its editor and the run
 //! board. Nothing draws: no ratatui, no GPUI, no terminal. Keys and pointer events arrive as [`key`]'s neutral types;
 //! the full-screen overlays are the front end's, behind [`overlay::View`].

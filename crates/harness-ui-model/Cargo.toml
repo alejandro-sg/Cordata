@@ -1,0 +1,11 @@
+[package]
+name = "harness-ui-model"
+description = "L1 UI model of the Cordata harness: the one place-aware attention queue and the effects it asks hosts to run, no I/O (harness RFC M8a)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+harness-protocol = { path = "../harness-protocol" }

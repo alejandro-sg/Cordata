@@ -50,16 +50,8 @@ pub fn outcome_message(run_id: &str, state: &str) -> (String, String) {
 /// Post a macOS notification. The text goes in as arguments, never into the script, so it cannot be read as AppleScript.
 /// Best effort: a failure here must not change how the run ended.
 pub fn notify(title: &str, body: &str) {
-    if !cfg!(target_os = "macos") {
-        return;
-    }
-    let script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run";
-    let _ = std::process::Command::new("osascript")
-        .args(["-e", script, "--", title, body])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    use harness_notify::Notifier as _;
+    let _ = harness_notify::Osascript.notify(&harness_ui_model::Notification { title: title.to_owned(), body: body.to_owned() });
 }
 
 /// Called when a detached run stops.

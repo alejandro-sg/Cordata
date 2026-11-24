@@ -37,7 +37,7 @@ fn edits_inside_the_project_or_a_writable_folder_are_allowed() {
 
 #[test]
 fn offline_commands_are_allowed() {
-    for cmd in ["cargo test -p acp-core", "ls -la && git status", "cargo build 2>&1 | tail -n 20", "make test >> log.txt", "cargo test > /dev/null", "echo $HOME", "git checkout -b feat", "git restore --staged a.rs", "git clean -n", "find . -name '*.rs'"] {
+    for cmd in ["cargo test -p harness", "ls -la && git status", "cargo build 2>&1 | tail -n 20", "make test >> log.txt", "cargo test > /dev/null", "echo $HOME", "git checkout -b feat", "git restore --staged a.rs", "git clean -n", "find . -name '*.rs'"] {
         assert_eq!(run(cmd, false), allow("sandboxed, offline"), "{cmd:?}");
     }
 }

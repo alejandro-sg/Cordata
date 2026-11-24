@@ -1,11 +1,11 @@
-//! The MCP servers a chat in this folder runs — read with the engine's own rules (`acp_core::native::mcp`), so what
+//! The MCP servers a chat in this folder runs — read with the engine's own rules (`harness::native::mcp`), so what
 //! the settings pane shows is what starts — and a short curated catalog the person can add to `~/.cordata/mcp.json`.
 //! Read once when the pane opens, never per frame.
 
 use std::fs;
 use std::path::Path;
 
-use acp_core::native::mcp::{self, Held, McpServerConfig};
+use harness::native::mcp::{self, Held, McpServerConfig};
 use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,7 +411,7 @@ mod tests {
         assert!(snap.held[0].changed);
         approve(&store, &snap.held[0]).unwrap();
         assert!(snapshot(&home, &cwd).held.is_empty());
-        assert_eq!(acp_core::native::mcp::approved(Some(&home)).len(), 1, "the old approval is gone, not kept beside the new");
+        assert_eq!(harness::native::mcp::approved(Some(&home)).len(), 1, "the old approval is gone, not kept beside the new");
     }
 
     #[test]

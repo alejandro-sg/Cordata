@@ -121,12 +121,8 @@ fn notify_native(kind: Notice, title: &str, body: &str) {
 
 #[cfg(target_os = "macos")]
 fn notify_osascript(title: &str, body: &str) {
-    let _ = std::process::Command::new("/usr/bin/osascript")
-        .args(["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, body])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    use harness_notify::Notifier as _;
+    let _ = harness_notify::Osascript.notify(&harness_ui_model::Notification { title: title.to_owned(), body: body.to_owned() });
 }
 
 #[cfg(not(target_os = "macos"))]

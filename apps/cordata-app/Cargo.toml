@@ -12,7 +12,9 @@ name = "cordata-app"
 path = "src/main.rs"
 
 [dependencies]
-acp-core.workspace = true
+harness-notify = { path = "../../crates/harness-notify" }
+harness-ui-model = { path = "../../crates/harness-ui-model" }
+harness.workspace = true
 harness-protocol = { path = "../../crates/harness-protocol" }
 harness-security = { path = "../../crates/harness-security" }
 cordata-view.workspace = true

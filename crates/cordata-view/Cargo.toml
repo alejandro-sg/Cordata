@@ -10,8 +10,9 @@ publish = false
 # Versions are written out rather than inherited (they predate the single workspace, harness RFC M1a) and must agree
 # with the workspace (agent-client-protocol stack, serde_json preserve_order).
 [dependencies]
-acp-core = { path = "../acp-core" }
+harness = { path = "../harness" }
 harness-security = { path = "../harness-security" }
+harness-ui-model = { path = "../harness-ui-model" }
 harness-protocol = { path = "../harness-protocol" }
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }

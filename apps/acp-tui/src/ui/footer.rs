@@ -60,7 +60,7 @@ fn right_variants(app: &App) -> Vec<Vec<Span<'static>>> {
 
 /// What the agent is doing right now, in a word, from the newest tool call still running.
 fn activity(app: &App) -> Option<String> {
-    use acp_core::{ToolKind, ToolStatus};
+    use harness::{ToolKind, ToolStatus};
     app.messages.iter().rev().find_map(|message| match message {
         crate::app::Message::Tool(card) if matches!(card.status, ToolStatus::Pending | ToolStatus::InProgress) => Some(match card.kind {
             ToolKind::Execute => format!("running {}", card.name),
@@ -114,7 +114,7 @@ pub fn line(app: &App, width: u16) -> Line<'static> {
         head.push(Span::styled(" connecting…", dim));
     }
     // Auto mode is in the head, so it shows at any width: calls the judge clears run without a card.
-    if app.mode == acp_core::Mode::Auto {
+    if app.mode == harness::Mode::Auto {
         head.push(Span::raw(" "));
         head.push(Span::styled("auto", Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
     }
@@ -189,7 +189,7 @@ mod tests {
         let mut app = App::new();
         app.conn = ConnState::Connected;
         assert!(!text(&line(&app, 80)).contains("auto"));
-        app.mode = acp_core::Mode::Auto;
+        app.mode = harness::Mode::Auto;
         assert!(text(&line(&app, 80)).contains(" auto"));
         assert!(text(&line(&app, 12)).contains("auto"), "kept on a narrow terminal");
     }

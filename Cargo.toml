@@ -1,14 +1,14 @@
 # One workspace for Cordata (harness RFC M1a): library crates under crates/, hosts and tools under apps/.
 #
-#   crates/  acp-core, cordata-guard, cordata-repomap, cordata-orchestrator,
+#   crates/  harness, cordata-guard, cordata-repomap, cordata-orchestrator,
 #            cordata-view, harness-*, isolation-cow, peer-bus, pipeline-coding, sandbox-seatbelt, store-sqlite, worker-*
 #   apps/    cordata-run, acp-tui, cordata-app (Cordata.app, docs/app.md), cordata-doctor, cordata-floorplan,
 #            cordata-quota, cordata-theme
 [workspace]
 resolver = "3"
 members = [
-    "crates/acp-core", "crates/cordata-guard",
-    "crates/cordata-orchestrator", "crates/cordata-repomap", "crates/cordata-view", "crates/harness-bench", "crates/harness-checkpoints", "crates/harness-context", "crates/harness-egress", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-tools", "crates/isolation-cow", "crates/peer-bus", "crates/pipeline-coding", "crates/sandbox-linux", "crates/sandbox-seatbelt", "crates/store-sqlite", "crates/worker-cli", "crates/worker-native",
+    "crates/harness", "crates/cordata-guard",
+    "crates/cordata-orchestrator", "crates/cordata-repomap", "crates/cordata-view", "crates/harness-bench", "crates/harness-checkpoints", "crates/harness-context", "crates/harness-egress", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-notify", "crates/harness-ui-model", "crates/harness-tools", "crates/isolation-cow", "crates/peer-bus", "crates/pipeline-coding", "crates/sandbox-linux", "crates/sandbox-seatbelt", "crates/store-sqlite", "crates/worker-cli", "crates/worker-native",
     "apps/acp-tui", "apps/cordata-app", "apps/cordata-doctor", "apps/cordata-evolve", "apps/cordata-floorplan", "apps/cordata-quota", "apps/cordata-run", "apps/cordata-theme",
 ]
 
@@ -53,7 +53,7 @@ sha1 = "0.10"
 sha2 = "0.10"
 # JSON Schema validation of a worker's structured answer (plan / audit roles).
 jsonschema = { version = "0.30", default-features = false }
-# Native in-process provider adapter (Anthropic, Gemini, OpenAI, Ollama) for acp-core's `native` module.
+# Native in-process provider adapter (Anthropic, Gemini, OpenAI, Ollama) for harness's `native` module.
 genai = "0.7"
 # Gitignore-aware directory walk for the native `code_search` tool.
 ignore = "0.4"
@@ -61,11 +61,10 @@ tempfile = "3"
 thiserror = "2"
 unicode-width = "0.2"
 vt100 = "0.16"
-# "net" is for the WebSocket client transport (crates/acp-core/src/transport.rs);
-# stdio-only builds do not need it, but feature-gating one dependency to save a
-# compile is not worth two build configurations to keep correct.
+# "net" is for the Unix sockets (the app control socket, the run bus, the egress proxy); "process" for the confined
+# runners.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "io-std", "signal", "net", "process"] }
-acp-core = { path = "crates/acp-core" }
+harness = { path = "crates/harness" }
 # The front-end state shared by the terminal and the native app; acp-tui adds the `crossterm` event conversions.
 cordata-view = { path = "crates/cordata-view" }
 # The colour roles, shared by the terminal and the native app.

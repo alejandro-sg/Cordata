@@ -13,14 +13,11 @@ pub use harness_core::Attachment;
 use crate::error::{Error, Result};
 use crate::events::AppEvent;
 use crate::policy::Mode;
-use crate::transport::BackendTransport;
 
 #[derive(Debug, Clone)]
 pub struct SessionOptions {
     /// Project directory the agent works in (sent as the session's `cwd`).
     pub cwd: PathBuf,
-    /// How to reach the agent.
-    pub transport: BackendTransport,
     /// Append diagnostics here. Never stdout/stdin — the TUI owns those.
     pub debug_log: Option<PathBuf>,
     /// The model to start with; `None` follows `CORDATA_NATIVE_MODEL`, then whichever provider key exists.
@@ -67,7 +64,7 @@ impl SessionHandle {
         self.send(Command::Prompt(text.into(), attachments))
     }
 
-    /// Continues a saved session: `last`, an id, or a unique prefix of one (`acp_core::history::list`). Between turns
+    /// Continues a saved session: `last`, an id, or a unique prefix of one (`harness::history::list`). Between turns
     /// only; the result is `SessionRestored` or a `Notice`.
     pub fn resume(&self, wanted: impl Into<String>) -> Result<()> {
         self.send(Command::Resume(wanted.into()))

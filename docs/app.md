@@ -1,6 +1,6 @@
 # Cordata.app — the native macOS window
 
-A Rust/GPUI app that runs the same engine as the terminal client, in its own process (`acp-core`'s native engine). There is
+A Rust/GPUI app that runs the same engine as the terminal client, in its own process (`harness`'s native engine). There is
 no backend, daemon or hub to start. Apple Silicon, macOS 13 or later, Command Line Tools only (GPUI builds with runtime
 shaders). Personal use: the bundle is signed locally, not notarized, and has no auto-update.
 
@@ -155,7 +155,7 @@ and the chat sandbox cannot reach the socket. `CORDATA_APP_CONTROL=off` keeps th
   the settings schema and editor, run board, the field, run feed and menu bar models, and the secret masking (`redact.rs`, re-exporting `harness_security::redact`, tested against
   `proto/fixtures/redact_cases.json`).
 - `cordata-theme`: colour roles with WCAG contrast tests; the terminal's palette reads it.
-- `cordata-app`: the window: `session.rs` (acp-core on a tokio runtime → the reducer → effects), `workspace.rs` and its
+- `cordata-app`: the window: `session.rs` (harness on a tokio runtime → the reducer → effects), `workspace.rs` and its
   modules (`field.rs`, `menubar.rs`, ...), `transcript.rs`, `platform.rs`, `tray.rs` (the native status item), `control.rs` (the typed `harness-protocol` NDJSON control
   socket behind `cordata-app status|ls|do`).
 

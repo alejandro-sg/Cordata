@@ -230,7 +230,7 @@ pub fn check_ollama() -> Check {
     check("Ollama", Level::Warn, "not installed — the Ollama workers are out of the roster", "https://ollama.com/download")
 }
 
-/// The chat model: `CORDATA_NATIVE_MODEL`, else the engine's default (`acp-core`'s `default_model`: Anthropic's, unless only
+/// The chat model: `CORDATA_NATIVE_MODEL`, else the engine's default (`harness`'s `default_model`: Anthropic's, unless only
 /// an Ollama cloud key exists).
 const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 const OLLAMA_CLOUD_DEFAULT: &str = "ollama_cloud::kimi-k3";

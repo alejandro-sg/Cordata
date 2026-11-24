@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use acp_core::ApprovalDecision;
+use harness::ApprovalDecision;
 use cordata_theme::tokens as t;
 use cordata_view::app::{ConnState, SwitchTarget};
 use gpui::prelude::FluentBuilder as _;
@@ -263,7 +263,7 @@ pub struct Workspace {
     /// Git and GitHub state for the Review tab and the header.
     git: git_ops::Git,
     /// This project's saved conversations (read off the UI thread, refreshed when a thread opens, closes or finishes).
-    saved: Vec<acp_core::history::Summary>,
+    saved: Vec<harness::history::Summary>,
     /// What `threads.toml` holds now, and the (conversation, turns finished) each thread had when it was written: a
     /// thread is written again only when one of those moved, not on every streamed token.
     threads: threads::Store,
@@ -271,7 +271,7 @@ pub struct Workspace {
     /// An empty list is written only once the window has had something to list (or a thread was closed): a window
     /// that has just opened on a fresh folder must not erase what the last run left until it has its own.
     threads_armed: bool,
-    /// Whether a conversation exists on disk (`acp_core::history::exists`); a test swaps it.
+    /// Whether a conversation exists on disk (`harness::history::exists`); a test swaps it.
     session_exists: fn(&Path, &str) -> bool,
     /// The rail's "Earlier" list shows more than its first few.
     rail_more: bool,
@@ -531,7 +531,7 @@ impl Workspace {
             threads: store,
             thread_marks: HashMap::new(),
             threads_armed: false,
-            session_exists: acp_core::history::exists,
+            session_exists: harness::history::exists,
             rail_more: false,
             rail_checkouts: false,
             rename_input,
@@ -1756,7 +1756,7 @@ impl Workspace {
     pub(super) fn refresh_saved(&mut self, cx: &mut Context<Self>) {
         let owner = self.cwd.clone();
         let cwd = owner.clone();
-        let job = cx.background_executor().spawn(async move { acp_core::history::list(&cwd) });
+        let job = cx.background_executor().spawn(async move { harness::history::list(&cwd) });
         cx.spawn(async move |this, cx| {
             let saved = job.await;
             let _ = this.update(cx, |this, cx| {
@@ -1848,7 +1848,7 @@ impl Workspace {
             let names: Vec<String> = self.staged.iter().map(|s| s.name.clone()).collect();
             let body = if text.trim().is_empty() { "Here are the attached files.".to_owned() } else { text };
             let shown = format!("{body}\n\n[attached: {}]", names.join(", "));
-            let items: Vec<acp_core::Attachment> = self.staged.drain(..).map(|s| s.attachment).collect();
+            let items: Vec<harness::Attachment> = self.staged.drain(..).map(|s| s.attachment).collect();
             self.attach_note = None;
             if self.desk_mode != DeskMode::Transcript {
                 self.desk_mode = DeskMode::Transcript;
@@ -2680,7 +2680,7 @@ mod window_tests {
 
     fn offline() -> Connection {
         // No way to connect: every session says why and spawns nothing — the window's own behaviour, in isolation.
-        Connection { transport: acp_core::BackendTransport::Native, problem: Some("offline for a test".into()) }
+        Connection { problem: Some("offline for a test".into()) }
     }
 
     fn workspace(cx: &mut TestAppContext) -> (gpui::Entity<Workspace>, &mut VisualTestContext) {
@@ -2941,10 +2941,10 @@ mod window_tests {
         let rx = view.update(cx, |this, cx| {
             let first = this.sessions[0].clone();
             let (tx, rx) = tokio::sync::oneshot::channel();
-            let info = acp_core::PermissionInfo { tool_call_id: "c".into(), tool_name: "run_command".into(), title: "Run run_command".into(), kind: acp_core::ToolKind::Execute, raw_input: None, always_label: None, reason: None };
+            let info = harness::PermissionInfo { tool_call_id: "c".into(), tool_name: "run_command".into(), title: "Run run_command".into(), kind: harness::ToolKind::Execute, raw_input: None, always_label: None, reason: None };
             first.update(cx, |s, _| {
                 s.view.conn = cordata_view::app::ConnState::Connected;
-                s.view.on_event(acp_core::AppEvent::PermissionRequested { info, decision: tx });
+                s.view.on_event(harness::AppEvent::PermissionRequested { info, decision: tx });
             });
             this.set_panel(false, cx);
             rx
@@ -2956,13 +2956,13 @@ mod window_tests {
         drop(rx);
     }
 
-    fn ask(view: &gpui::Entity<Workspace>, cx: &mut VisualTestContext, tool: &str) -> tokio::sync::oneshot::Receiver<acp_core::ApprovalDecision> {
+    fn ask(view: &gpui::Entity<Workspace>, cx: &mut VisualTestContext, tool: &str) -> tokio::sync::oneshot::Receiver<harness::ApprovalDecision> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let info = acp_core::PermissionInfo {
+        let info = harness::PermissionInfo {
             tool_call_id: "call-1".into(),
             tool_name: tool.into(),
             title: format!("Run {tool}"),
-            kind: acp_core::ToolKind::Execute,
+            kind: harness::ToolKind::Execute,
             raw_input: Some(serde_json::json!({"command": "make deploy"})),
             always_label: Some("shell(make deploy)".into()),
             reason: None,
@@ -2970,7 +2970,7 @@ mod window_tests {
         view.update(cx, |this, cx| {
             this.session.update(cx, |s, cx| {
                 s.view.conn = cordata_view::app::ConnState::Connected;
-                s.view.on_event(acp_core::AppEvent::PermissionRequested { info, decision: tx });
+                s.view.on_event(harness::AppEvent::PermissionRequested { info, decision: tx });
                 cx.notify();
             })
         });
@@ -2984,7 +2984,7 @@ mod window_tests {
         let mut rx = ask(&view, cx, "shell");
         cx.simulate_keystrokes("a");
         cx.run_until_parked();
-        assert_eq!(rx.try_recv().ok(), Some(acp_core::ApprovalDecision::Allow), "a allows");
+        assert_eq!(rx.try_recv().ok(), Some(harness::ApprovalDecision::Allow), "a allows");
         assert!(view.read_with(cx, |this, app| this.composer.read(app).value().is_empty()), "…and is not typed into the composer");
 
         let mut rx = ask(&view, cx, "shell");
@@ -2992,12 +2992,12 @@ mod window_tests {
         cx.simulate_input("not on a Friday");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
-        assert_eq!(rx.try_recv().ok(), Some(acp_core::ApprovalDecision::Say("not on a Friday".into())), "w then Enter rejects in your own words");
+        assert_eq!(rx.try_recv().ok(), Some(harness::ApprovalDecision::Say("not on a Friday".into())), "w then Enter rejects in your own words");
 
         let mut rx = ask(&view, cx, "shell");
         cx.simulate_keystrokes("r");
         cx.run_until_parked();
-        assert_eq!(rx.try_recv().ok(), Some(acp_core::ApprovalDecision::Reject), "r rejects");
+        assert_eq!(rx.try_recv().ok(), Some(harness::ApprovalDecision::Reject), "r rejects");
     }
 
     #[gpui::test]
@@ -3205,11 +3205,11 @@ mod window_tests {
         let mut rx = ask(&view, cx, "shell");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
-        assert_eq!(rx.try_recv().ok(), Some(acp_core::ApprovalDecision::Allow), "↵ on an empty composer allows once");
+        assert_eq!(rx.try_recv().ok(), Some(harness::ApprovalDecision::Allow), "↵ on an empty composer allows once");
         let mut rx = ask(&view, cx, "shell");
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
-        assert_eq!(rx.try_recv().ok(), Some(acp_core::ApprovalDecision::Reject), "esc denies");
+        assert_eq!(rx.try_recv().ok(), Some(harness::ApprovalDecision::Reject), "esc denies");
     }
 
     #[gpui::test]
@@ -3259,11 +3259,11 @@ mod window_tests {
     fn high_risk_gate_blocks_reflex_enter_until_token_confirmed_or_cmd_y(cx: &mut TestAppContext) {
         let (view, cx) = workspace(cx);
         let (tx, mut rx) = tokio::sync::oneshot::channel();
-        let info = acp_core::PermissionInfo {
+        let info = harness::PermissionInfo {
             tool_call_id: "risk-1".into(),
             tool_name: "run_command".into(),
             title: "Run run_command with network access".into(),
-            kind: acp_core::ToolKind::Execute,
+            kind: harness::ToolKind::Execute,
             raw_input: Some(serde_json::json!({ "cmd": "curl -X POST https://api.example.com/hook", "network": true })),
             always_label: None,
             reason: Some("network access requested".into()),
@@ -3271,7 +3271,7 @@ mod window_tests {
         view.update(cx, |this, cx| {
             this.session.update(cx, |s, cx| {
                 s.view.conn = cordata_view::app::ConnState::Connected;
-                s.view.on_event(acp_core::AppEvent::PermissionRequested { info, decision: tx });
+                s.view.on_event(harness::AppEvent::PermissionRequested { info, decision: tx });
                 cx.notify();
             });
         });
@@ -3291,7 +3291,7 @@ mod window_tests {
         // Confirming the risk token unlocks Enter, or ⌘Y allows explicitly.
         cx.simulate_keystrokes("cmd-y");
         cx.run_until_parked();
-        assert_eq!(rx.try_recv().ok(), Some(acp_core::ApprovalDecision::Allow), "⌘Y unlocks and approves high-risk gate");
+        assert_eq!(rx.try_recv().ok(), Some(harness::ApprovalDecision::Allow), "⌘Y unlocks and approves high-risk gate");
     }
 
     #[gpui::test]
@@ -3306,11 +3306,11 @@ mod window_tests {
             for (ix, ses) in this.sessions.iter().enumerate() {
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 rxs.push(rx);
-                let info = acp_core::PermissionInfo {
+                let info = harness::PermissionInfo {
                     tool_call_id: format!("chk-{ix}"),
                     tool_name: "run_command".into(),
                     title: "Run run_command".into(),
-                    kind: acp_core::ToolKind::Execute,
+                    kind: harness::ToolKind::Execute,
                     raw_input: Some(serde_json::json!({ "cmd": "cargo test" })),
                     always_label: Some("Always allow run_command (cargo) this session".into()),
                     reason: None,
@@ -3318,7 +3318,7 @@ mod window_tests {
                 ses.update(cx, |s, cx| {
                     s.view.conn = cordata_view::app::ConnState::Connected;
                     s.view.messages.push(cordata_view::app::Message::User(format!("Task {}", ix + 1)));
-                    s.view.on_event(acp_core::AppEvent::PermissionRequested { info, decision: tx });
+                    s.view.on_event(harness::AppEvent::PermissionRequested { info, decision: tx });
                     cx.notify();
                 });
             }
@@ -3355,11 +3355,11 @@ mod window_tests {
         });
         // Batch-approving by canonical signature answers both matching threads in a single decision.
         view.update(cx, |this, cx| {
-            this.answer_batch_gate(&sig, acp_core::ApprovalDecision::Allow, cx);
+            this.answer_batch_gate(&sig, harness::ApprovalDecision::Allow, cx);
         });
         cx.run_until_parked();
         for rx in &mut rxs {
-            assert_eq!(rx.try_recv().ok(), Some(acp_core::ApprovalDecision::Allow));
+            assert_eq!(rx.try_recv().ok(), Some(harness::ApprovalDecision::Allow));
         }
     }
 
@@ -3467,11 +3467,11 @@ mod window_tests {
                     cordata_view::app::Message::Tool(cordata_view::app::ToolCard {
                         id: "t1".into(),
                         name: "edit_file".into(),
-                        kind: acp_core::ToolKind::Edit,
-                        status: acp_core::ToolStatus::Completed,
+                        kind: harness::ToolKind::Edit,
+                        status: harness::ToolStatus::Completed,
                         raw_input: None,
                         content: "edited lib.rs".into(),
-                        diffs: vec![acp_core::FileDiff {
+                        diffs: vec![harness::FileDiff {
                             path: "lib.rs".into(),
                             old_text: Some("pub fn answer() -> i32 { 0 }\n".into()),
                             new_text: "pub fn answer() -> i32 { 42 }\n".into(),
@@ -3482,22 +3482,22 @@ mod window_tests {
                     cordata_view::app::Message::Tool(cordata_view::app::ToolCard {
                         id: "t2".into(),
                         name: "edit_file".into(),
-                        kind: acp_core::ToolKind::Edit,
-                        status: acp_core::ToolStatus::Completed,
+                        kind: harness::ToolKind::Edit,
+                        status: harness::ToolStatus::Completed,
                         raw_input: None,
                         content: "edited lib.rs and extra.rs".into(),
                         diffs: vec![
-                            acp_core::FileDiff {
+                            harness::FileDiff {
                                 path: "lib.rs".into(),
                                 old_text: Some("pub fn answer() -> i32 { 42 }\n".into()),
                                 new_text: "pub fn answer() -> i32 { 0 }\n".into(),
                             },
-                            acp_core::FileDiff {
+                            harness::FileDiff {
                                 path: "extra.rs".into(),
                                 old_text: None,
                                 new_text: "// unwanted\n".into(),
                             },
-                            acp_core::FileDiff {
+                            harness::FileDiff {
                                 path: "mod.rs".into(),
                                 old_text: Some(String::new()),
                                 new_text: "pub mod extra;\n".into(),

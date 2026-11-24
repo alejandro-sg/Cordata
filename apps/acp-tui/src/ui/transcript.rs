@@ -22,7 +22,7 @@ use ratatui::text::{Line, Span};
 
 use super::{help, markdown, text::wrap, tool_card};
 use crate::app::{App, Message};
-use acp_core::ToolStatus;
+use harness::ToolStatus;
 
 pub use cordata_view::view::Kind;
 

@@ -112,7 +112,7 @@ impl App {
 
     pub fn run_permissions(&mut self) {
         let Some(store) = self.store() else { return };
-        let policy = acp_core::policy::Policy::load_in(Some(&store.user_dir), &store.cwd);
+        let policy = harness::policy::Policy::load_in(Some(&store.user_dir), &store.cwd);
         let mut lines = vec!["the agent runs under (from chat.* in your settings; a new session picks up changes):".to_owned()];
         lines.extend(policy.describe().into_iter().map(|line| format!("  {line}")));
         lines.push("every other edit and command asks first; reads and searches do not.".to_owned());
@@ -121,8 +121,8 @@ impl App {
 
     // ------------------------------------------------------ saved sessions
 
-    fn saved_sessions(&mut self) -> Vec<acp_core::history::Summary> {
-        self.store().map(|store| acp_core::history::list_in(&store.user_dir, &store.cwd)).unwrap_or_default()
+    fn saved_sessions(&mut self) -> Vec<harness::history::Summary> {
+        self.store().map(|store| harness::history::list_in(&store.user_dir, &store.cwd)).unwrap_or_default()
     }
 
     pub fn run_history(&mut self) {
@@ -216,7 +216,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use acp_core::{AppEvent, SessionInfo};
+    use harness::{AppEvent, SessionInfo};
     use crate::key::{KeyCode, KeyEvent, KeyModifiers};
     use crate::settings::Scope;
 
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn a_restored_session_is_redrawn_and_takes_over_the_id() {
-        use acp_core::Restored;
+        use harness::Restored;
         let mut rig = rig();
         rig.app.on_event(AppEvent::SessionRestored {
             session_id: "abc-1".into(),

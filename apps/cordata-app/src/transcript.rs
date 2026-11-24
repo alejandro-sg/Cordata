@@ -3,7 +3,7 @@
 //! bordered group with inline unified diffs and subagent progress, and routing/self-heal notices. Every string goes
 //! through `cordata_view::shown` (escapes stripped, credentials masked) before it is laid out.
 
-use acp_core::{FileDiff, ToolStatus};
+use harness::{FileDiff, ToolStatus};
 use cordata_theme::tokens as t;
 use cordata_view::app::{Message, ToolCard};
 use cordata_view::fold::{self, Activity};
@@ -792,7 +792,7 @@ mod tests {
             raw_input: Some(serde_json::json!({ "path": "tui/src/main.rs" })),
             content: String::new(),
             status: ToolStatus::Completed,
-            kind: acp_core::ToolKind::Read,
+            kind: harness::ToolKind::Read,
             diffs: Vec::new(),
         };
         let (verb, subject, parent) = humanize_tool_call(&read_card, &ctx);
@@ -806,7 +806,7 @@ mod tests {
             raw_input: Some(serde_json::json!({ "cmd": "sed -n '50,120p' src/lib.rs" })),
             content: String::new(),
             status: ToolStatus::Completed,
-            kind: acp_core::ToolKind::Execute,
+            kind: harness::ToolKind::Execute,
             diffs: Vec::new(),
         };
         let (verb, subject, _) = humanize_tool_call(&sed_card, &ctx);
@@ -819,7 +819,7 @@ mod tests {
             raw_input: Some(serde_json::json!({ "cmd": "git status" })),
             content: String::new(),
             status: ToolStatus::Completed,
-            kind: acp_core::ToolKind::Execute,
+            kind: harness::ToolKind::Execute,
             diffs: Vec::new(),
         };
         let (verb, subject, _) = humanize_tool_call(&git_card, &ctx);
@@ -832,7 +832,7 @@ mod tests {
             raw_input: Some(serde_json::json!({ "path": "src/main.rs" })),
             content: String::new(),
             status: ToolStatus::InProgress,
-            kind: acp_core::ToolKind::Edit,
+            kind: harness::ToolKind::Edit,
             diffs: Vec::new(),
         };
         let (verb, subject, _) = humanize_tool_call(&pending_edit, &ctx);

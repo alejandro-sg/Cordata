@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use acp_core::{ToolKind, ToolStatus};
+use harness::{ToolKind, ToolStatus};
 
 use crate::app::{Message, TabState, ToolCard};
 use crate::desk::{Area, Touch};
@@ -285,7 +285,7 @@ pub fn territory(per_thread: &[(usize, PathBuf, Vec<Area>)]) -> Vec<Zone> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use acp_core::FileDiff;
+    use harness::FileDiff;
 
     fn card(id: &str, name: &str, kind: ToolKind, status: ToolStatus, input: Option<serde_json::Value>) -> ToolCard {
         ToolCard { id: id.into(), name: name.into(), kind, status, raw_input: input, content: String::new(), diffs: Vec::new() }

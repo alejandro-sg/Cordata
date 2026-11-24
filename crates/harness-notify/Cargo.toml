@@ -1,0 +1,11 @@
+[package]
+name = "harness-notify"
+description = "L3 notification backends of the Cordata harness: terminal OSC 9/777, macOS osascript, silent (harness RFC M8a)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+harness-ui-model = { path = "../harness-ui-model" }

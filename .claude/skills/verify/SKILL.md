@@ -1,7 +1,7 @@
 # Verifying Cordata (100% Pure Rust Architecture)
 
 Cordata runs as a pure Rust workspace with zero Python or daemon dependencies:
-- **Terminal and tools (`crates/`, `apps/`, one root workspace)**: `acp-tui` (interactive chat), `cordata-run` (batch orchestrator), `cordata-doctor` (diagnostics), `cordata-guard` (secrets scan and the pre-tool guard), `cordata-floorplan`, plus the libraries `acp-core`, `cordata-orchestrator`, `cordata-ledger`, `cordata-checkpoints`, `cordata-bus`, `cordata-repomap` and `cordata-economizer`.
+- **Terminal and tools (`crates/`, `apps/`, one root workspace)**: `acp-tui` (interactive chat), `cordata-run` (batch orchestrator), `cordata-doctor` (diagnostics), `cordata-guard` (secrets scan and the pre-tool guard), `cordata-floorplan`, plus the libraries `harness`, `cordata-orchestrator`, `cordata-ledger`, `cordata-checkpoints`, `cordata-bus`, `cordata-repomap` and `cordata-economizer`.
 - **Native macOS app (`apps/cordata-app`)**: `cordata-app` (GPUI native application), `cordata-view`, `cordata-theme`.
 - **Token Economizer (`crates/cordata-economizer`)**: Dynamic tool pruning, micro-skills, loopguard, and cache alignment.
 

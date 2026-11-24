@@ -1,5 +1,5 @@
 //! Tool lifecycle hooks: the spec (what `hooks.json` says, and the approval that pins a project's file). The registry
-//! that runs them, confined or not, is the chat engine's (`acp_core::hooks`); this part is policy (harness RFC M3a).
+//! that runs them, confined or not, is the chat engine's (`harness::hooks`); this part is policy (harness RFC M3a).
 //!
 //! Inspired by the Harness² lifecycle hooks architecture (`harness2/substrate/codex.py`),
 //! lifecycle hooks act inside the tool loop and cannot be bypassed or skipped by the model.
@@ -7,7 +7,7 @@
 //! Hooks can be configured via:
 //! - `.cordata/hooks.json` in the workspace root
 //! - `~/.cordata/hooks.json` globally
-//! - Programmatic configuration on `acp_core::hooks::HooksRegistry`
+//! - Programmatic configuration on `harness::hooks::HooksRegistry`
 //!
 //! Supported events:
 //! - `PreToolUse`: Evaluated before tool execution. Can `Allow` or `Block { reason }`.

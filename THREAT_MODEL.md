@@ -23,7 +23,7 @@ network, which asks on its own. A pending approval that is never answered is den
 not know (an MCP tool) is checked on every field that names a file or holds a command, and then always asks; the auto
 judge and "always allow" never answer for it. A call whose input is not an object is refused when it would write or run.
 
-**Every call, in order** (`crates/acp-core/src/native/engine.rs`, `run_call`):
+**Every call, in order** (`crates/harness/src/native/engine.rs`, `run_call`):
 
 1. **Kill switch.** While `$CORDATA_HOME/HALT` (`~/.cordata/HALT` by default) exists, every call is refused, and every
    orchestrated run parks at its next safe point (between phases; a phase already running finishes). Every sandbox

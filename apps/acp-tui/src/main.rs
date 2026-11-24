@@ -14,7 +14,7 @@ use std::panic;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use acp_core::{AppEvent, BackendTransport, SessionHandle, SessionOptions};
+use harness::{AppEvent, SessionHandle, SessionOptions};
 use anyhow::{Context, Result};
 use clap::Parser;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,7 +71,6 @@ struct Workspace {
     active: usize,
     next_number: usize,
     cwd: PathBuf,
-    transport: BackendTransport,
     debug_log: Option<PathBuf>,
     events: mpsc::UnboundedSender<(usize, AppEvent)>,
     /// Results of work done on this side of the wire (`!commands`), tagged with the slot that asked.
@@ -82,7 +81,6 @@ impl Workspace {
     fn spawn(&mut self, initial_prompt: Option<String>) -> usize {
         let (handle, mut rx) = SessionHandle::spawn(SessionOptions {
             cwd: self.cwd.clone(),
-            transport: self.transport.clone(),
             debug_log: self.debug_log.clone(),
             model: None,
             history: true,
@@ -101,7 +99,7 @@ impl Workspace {
         app.attach_store(settings::Store::discover(&self.cwd));
         app.initial_prompt = initial_prompt;
         // The engine starts in the user file's `chat.mode`; the footer agrees from the first frame.
-        app.mode = acp_core::policy::Policy::load(&self.cwd).mode;
+        app.mode = harness::policy::Policy::load(&self.cwd).mode;
         self.slots.push(Slot {
             number,
             handle: Some(handle),
@@ -197,7 +195,7 @@ impl Workspace {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    acp_core::policy::enforce_cordata_home();
+    harness::policy::enforce_cordata_home();
     let args = Args::parse();
 
     let cwd = match args.cwd {
@@ -207,8 +205,6 @@ async fn main() -> Result<()> {
         None => std::env::current_dir()?,
     };
 
-    let transport = BackendTransport::Native;
-
     let (tx, rx) = mpsc::unbounded_channel();
     let (local_tx, local_rx) = mpsc::unbounded_channel();
     let mut workspace = Workspace {
@@ -216,7 +212,6 @@ async fn main() -> Result<()> {
         active: 0,
         next_number: 1,
         cwd,
-        transport,
         debug_log: args.debug_log,
         events: tx,
         local: local_tx,
@@ -605,11 +600,11 @@ fn signal(workspace: &mut Workspace, caps: &signals::Caps, shown: &mut signals::
 
 fn with_handle(
     workspace: &Workspace,
-    f: impl FnOnce(&SessionHandle) -> acp_core::Result<()>,
-) -> acp_core::Result<()> {
+    f: impl FnOnce(&SessionHandle) -> harness::Result<()>,
+) -> harness::Result<()> {
     match workspace.handle() {
         Some(handle) => f(handle),
-        None => Err(acp_core::Error::SessionClosed),
+        None => Err(harness::Error::SessionClosed),
     }
 }
 

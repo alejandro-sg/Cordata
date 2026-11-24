@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use acp_core::{FileDiff, ToolStatus};
+use harness::{FileDiff, ToolStatus};
 
 use crate::app::{Message, ToolCard};
 use crate::fold::verb;
@@ -672,7 +672,7 @@ mod tests {
         ];
         assert_eq!(receipt(&messages, None).files, 1, "one file edited twice; a failed edit changed nothing");
     }
-    use acp_core::ToolKind;
+    use harness::ToolKind;
     use serde_json::json;
 
     fn card(id: &str, name: &str, input: serde_json::Value, status: ToolStatus) -> ToolCard {
@@ -736,7 +736,7 @@ mod tests {
 
     #[test]
     fn components_are_crates_or_top_folders() {
-        assert_eq!(area_of("crates/acp-core/src/lib.rs"), "acp-core");
+        assert_eq!(area_of("crates/harness/src/lib.rs"), "harness");
         assert_eq!(area_of("docs/app.md"), "docs");
         assert_eq!(area_of("Makefile"), "project root");
         assert_eq!(area_of("crates/x/Cargo.toml"), "x");
@@ -786,15 +786,15 @@ mod tests {
     #[test]
     fn places_with_peers_marks_sensitive_and_cross_thread_overlaps() {
         let cwd = Path::new("/repo");
-        let mut edit = card("1", "edit_file", json!({"path": "/repo/crates/acp-core/src/policy.rs"}), ToolStatus::Completed);
-        edit.diffs.push(FileDiff { path: "/repo/crates/acp-core/src/policy.rs".into(), old_text: Some("a\n".into()), new_text: "b\n".into() });
+        let mut edit = card("1", "edit_file", json!({"path": "/repo/crates/harness/src/policy.rs"}), ToolStatus::Completed);
+        edit.diffs.push(FileDiff { path: "/repo/crates/harness/src/policy.rs".into(), old_text: Some("a\n".into()), new_text: "b\n".into() });
         let msgs = vec![Message::User("tighten policy".into()), Message::Tool(edit)];
-        let peers = vec![(2, vec!["crates/acp-core/src/policy.rs".to_owned()]), (4, vec!["README.md".to_owned()])];
+        let peers = vec![(2, vec!["crates/harness/src/policy.rs".to_owned()]), (4, vec!["README.md".to_owned()])];
         let areas = places_with_peers(&msgs, cwd, None, &peers);
         let p = &areas[0].places[0];
         assert!(p.sensitive, "policy.rs is a sensitive boundary file");
         assert_eq!(p.shared_threads, vec![2]);
-        assert_eq!(candidate_scope(&msgs, cwd), vec!["crates/acp-core".to_owned()]);
+        assert_eq!(candidate_scope(&msgs, cwd), vec!["crates/harness".to_owned()]);
         let summaries = turn_summaries(&msgs);
         assert_eq!(summaries.len(), 1);
         assert_eq!((summaries[0].files, summaries[0].added, summaries[0].removed), (1, 1, 1));

@@ -10,7 +10,7 @@ pub mod text;
 mod tool_card;
 pub mod transcript;
 
-use acp_core::SessionInfo;
+use harness::SessionInfo;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -150,7 +150,7 @@ pub fn render_live(app: &App, width: u16, max_rows: u16) -> LiveFrame {
 
 #[cfg(test)]
 mod tests {
-    use acp_core::{AppEvent, PermissionInfo, SessionInfo, ToolCallInfo, ToolKind, ToolStatus};
+    use harness::{AppEvent, PermissionInfo, SessionInfo, ToolCallInfo, ToolKind, ToolStatus};
 
     use super::*;
     use crate::app::Message;
@@ -240,7 +240,7 @@ mod tests {
     /// `CORDATA_DUMP_DIR=… cargo test dump_inline -- --ignored`: the inline views as ANSI, for looking at.
     #[test]
     fn any_approval_can_be_refused_with_a_reason() {
-        use acp_core::ApprovalDecision::Say;
+        use harness::ApprovalDecision::Say;
         use cordata_view::key::{KeyCode, KeyEvent, KeyModifiers};
         let mut app = connected();
         let mut rx = ask(&mut app, "t1");
@@ -279,7 +279,7 @@ mod tests {
         );
 
         // Expanding applies to reasoning that settles afterwards.
-        app.on_event(AppEvent::TurnComplete(acp_core::StopReason::EndTurn));
+        app.on_event(AppEvent::TurnComplete(harness::StopReason::EndTurn));
         app.thoughts_expanded = true;
         app.messages.push(Message::User("again".into()));
         app.turn_active = true;
@@ -462,7 +462,7 @@ mod tests {
             app.on_event(AppEvent::AgentText(String::from_utf8_lossy(chunk).into()));
             term.show(&mut app);
         }
-        app.on_event(AppEvent::TurnComplete(acp_core::StopReason::EndTurn));
+        app.on_event(AppEvent::TurnComplete(harness::StopReason::EndTurn));
         let all = term.show(&mut app);
         for i in 1..=100 {
             assert!(
@@ -507,10 +507,10 @@ mod tests {
         }));
         let old: String = (1..=40).map(|i| format!("line {i}\n")).collect();
         let new = old.replace("line 20\n", "LINE TWENTY\n");
-        app.on_event(AppEvent::ToolCallUpdated(acp_core::ToolCallPatch {
+        app.on_event(AppEvent::ToolCallUpdated(harness::ToolCallPatch {
             id: id.into(),
             raw_input: Some(serde_json::json!({"cmd": "str_replace", "path": "src/a.rs"})),
-            diffs: Some(vec![acp_core::FileDiff {
+            diffs: Some(vec![harness::FileDiff {
                 path: "/proj/src/a.rs".into(),
                 old_text: Some(old),
                 new_text: new,
@@ -519,7 +519,7 @@ mod tests {
         }));
     }
 
-    fn ask(app: &mut App, id: &str) -> tokio::sync::oneshot::Receiver<acp_core::ApprovalDecision> {
+    fn ask(app: &mut App, id: &str) -> tokio::sync::oneshot::Receiver<harness::ApprovalDecision> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         app.on_event(AppEvent::PermissionRequested {
             info: PermissionInfo {
@@ -577,7 +577,7 @@ mod tests {
                     }
                 })
                 .collect();
-            card.diffs[0] = acp_core::FileDiff {
+            card.diffs[0] = harness::FileDiff {
                 path: "/proj/b.txt".into(),
                 old_text: Some(old),
                 new_text: new,

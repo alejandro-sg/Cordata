@@ -28,7 +28,7 @@ pub fn fork(cwd: &Path, source_id: &str, keep_prompts: usize) -> Result<String, 
     fork_in(&home, cwd, source_id, keep_prompts)
 }
 
-/// `cargo test --release -p acp-core bench_ -- --ignored --nocapture` (scripts/bench.sh).
+/// `cargo test --release -p harness bench_ -- --ignored --nocapture` (scripts/bench.sh).
 #[cfg(test)]
 mod bench {
     use super::*;

@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 /// The seven kinds the guard, the policy and approvals reason about. `Unknown` always asks first.
 ///
-/// The chat engine's nine-variant display enum (`acp_core::ToolKind`) maps onto this by the fixed C-2 table, applied in
-/// `acp_core::ToolKind::protocol` and tested there (`toolkind_mapping`):
+/// The chat engine's nine-variant display enum (`harness::ToolKind`) maps onto this by the fixed C-2 table, applied in
+/// `harness::ToolKind::protocol` and tested there (`toolkind_mapping`):
 /// Read→Read, Search→Search, Edit/Delete/Move→Edit, Execute→Execute, Think→Read, Fetch→Network, Other→Unknown.
 /// The window keeps the nine labels for display.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -1,11 +1,11 @@
 //! How the agent is performing, measured where the person sits: time to the first word, time to the whole answer,
-//! tokens in and out, how full the context is. Fed by the reducer (`App::on_event`) from acp-core's events; nothing
+//! tokens in and out, how full the context is. Fed by the reducer (`App::on_event`) from harness's events; nothing
 //! here reads a clock except through the `Instant`s it is handed, so tests drive it with made-up times.
 
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use acp_core::TokenUsage;
+use harness::TokenUsage;
 
 /// Finished turns kept for the trend line.
 pub const KEPT: usize = 48;
@@ -52,7 +52,7 @@ pub struct Telemetry {
     pub session_in: u64,
     pub session_out: u64,
     pub session_cached: u64,
-    pub last_context: Option<acp_core::ContextBreakdown>,
+    pub last_context: Option<harness::ContextBreakdown>,
 }
 
 impl Telemetry {
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn context_breakdown_separates_instructions_tools_diffs_and_offloads() {
         use crate::app::{Message, ToolCard};
-        use acp_core::{FileDiff, ToolKind, ToolStatus};
+        use harness::{FileDiff, ToolKind, ToolStatus};
         let msgs = vec![
             Message::Info("instructions: AGENTS.md loaded".into()),
             Message::User("refactor parser".into()),

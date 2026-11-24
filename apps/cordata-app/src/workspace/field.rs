@@ -8,7 +8,7 @@
 //! Geometry is `cordata_view::field` (a node keeps its place whatever it is doing). Everything shown is read from
 //! tool calls, approvals and edited files. Scroll pans, ⌘-scroll zooms, dragging the ground pans.
 
-use acp_core::ApprovalDecision;
+use harness::ApprovalDecision;
 use cordata_theme::tokens as t;
 use cordata_view::app::{Message, TabState};
 use cordata_view::desk::Touch;
