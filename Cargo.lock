@@ -3754,6 +3754,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "harness-routing"
+version = "0.5.0"
+
+[[package]]
 name = "harness-sandbox"
 version = "0.5.0"
 dependencies = [

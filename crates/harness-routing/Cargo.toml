@@ -1,0 +1,11 @@
+[package]
+name = "harness-routing"
+description = "L2 sans-I/O router of the Cordata harness: stage ceilings, confirmed escalation, closed fallbacks (harness RFC M9a)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# No runtime and no I/O: the router returns decisions; the orchestrator runs them.
+[dependencies]

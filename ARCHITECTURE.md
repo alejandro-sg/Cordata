@@ -43,6 +43,7 @@ process.
 | `apps/cordata-evolve` | the frozen self-improvement cycle and taste evaluator behind `cordata evolve` (M6c) |
 | `crates/peer-bus` | the per-run message bus workers use to talk to each other; its binary is `cordata-bus` (`cordata-bus mcp` is the shim a worker's CLI starts; M6d) |
 | `crates/harness-repomap` | L3: the ranked repository map behind the `code_map` tool and the workers' task packets (was `cordata-repomap`). Each question word gets a seed, names most files use are damped as hubs, a cut map says how much it cut and what budget fits it all, at most eight projects stay cached, and a `LanguagePlugin` adds a grammar (harness RFC M8b) |
+| `crates/harness-routing` | L2, no I/O: which worker runs a step next. Stage ceilings no escalation passes, escalation only on two fresh failures and once per step, no move across categories unless listed, and fail-open refused (harness RFC M9a; not yet wired into the dispatcher) |
 | `apps/cordata-floorplan` | `cordata floorplan`: an architectural map of a project with the files being worked on, in the terminal or as HTML |
 | `apps/cordata-doctor` | `cordata doctor`, including `--docs` (which doc sections are stale) |
 | `crates/cordata-guard` | `cordata-secrets` (no credential in git); re-exports the guard and masking now in `harness-security` |
