@@ -283,6 +283,9 @@ fn validate_plan(plan: &ExecPlan, confinement: &Confinement) -> Result<(), Sandb
     if plan.argv.is_empty() {
         return Err(SandboxError::Spawn("nothing to run".into()));
     }
+    if let Some(why) = harness_sandbox::refused_env(plan) {
+        return Err(SandboxError::Spawn(why));
+    }
     let inside = |root: &Path| plan.cwd.starts_with(root) || real(&plan.cwd).starts_with(real(root));
     if !inside(&confinement.project) && !confinement.write_roots.iter().any(|r| inside(r)) {
         return Err(SandboxError::Spawn(format!(

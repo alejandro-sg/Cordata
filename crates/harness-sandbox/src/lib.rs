@@ -39,13 +39,29 @@ pub struct ExecPlan {
     pub timeout: Option<Duration>,
 }
 
+/// Variables a plan may never set: the scrubbed allowlist's identity and search paths, and shell start-up hooks. A
+/// plan that could set `PATH`, `HOME` or `BASH_ENV` would choose what a confined command runs or reads (R0b review).
+pub const PROTECTED_ENV: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "CORDATA_HOME", "BASH_ENV", "ENV", "ZDOTDIR", "IFS"];
+
+/// `Some(reason)` when `plan` sets a protected or dynamic-loader variable; every backend refuses such a plan.
+pub fn refused_env(plan: &ExecPlan) -> Option<String> {
+    let bad: Vec<&str> = plan
+        .env
+        .keys()
+        .map(String::as_str)
+        .filter(|k| PROTECTED_ENV.iter().any(|p| k.eq_ignore_ascii_case(p)) || k.starts_with("DYLD_") || k.starts_with("LD_"))
+        .collect();
+    (!bad.is_empty()).then(|| format!("refused: the plan sets protected environment variables ({})", bad.join(", ")))
+}
+
 impl ExecPlan {
     /// `program` with `args`, in `cwd`.
     pub fn new(cwd: impl Into<PathBuf>, argv: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self { argv: argv.into_iter().map(Into::into).collect(), cwd: cwd.into(), env: BTreeMap::new(), timeout: None }
     }
 
-    /// Adds explicit environment variables (merged on top of the sandbox's scrubbed allowlist).
+    /// Adds explicit environment variables, on top of the sandbox's scrubbed allowlist. A plan may not set any of
+    /// [`PROTECTED_ENV`] or a `DYLD_`/`LD_` loader variable: backends refuse it ([`refused_env`]).
     pub fn with_env(mut self, env: impl IntoIterator<Item = (String, String)>) -> Self {
         self.env.extend(env);
         self
