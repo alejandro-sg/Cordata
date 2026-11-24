@@ -114,6 +114,12 @@ credential-shaped token, and `--history` scans every blob.
 - **a scrubbed environment** and no provider key;
 - **egress only through the Agent Vault proxy** (`vault.enabled`); with no proxy the run is refused unless you pass
   `--allow-direct`, which you do knowingly;
+- **H-09 egress rules on macOS** (`sandbox_seatbelt::egress`, harness RFC M9c): Seatbelt cannot match a hostname
+  (a `remote ip` host must be `*` or `localhost`), so a rule set compiles to the offline profile plus one route to the
+  egress proxy, and the proxy decides each host with the same matcher. The offline profile's open loopback is taken
+  away (with a TCP proxy only its port stays), and the route may not name a socket every profile shuts (DNS, Docker,
+  launchd). A rule set that ties or does not parse loads nothing, on macOS and on the box. Not yet wired: `cordata run`
+  still uses the Vault switch above;
 - **checkpoints** before each step in a shadow git repository, and copy-on-write sandboxes for parallel waves, harvested
   only after the step's output is checked.
 

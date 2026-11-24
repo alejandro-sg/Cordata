@@ -50,7 +50,7 @@ process.
 | `crates/cordata-guard` | `cordata-secrets` (no credential in git); re-exports the guard and masking now in `harness-security` |
 | `crates/harness-security` | L1: the environment and home validation, the one redactor, credentials and the Keychain, the guard by `ToolKind`, the person's policy, the auto judge, the hooks spec and the kill switch (harness RFC M2a, M3a) |
 | `crates/harness-protocol` | L0: run events, control lines, tool kinds every crate agrees on (harness RFC M1b) |
-| `crates/harness-sandbox`, `crates/sandbox-seatbelt` | the Sandbox, CowCopy and PeerAuth traits (L1), and the one Seatbelt profile builder for chat and workers (L3; harness RFC M2b) |
+| `crates/harness-sandbox`, `crates/sandbox-seatbelt` | the Sandbox, CowCopy and PeerAuth traits (L1), and the one Seatbelt profile builder for chat and workers (L3; harness RFC M2b), and the H-09 egress rules compiled to an offline profile plus a route to the proxy (M9c; not wired yet) |
 | `crates/sandbox-linux`, `crates/harness-egress` | the Linux bubblewrap backend and the egress proxy (harness RFC R0a, R0b) |
 | `crates/cordata-view`, `cordata-theme`, `cordata-app` | state and palette shared by both front ends; the native window, its field view and its menu bar item (`cordata-view`'s `field`, `runs` and `tray` are the pure models) |
 

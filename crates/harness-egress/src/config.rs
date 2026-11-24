@@ -105,6 +105,8 @@ mod tests {
             "{}",
             r#"{"allow":["1.2.3.4"]}"#,
             r#"{"allow":["a.com"],"extra":1}"#,
+            // H-09: a tie (same host and port) is rejected at load, here as in the Seatbelt compiler (M9c).
+            r#"{"allow":["a.com:443","A.com:443"]}"#,
             r#"{"allow":["a.com"],"swaps":[{"host":"b.com","placeholder":"placeholder-0001","credential":"m"}]}"#,
             r#"{"allow":["a.com"],"swaps":[{"host":"a.com","placeholder":"short","credential":"m"}]}"#,
             r#"{"allow":["a.com"],"swaps":[{"host":"a.com","placeholder":"placeholder-0001","credential":""}]}"#,
