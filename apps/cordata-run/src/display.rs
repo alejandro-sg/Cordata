@@ -15,17 +15,54 @@ pub fn events_path(home: &Path, run_id: &str) -> PathBuf {
     machine::artifacts_dir(home, run_id).join("events.ndjson")
 }
 
-/// Appends one typed [`RunEvent`] as an NDJSON line to `path` (owner-only `0600`).
+/// The most `events.ndjson` grows to; past it, events are no longer recorded (the run's ledger keeps its own).
+pub const EVENTS_MAX_BYTES: u64 = 16 << 20;
+
+/// Appends one typed [`RunEvent`] as an NDJSON line to `path` (owner-only `0600`). Only events the kernel keeps
+/// durably are recorded: `worker` events carry a worker's raw output and stay live-only, as in the ledger. Every line
+/// goes through the one redactor (H-14), and the file stops growing at [`EVENTS_MAX_BYTES`].
 pub fn append_event(path: &Path, event: &RunEvent) {
     use std::os::unix::fs::OpenOptionsExt as _;
+    if event.kind == harness_protocol::RunEventKind::Worker {
+        return;
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() >= EVENTS_MAX_BYTES) {
+        return;
+    }
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Ok(mut out) = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(path)
-        && let Ok(line) = encode_ndjson_line(event)
-    {
+    let Ok(line) = encode_ndjson_line(event) else { return };
+    let (line, _) = harness_security::redact::scrub(&line);
+    if let Ok(mut out) = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(path) {
         let _ = out.write_all(line.as_bytes());
         let _ = out.flush();
+    }
+}
+
+#[cfg(test)]
+mod events_file {
+    use super::*;
+    use harness_protocol::RunEventKind;
+
+    fn event(kind: RunEventKind, fields: serde_json::Value) -> RunEvent {
+        serde_json::from_value(serde_json::to_value(RunEvent::to_value(kind, "run-1", fields)).unwrap()).unwrap()
+    }
+
+    /// A worker's raw output never reaches the file, and what does is scrubbed (review finding on M7).
+    #[test]
+    fn only_durable_scrubbed_events_are_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.ndjson");
+        let key = format!("sk-ant-api03-{}", "Q".repeat(40));
+        append_event(&path, &event(RunEventKind::Worker, serde_json::json!({"payload": {"text": key}})));
+        assert!(!path.exists(), "worker events stay live-only");
+        append_event(&path, &event(RunEventKind::StepResult, serde_json::json!({"reason": format!("failed: {key}")})));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains(&key) && text.contains("[REDACTED]"), "{text}");
+        std::fs::write(&path, vec![b'x'; EVENTS_MAX_BYTES as usize]).unwrap();
+        append_event(&path, &event(RunEventKind::StepResult, serde_json::json!({})));
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), EVENTS_MAX_BYTES, "capped");
     }
 }
 
