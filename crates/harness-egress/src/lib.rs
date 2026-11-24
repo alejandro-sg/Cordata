@@ -13,6 +13,7 @@
 //! swap path refuses with 502 rather than send a credential in the clear.
 
 mod config;
+mod echo;
 mod http;
 mod proxy;
 

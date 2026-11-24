@@ -237,3 +237,44 @@ async fn a_hostile_dns_answer_sends_nothing_upstream() {
     assert!(out.starts_with("HTTP/1.1 403") && !out.contains(SECRET), "{out}");
     assert!(up.seen.lock().unwrap().is_empty());
 }
+
+/// Echoes the key back encoded: as a JSON string, percent-encoded, and inside a base64 blob with a prefix.
+fn echo_encoded(req: &str) -> Vec<u8> {
+    let auth = req.lines().find_map(|l| l.strip_prefix("Authorization: Bearer ")).unwrap_or("none");
+    let json = serde_json::to_string(auth).unwrap();
+    let pct: String = auth.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let b64 = {
+        const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let data = format!("user:{auth}").into_bytes();
+        let mut out = String::new();
+        for c in data.chunks(3) {
+            let b = [c[0], *c.get(1).unwrap_or(&0), *c.get(2).unwrap_or(&0)];
+            let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+            for i in 0..4 {
+                out.push(if i <= c.len() { T[((n >> (18 - 6 * i)) & 63) as usize] as char } else { '=' });
+            }
+        }
+        out
+    };
+    let body = format!("{{\"auth\":{json},\"url\":\"/cb?k={pct}\",\"basic\":\"{b64}\"}}");
+    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+}
+
+/// R0b review: a key reflected JSON-escaped, percent-encoded or base64-encoded is scrubbed too.
+#[tokio::test]
+async fn an_encoded_echo_of_the_key_is_scrubbed() {
+    let up = upstream(echo_encoded).await;
+    let rig = Rig::start(up.addr).await;
+    let resp = rig.http("api.example.com", PLACEHOLDER).await;
+    let seen = up.seen.lock().unwrap().clone();
+    assert!(seen[0].contains(SECRET), "upstream got the real key");
+    let body = resp.split("\r\n\r\n").nth(1).unwrap_or("");
+    let value: serde_json::Value = serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    let auth = value["auth"].as_str().unwrap();
+    assert!(!auth.contains(SECRET), "{auth}");
+    let pct: String = SECRET.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    assert!(!body.contains(&pct), "percent-encoded copy survived: {body}");
+    // The base64 blob no longer decodes to anything containing the key.
+    let basic = value["basic"].as_str().unwrap();
+    assert!(basic.contains("[redacted]"), "{basic}");
+}

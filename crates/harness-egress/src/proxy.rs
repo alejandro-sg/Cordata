@@ -261,7 +261,8 @@ impl Egress {
                     }
                     t = t.replace(&rule.placeholder, value);
                     swapped = true;
-                    secrets.push(value.as_bytes().to_vec());
+                    // Every form the key can echo back in, not only its raw bytes (R0b review).
+                    secrets.extend(crate::echo::echo_forms(value.as_bytes()));
                 }
             }
             Ok(t)
