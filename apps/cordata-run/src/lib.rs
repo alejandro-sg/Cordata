@@ -1,6 +1,7 @@
 //! `cordata-run`: `cordata run | status | show | resume | attach`, which drives the orchestrator (`cordata-orchestrator`) from a
 //! terminal. `status` and `show` only read `state.db`.
 
+pub mod board;
 pub mod cli;
 pub mod config;
 pub mod controls;

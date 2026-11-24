@@ -1,0 +1,220 @@
+{
+  "run_id": "r-board",
+  "quiet_after_s": 600.0,
+  "head_seq": 12,
+  "head_ts": 1700000300.0,
+  "run_state": "execute",
+  "runner": {
+    "kind": "unknown",
+    "since": 1700000300.0
+  },
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "Define RunHandle",
+      "lane": 0,
+      "status": "done",
+      "shown": "done",
+      "since_seq": 4,
+      "worker": "claude_code:sonnet",
+      "attempts": 1,
+      "tokens_in": 1000,
+      "tokens_out": 200,
+      "cost_usd": 0.05,
+      "last_sign": {
+        "seq": 4,
+        "ts": 1700000100.0,
+        "what": "step_result"
+      },
+      "question": null,
+      "file_scope": [
+        "crates/a/"
+      ],
+      "depends_on": []
+    },
+    {
+      "step_id": "s2",
+      "name": "Use RunHandle",
+      "lane": 0,
+      "status": "running",
+      "shown": "unknown",
+      "since_seq": 5,
+      "worker": "claude_code:sonnet",
+      "attempts": 1,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost_usd": 0.0,
+      "last_sign": {
+        "seq": 8,
+        "ts": 1700000180.0,
+        "what": "progress"
+      },
+      "question": null,
+      "file_scope": [
+        "crates/b/"
+      ],
+      "depends_on": [
+        "s1"
+      ]
+    },
+    {
+      "step_id": "s3",
+      "name": "Remote attach",
+      "lane": 1,
+      "status": "needs_you",
+      "shown": "needs_you",
+      "since_seq": 9,
+      "worker": "agy:gemini",
+      "attempts": 1,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost_usd": 0.0,
+      "last_sign": {
+        "seq": 9,
+        "ts": 1700000200.0,
+        "what": "needs_you"
+      },
+      "question": "keep the old field name?",
+      "file_scope": [
+        "apps/r/"
+      ],
+      "depends_on": []
+    },
+    {
+      "step_id": "s4",
+      "name": "Docs",
+      "lane": 2,
+      "status": "failed",
+      "shown": "stalled",
+      "since_seq": 12,
+      "worker": "claude_code:haiku",
+      "attempts": 1,
+      "tokens_in": 300,
+      "tokens_out": 50,
+      "cost_usd": 0.01,
+      "last_sign": {
+        "seq": 12,
+        "ts": 1700000300.0,
+        "what": "step_result"
+      },
+      "question": null,
+      "file_scope": [
+        "docs/"
+      ],
+      "depends_on": []
+    }
+  ],
+  "lanes": [
+    {
+      "name": "core",
+      "steps": [
+        "s1",
+        "s2"
+      ],
+      "state": "done",
+      "done": 1,
+      "total": 2,
+      "now": 3
+    },
+    {
+      "name": "remote",
+      "steps": [
+        "s3"
+      ],
+      "state": "needs_you",
+      "done": 0,
+      "total": 1,
+      "now": 2
+    },
+    {
+      "name": "lane 3",
+      "steps": [
+        "s4"
+      ],
+      "state": "stalled",
+      "done": 0,
+      "total": 1,
+      "now": 4
+    }
+  ],
+  "posts": [
+    {
+      "seq": 1,
+      "event_seq": 3,
+      "ts": 1700000011.0,
+      "step": "s1",
+      "worker": "orchestrator",
+      "kind": "brief",
+      "topic": "run",
+      "line": "Brief for s1: Define RunHandle",
+      "to": null,
+      "reply_to": null,
+      "to_person": false
+    },
+    {
+      "seq": 2,
+      "event_seq": 7,
+      "ts": 1700000118.0,
+      "step": "s3",
+      "worker": "agy:gemini",
+      "kind": "question",
+      "topic": "api",
+      "line": "keep the old field name?",
+      "to": "s2",
+      "reply_to": null,
+      "to_person": false
+    },
+    {
+      "seq": 3,
+      "event_seq": 7,
+      "ts": 1700000119.0,
+      "step": "s2",
+      "worker": "claude_code:sonnet",
+      "kind": "note",
+      "topic": "run",
+      "line": "[done] all good?",
+      "to": null,
+      "reply_to": null,
+      "to_person": false
+    },
+    {
+      "seq": 4,
+      "event_seq": 11,
+      "ts": 1700000229.0,
+      "step": "s4",
+      "worker": "claude_code:haiku",
+      "kind": "worker_done",
+      "topic": "run",
+      "line": "[done] docs written",
+      "to": null,
+      "reply_to": null,
+      "to_person": true
+    }
+  ],
+  "waits": [
+    {
+      "from": "s3",
+      "on": {
+        "kind": "person"
+      },
+      "seq": 9
+    },
+    {
+      "from": "s3",
+      "on": {
+        "kind": "step",
+        "id": "s2"
+      },
+      "seq": 2
+    }
+  ],
+  "stalls": [],
+  "attention": [
+    {
+      "step_id": "s3",
+      "attention": "blocked",
+      "text": "s3 asks: keep the old field name?",
+      "seq": 9
+    }
+  ]
+}

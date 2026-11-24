@@ -91,6 +91,16 @@ enum Command {
         #[arg(long)]
         timeline: bool,
     },
+    /// one run as a team: lanes, members, posts, waits and stalls, from its plan and events
+    Board {
+        #[arg(value_parser = run_id_arg)]
+        run_id: String,
+        /// replay: the board as it stood at this event seq
+        #[arg(long)]
+        upto: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
     /// continue a paused or interrupted run
     Resume {
         #[arg(value_parser = run_id_arg)]
@@ -224,6 +234,7 @@ async fn main() -> ExitCode {
             }
         }
         Command::Export { run_id, otlp } => show::export_cmd(&run_id, otlp),
+        Command::Board { run_id, upto, json } => cordata_run::board::board_cmd(&run_id, upto, json),
         Command::Resume { run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json } => cli::resume(&run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json).await,
         Command::Evolve { target, threshold, dry_run, mutate, propose, propose_usd, propose_workers, cwd, json } => show::evolve_cmd(&target, threshold, dry_run, json, cwd, mutate, propose, propose_usd, propose_workers),
     };

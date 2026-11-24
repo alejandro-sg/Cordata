@@ -32,7 +32,14 @@ pub fn append_event(path: &Path, event: &RunEvent) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let Ok(line) = encode_ndjson_line(event) else { return };
+    // M8c: the board's clock. Every recorded event carries when it was recorded, unless it already says.
+    let mut event = event.clone();
+    if !event.fields.contains_key("ts")
+        && let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+    {
+        event.fields.insert("ts".into(), serde_json::json!((d.as_secs_f64() * 1000.0).round() / 1000.0));
+    }
+    let Ok(line) = encode_ndjson_line(&event) else { return };
     let (line, _) = harness_security::redact::scrub(&line);
     if let Ok(mut out) = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(path) {
         let _ = out.write_all(line.as_bytes());
