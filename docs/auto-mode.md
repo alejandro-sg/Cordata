@@ -4,7 +4,7 @@ Reference for what is built: `crates/harness-security/src/policy/auto` (the judg
 (the folded transcript).
 
 ## Auto mode
-<!-- covers: crates/harness-security/src/policy/auto @ 3c09d20 -->
+<!-- covers: crates/harness-security/src/policy/auto @ f308caa -->
 
 `chat.mode` is `ask` (the default) or `auto`. It is read from the user settings file only; a project or local value is
 ignored with a warning. In a session, ⇧⇥ cycles it (the app also has a chip in the composer footer), and the engine
@@ -47,7 +47,7 @@ expanded row (`auto · read-only fetch`), not as its own line. An ask in auto mo
 (`Auto mode asks: needs the network to POST`).
 
 ## The folded transcript
-<!-- covers: crates/cordata-view/src/fold.rs @ 3c09d20 -->
+<!-- covers: crates/cordata-view/src/fold.rs @ f308caa -->
 
 `fold::rows(messages)` turns the message list into display rows, so a research turn is one line, not a wall:
 
