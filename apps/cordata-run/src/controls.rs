@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use cordata_orchestrator::machine::{ControlRequest, RunControls};
-use harness_protocol::{ControlCommand, ControlLine, Decision};
+use harness_orchestra::control_request_of;
+use harness_protocol::{ControlCommand, ControlLine};
 
 pub struct FileControls {
     path: Option<PathBuf>,
@@ -49,17 +50,9 @@ impl FileControls {
     }
 }
 
-/// The orchestrator's view of a request (its `ControlRequest` keeps string kinds until the run kernel moves, M6a).
+/// The orchestrator's view of a request (delegates to `harness_orchestra::control_request_of`).
 fn request_of(command: ControlCommand) -> ControlRequest {
-    let kind = command.kind().to_owned();
-    let (by, restore, step, text, allowed) = match command {
-        ControlCommand::Pause { restore, by, .. } | ControlCommand::Cancel { restore, by, .. } => (by, restore, None, None, None),
-        ControlCommand::Say { step, text, by } => (by, false, step, text, None),
-        ControlCommand::Interrupt { step, text, by } => (by, false, step, text, None),
-        ControlCommand::Answer { step, text, by } => (by, false, step, Some(text), None),
-        ControlCommand::Permission { step, decision, by } => (by, false, Some(step), None, Some(decision == Decision::Allow)),
-    };
-    ControlRequest { kind, by, restore, step, text, allowed }
+    control_request_of(command)
 }
 
 impl RunControls for FileControls {
@@ -79,6 +72,11 @@ fn append(run_dir: &std::path::Path, command: ControlCommand) -> std::io::Result
     std::fs::create_dir_all(run_dir)?;
     let mut out = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(run_dir.join("control.ndjson"))?;
     writeln!(out, "{}", ControlLine { command, at: harness_checkpoints::now() }.to_line())
+}
+
+/// Appends a typed [`ControlCommand`] to `<run_dir>/control.ndjson` (used by `attach --json` and legacy callers).
+pub fn send_command(run_dir: &std::path::Path, command: ControlCommand) -> std::io::Result<()> {
+    append(run_dir, command)
 }
 
 /// Appends one request line to a run's control file (what `cordata pause|cancel` and front doors do). `kind` is

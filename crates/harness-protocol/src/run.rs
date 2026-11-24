@@ -133,6 +133,25 @@ pub struct RunEvent {
 }
 
 impl RunEvent {
+    /// Builds a typed `RunEvent` from `kind`, `run_id`, and an optional JSON object payload.
+    pub fn new(kind: RunEventKind, run_id: impl Into<String>, payload: Value) -> Self {
+        let fields = match payload {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        Self { kind, run_id: run_id.into(), fields }
+    }
+
+    /// Parses a `RunEvent` from a JSON `Value`, rejecting unknown event kinds.
+    pub fn from_value(value: Value) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(value)
+    }
+
+    /// Serializes the event as a single NDJSON line without its trailing newline.
+    pub fn to_line(&self) -> String {
+        serde_json::to_string(self).expect("a RunEvent serializes")
+    }
+
     /// The event as the JSON object front ends read: `kind` and `run_id` first, then `payload`'s fields in order.
     /// A payload that is not an object adds nothing.
     pub fn to_value(kind: RunEventKind, run_id: &str, payload: Value) -> Value {

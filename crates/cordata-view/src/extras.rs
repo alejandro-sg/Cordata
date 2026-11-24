@@ -84,7 +84,7 @@ impl App {
         }
     }
 
-    /// `/run [goal]`: start an orchestrated multi-agent run from this thread (`G6`).
+    /// `/run [goal]`: start an orchestrated multi-agent run from this thread (`G6`, B6).
     pub fn run_multiagent_run(&mut self, goal: Option<String>) -> Option<Effect> {
         let goal_text = goal.unwrap_or_else(|| {
             self.messages.iter().rev().find_map(|m| if let Message::User(t) = m { Some(t.clone()) } else { None }).unwrap_or_else(|| "build plan".into())
@@ -93,7 +93,16 @@ impl App {
         // One argument each, after `--`: a goal that starts with `-` is still the goal, not a flag. Detached, because a
         // run takes far longer than the launch deadline (shell::TIMEOUT) and must not be killed by it.
         let cwd = self.project_dir();
-        Some(Effect::Exec { program: cordata_bin(), args: vec!["run".into(), "--detach".into(), "--cwd".into(), cwd.display().to_string(), "--".into(), goal_text] })
+        let mut args = vec!["run".into(), "--detach".into(), "--cwd".into(), cwd.display().to_string()];
+        if let Some(session) = &self.session
+            && !session.session_id.is_empty()
+        {
+            args.push("--session-id".into());
+            args.push(session.session_id.clone());
+        }
+        args.push("--".into());
+        args.push(goal_text);
+        Some(Effect::Exec { program: cordata_bin(), args })
     }
 
     /// `/floorplan`: visual architectural map & active-work visualizer.
@@ -222,7 +231,8 @@ mod run_tests {
         app.run_line(text.to_owned())
     }
 
-    /// B6: chat text reaches `cordata run` as one argument after `--`, with no shell to expand it.
+    /// B6: chat text reaches `cordata run` as one argument after `--`, with no shell to expand it, and passes
+    /// `--session-id` when a session is active.
     #[test]
     fn run_effect_is_argv() {
         let mut app = App::new();
@@ -233,6 +243,17 @@ mod run_tests {
         let dash = args.iter().position(|a| a == "--").expect("a -- before the goal");
         assert_eq!(&args[dash + 1..], [goal.to_owned()], "the goal is one argument, untouched");
         assert_eq!(&args[1..4], ["--detach".to_owned(), "--cwd".to_owned(), app.project_dir().display().to_string()]);
+
+        app.session = Some(acp_core::SessionInfo {
+            session_id: "sess-b6-42".into(),
+            cwd: app.project_dir().display().to_string(),
+            model: "m1".into(),
+            transport: "native".into(),
+        });
+        let Some(Effect::Exec { args, .. }) = type_line(&mut app, &format!("/run {goal}")) else { panic!("/run must be an argv launch") };
+        let dash = args.iter().position(|a| a == "--").expect("a -- before the goal");
+        assert_eq!(&args[4..dash], ["--session-id".to_owned(), "sess-b6-42".to_owned()]);
+        assert_eq!(&args[dash + 1..], [goal.to_owned()]);
     }
 
     #[test]

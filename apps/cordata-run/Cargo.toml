@@ -18,6 +18,7 @@ path = "src/main.rs"
 harness-security = { path = "../../crates/harness-security" }
 acp-core.workspace = true
 clap.workspace = true
+futures.workspace = true
 harness-checkpoints = { path = "../../crates/harness-checkpoints" }
 cordata-doctor = { path = "../cordata-doctor" }
 cordata-evolve = { path = "../cordata-evolve" }

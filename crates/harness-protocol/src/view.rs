@@ -43,10 +43,84 @@ pub struct Hello {
     pub nonce: [u8; 16],
 }
 
+/// Errors produced when reading or negotiating a [`Hello`] handshake frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandshakeError {
+    VersionMismatch { expected: u32, got: u32 },
+    InvalidFrame(String),
+    UnexpectedEof,
+}
+
+impl std::fmt::Display for HandshakeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::VersionMismatch { expected, got } => {
+                write!(f, "incompatible schema_version: expected {expected}, got {got}")
+            }
+            Self::InvalidFrame(msg) => write!(f, "invalid Hello frame: {msg}"),
+            Self::UnexpectedEof => write!(f, "unexpected EOF waiting for Hello frame"),
+        }
+    }
+}
+
+impl std::error::Error for HandshakeError {}
+
 impl Hello {
+    pub fn new(peer: PeerKind, host: impl Into<String>, nonce: [u8; 16]) -> Self {
+        Self {
+            schema_version: crate::SCHEMA_VERSION,
+            peer,
+            host: host.into(),
+            nonce,
+        }
+    }
+
     pub fn compatible(&self) -> bool {
         self.schema_version == crate::SCHEMA_VERSION
     }
+
+    /// Validates that `remote` speaks the exact same [`SCHEMA_VERSION`](crate::SCHEMA_VERSION) as `self`.
+    pub fn negotiate(&self, remote: &Hello) -> Result<(), HandshakeError> {
+        if !self.compatible() {
+            return Err(HandshakeError::VersionMismatch {
+                expected: crate::SCHEMA_VERSION,
+                got: self.schema_version,
+            });
+        }
+        if remote.schema_version != self.schema_version {
+            return Err(HandshakeError::VersionMismatch {
+                expected: self.schema_version,
+                got: remote.schema_version,
+            });
+        }
+        Ok(())
+    }
+
+    /// Serializes this `Hello` as one NDJSON frame (with trailing `\n`).
+    pub fn to_ndjson_line(&self) -> String {
+        encode_ndjson_line(self).expect("Hello always serializes")
+    }
+
+    /// Parses one NDJSON line as a `Hello` frame.
+    pub fn from_ndjson_line(line: &str) -> Result<Self, HandshakeError> {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            return Err(HandshakeError::UnexpectedEof);
+        }
+        serde_json::from_str(trimmed).map_err(|e| HandshakeError::InvalidFrame(e.to_string()))
+    }
+}
+
+/// Encodes any serializable protocol frame as one NDJSON line ending with `\n`.
+pub fn encode_ndjson_line<T: Serialize>(frame: &T) -> Result<String, serde_json::Error> {
+    let mut line = serde_json::to_string(frame)?;
+    line.push('\n');
+    Ok(line)
+}
+
+/// Decodes one NDJSON line (with or without trailing `\r\n`) into a typed protocol frame.
+pub fn decode_ndjson_line<T: serde::de::DeserializeOwned>(line: &str) -> Result<T, serde_json::Error> {
+    serde_json::from_str(line.trim_end_matches(['\r', '\n']))
 }
 
 #[cfg(test)]

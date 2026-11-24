@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use cordata_run::cli::{self, RunArgs};
-use cordata_run::detach;
+use cordata_run::{detach, show};
 
 #[derive(Parser)]
 #[command(name = "cordata-run", about = "run, inspect and resume orchestrated coding tasks (native)")]
@@ -118,6 +118,9 @@ enum Command {
     Attach {
         #[arg(value_parser = run_id_arg)]
         run_id: String,
+        /// stream live typed NDJSON protocol frames starting with Hello
+        #[arg(long)]
+        json: bool,
     },
     /// export a run as OpenTelemetry GenAI spans
     Export {
@@ -212,11 +215,17 @@ async fn main() -> ExitCode {
             cli::run(RunArgs { goal, cwd, workers, dispatch, allow_direct, max_usd, max_rounds, max_parallel, no_harden, review_plan, no_research, research, no_conformance, no_tier2, no_step_check, no_screen, json, run_id, session_id, land, detach }).await
         }
         Command::Status { json } => cli::status_cmd(json),
-        Command::Show { run_id, json, step, attempt, follow, timeline } => cli::show_cmd(&run_id, json, step.as_deref(), attempt, follow, timeline),
-        Command::Attach { run_id } => detach::attach(&run_id),
-        Command::Export { run_id, otlp } => cli::export_cmd(&run_id, otlp),
+        Command::Show { run_id, json, step, attempt, follow, timeline } => show::show_cmd(&run_id, json, step.as_deref(), attempt, follow, timeline),
+        Command::Attach { run_id, json } => {
+            if json {
+                detach::attach_json(&run_id).await
+            } else {
+                detach::attach(&run_id)
+            }
+        }
+        Command::Export { run_id, otlp } => show::export_cmd(&run_id, otlp),
         Command::Resume { run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json } => cli::resume(&run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json).await,
-        Command::Evolve { target, threshold, dry_run, mutate, propose, propose_usd, propose_workers, cwd, json } => cli::evolve_cmd(&target, threshold, dry_run, json, cwd, mutate, propose, propose_usd, propose_workers),
+        Command::Evolve { target, threshold, dry_run, mutate, propose, propose_usd, propose_workers, cwd, json } => show::evolve_cmd(&target, threshold, dry_run, json, cwd, mutate, propose, propose_usd, propose_workers),
     };
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }

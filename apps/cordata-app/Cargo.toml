@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 acp-core.workspace = true
+harness-protocol = { path = "../../crates/harness-protocol" }
 harness-security = { path = "../../crates/harness-security" }
 cordata-view.workspace = true
 cordata-theme.workspace = true
