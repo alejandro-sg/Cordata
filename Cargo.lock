@@ -3757,6 +3757,7 @@ dependencies = [
 name = "harness-review"
 version = "0.5.0"
 dependencies = [
+ "harness-security",
  "serde",
  "serde_json",
  "tempfile",

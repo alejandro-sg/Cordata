@@ -50,7 +50,10 @@ pub struct ReviewPolicy {
 
 impl Default for ReviewPolicy {
     fn default() -> Self {
-        Self { per_turn: false, per_step: true }
+        Self {
+            per_turn: false,
+            per_step: true,
+        }
     }
 }
 
@@ -60,7 +63,9 @@ pub fn parse_findings(answer: &str) -> Option<Vec<Finding>> {
     struct Answer {
         findings: Vec<Finding>,
     }
-    serde_json::from_str::<Answer>(answer.trim()).ok().map(|a| a.findings)
+    serde_json::from_str::<Answer>(answer.trim())
+        .ok()
+        .map(|a| a.findings)
 }
 
 #[cfg(test)]
@@ -71,8 +76,14 @@ mod tests {
     fn no_judge_per_turn_by_default_and_answers_parse_strictly() {
         assert!(!ReviewPolicy::default().per_turn && ReviewPolicy::default().per_step);
         let f = parse_findings(r#"{"findings":[{"severity":"major","scope":"src/a.rs","issue_key":"unwrap","text":"may panic"}]}"#).unwrap();
-        assert_eq!((f[0].severity, f[0].issue_key.as_str()), (Severity::Major, "unwrap"));
-        assert!(parse_findings("looks good to me").is_none(), "prose is not zero findings");
+        assert_eq!(
+            (f[0].severity, f[0].issue_key.as_str()),
+            (Severity::Major, "unwrap")
+        );
+        assert!(
+            parse_findings("looks good to me").is_none(),
+            "prose is not zero findings"
+        );
         assert_eq!(finding_id("r1", 2, 3), "r1-2-3");
     }
 }
