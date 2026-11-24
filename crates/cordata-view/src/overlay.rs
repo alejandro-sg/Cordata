@@ -15,6 +15,8 @@ use crate::key::{KeyEvent, MouseEvent};
 pub enum Kind {
     Palette,
     Review,
+    /// The run board (M8c, Ctrl+B).
+    Board,
 }
 
 /// What an overlay asks the app to do after an input.
@@ -47,6 +49,8 @@ pub trait View: Any {
     fn on_mouse(&mut self, app: &mut App, mouse: MouseEvent) -> Outcome;
     /// The working-tree diff the review asked for has arrived (`LocalEvent::ReviewDone`).
     fn review_loaded(&mut self, _outcome: &crate::shell::Outcome) {}
+    /// The board the board overlay asked for has arrived (`LocalEvent::BoardDone`).
+    fn board_loaded(&mut self, _outcome: &crate::shell::Outcome) {}
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }

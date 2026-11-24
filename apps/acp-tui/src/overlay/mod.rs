@@ -9,6 +9,7 @@
 //! An overlay is plain state plus three pure-ish functions — `render` (into a full-screen `Buffer`), `on_key` and
 //! `on_mouse` (each returns an [`Outcome`]) — so every one is tested without a terminal.
 
+mod board;
 mod palette;
 mod review;
 
@@ -18,6 +19,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
+pub use board::Board;
 pub use palette::Palette;
 pub use review::Review;
 
@@ -30,6 +32,7 @@ pub use cordata_view::overlay::{Kind, Outcome};
 pub enum Overlay {
     Palette(Palette),
     Review(Review),
+    Board(Board),
 }
 
 impl Overlay {
@@ -37,6 +40,7 @@ impl Overlay {
         match kind {
             Kind::Palette => Overlay::Palette(Palette::new(app)),
             Kind::Review => Overlay::Review(Review::loading()),
+            Kind::Board => Overlay::Board(Board::loading()),
         }
     }
 
@@ -44,6 +48,7 @@ impl Overlay {
         match self {
             Overlay::Palette(_) => Kind::Palette,
             Overlay::Review(_) => Kind::Review,
+            Overlay::Board(_) => Kind::Board,
         }
     }
 
@@ -54,6 +59,7 @@ impl Overlay {
         match self {
             Overlay::Palette(view) => view.render(app, &mut buffer, area),
             Overlay::Review(view) => view.render(app, &mut buffer, area),
+            Overlay::Board(view) => view.render(app, &mut buffer, area),
         }
         buffer
     }
@@ -62,6 +68,7 @@ impl Overlay {
         match self {
             Overlay::Palette(view) => view.on_key(app, key),
             Overlay::Review(view) => view.on_key(app, key),
+            Overlay::Board(view) => view.on_key(app, key),
         }
     }
 
@@ -69,6 +76,7 @@ impl Overlay {
         match self {
             Overlay::Palette(view) => view.on_mouse(app, mouse),
             Overlay::Review(view) => view.on_mouse(app, mouse),
+            Overlay::Board(view) => view.on_mouse(app, mouse),
         }
     }
 }
@@ -178,6 +186,12 @@ impl cordata_view::overlay::View for Overlay {
     fn review_loaded(&mut self, outcome: &crate::shell::Outcome) {
         if let Overlay::Review(review) = self {
             review.load(outcome);
+        }
+    }
+
+    fn board_loaded(&mut self, outcome: &crate::shell::Outcome) {
+        if let Overlay::Board(board) = self {
+            board.load(outcome);
         }
     }
 

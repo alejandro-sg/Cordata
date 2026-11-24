@@ -105,6 +105,12 @@ pub enum Effect {
     Copy(String),
     /// Read the working tree's diff for the review overlay; it comes back as `LocalEvent::ReviewDone`.
     Review,
+    /// The run board (M8c): `cordata board RUN [--upto N] --json` for `run` (the newest run in this project when
+    /// `None`); it comes back as `LocalEvent::BoardDone`.
+    Board {
+        run: Option<String>,
+        upto: Option<u64>,
+    },
     Quit,
 }
 
@@ -113,6 +119,8 @@ pub enum Effect {
 pub enum LocalEvent {
     /// The review overlay's `git diff`.
     ReviewDone(crate::shell::Outcome),
+    /// The board overlay's `cordata board --json`.
+    BoardDone(crate::shell::Outcome),
     ShellDone {
         command: String,
         outcome: crate::shell::Outcome,
@@ -762,6 +770,9 @@ impl App {
             if ctrl && key.code == KeyCode::Char('k') {
                 return self.open_overlay(crate::overlay::Kind::Palette);
             }
+            if ctrl && key.code == KeyCode::Char('b') {
+                return self.open_overlay(crate::overlay::Kind::Board);
+            }
             if let KeyCode::F(4) = key.code { return self.open_overlay(crate::overlay::Kind::Review) }
         }
 
@@ -896,7 +907,11 @@ impl App {
     /// Open an overlay (closing any other). The review needs the diff, which the event loop fetches.
     pub fn open_overlay(&mut self, kind: crate::overlay::Kind) -> Option<Effect> {
         self.overlay = (self.overlay_factory)(kind, self);
-        (kind == crate::overlay::Kind::Review).then_some(Effect::Review)
+        match kind {
+            crate::overlay::Kind::Review => Some(Effect::Review),
+            crate::overlay::Kind::Board => Some(Effect::Board { run: None, upto: None }),
+            crate::overlay::Kind::Palette => None,
+        }
     }
 
     /// Run what an overlay asked for: close it, open the next one, hand the effect on.
@@ -1007,6 +1022,12 @@ impl App {
             LocalEvent::ReviewDone(outcome) => {
                 if let Some(overlay) = self.overlay.as_mut() {
                     overlay.review_loaded(&outcome);
+                }
+                return;
+            }
+            LocalEvent::BoardDone(outcome) => {
+                if let Some(overlay) = self.overlay.as_mut() {
+                    overlay.board_loaded(&outcome);
                 }
                 return;
             }

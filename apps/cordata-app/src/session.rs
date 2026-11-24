@@ -315,6 +315,8 @@ impl Session {
                 cx.emit(SessionEvent::Window(WindowRequest::Review));
                 Ok(())
             }
+            // The window shows the board as its own sheet beside the field, not as a terminal overlay.
+            Effect::Board { .. } => Ok(()),
         };
         if let Err(error) = sent {
             self.view.messages.push(Message::Error(format!("session unavailable: {error}")));

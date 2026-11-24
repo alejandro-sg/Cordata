@@ -535,6 +535,14 @@ async fn run(
                     });
                     Ok(())
                 }
+                Effect::Board { run, upto } => {
+                    let slot = &workspace.slots[workspace.active];
+                    let (number, cwd, tx) = (slot.number, slot.app.project_dir(), workspace.local.clone());
+                    tokio::task::spawn_blocking(move || {
+                        let _ = tx.send((number, LocalEvent::BoardDone(board_json(&cwd, run, upto))));
+                    });
+                    Ok(())
+                }
                 Effect::Copy(text) => {
                     copy_to_clipboard(&text);
                     Ok(())
@@ -606,6 +614,30 @@ fn with_handle(
         Some(handle) => f(handle),
         None => Err(harness::Error::SessionClosed),
     }
+}
+
+/// The board overlay's data (M8c): `cordata board RUN [--upto N] --json`, for `run` or else the newest run in this
+/// project (`cordata status --json`, picked as the window picks). Argument vectors only, never a shell.
+fn board_json(cwd: &std::path::Path, run: Option<String>, upto: Option<u64>) -> shell::Outcome {
+    let cordata = extras::cordata_bin();
+    let failed = |why: &str| shell::Outcome { output: why.to_owned(), code: Some(1), timed_out: false, cut: false };
+    let run = match run {
+        Some(run) => run,
+        None => {
+            let status = shell::run_argv_keeping(&cordata, &["status".into(), "--json".into()], cwd, shell::TIMEOUT, 1 << 20);
+            let Ok(status) = serde_json::from_str::<serde_json::Value>(status.output.trim()) else { return failed("cordata status did not read") };
+            match cordata_view::runs::pick(&status, cwd).into_iter().next() {
+                Some(run) => run,
+                None => return failed("no run in this project"),
+            }
+        }
+    };
+    let mut args = vec!["board".to_owned(), run];
+    if let Some(n) = upto {
+        args.extend(["--upto".to_owned(), n.to_string()]);
+    }
+    args.push("--json".into());
+    shell::run_argv_keeping(&cordata, &args, cwd, shell::TIMEOUT, 4 << 20)
 }
 
 /// The system clipboard: `pbcopy` on macOS, `wl-copy` / `xclip` elsewhere, and the terminal's own OSC 52 when none of

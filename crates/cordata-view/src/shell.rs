@@ -62,6 +62,11 @@ fn augmented_path() -> String {
 /// Run `program` with `args` as its argument vector, never through a shell: text in an argument stays one argument,
 /// so `$(…)`, backticks and quotes in it are not expanded (`/run`, B6). stderr is merged into stdout.
 pub fn run_argv(program: &str, args: &[String], cwd: &Path, timeout: Duration) -> Outcome {
+    run_argv_keeping(program, args, cwd, timeout, KEEP_BYTES)
+}
+
+/// [`run_argv`], keeping up to `keep` bytes of output (a board's JSON is larger than a command's usual tail).
+pub fn run_argv_keeping(program: &str, args: &[String], cwd: &Path, timeout: Duration, keep: usize) -> Outcome {
     let mut command = Command::new(program);
     command.args(args);
     let (reader, writer) = match std::io::pipe() {
@@ -72,7 +77,7 @@ pub fn run_argv(program: &str, args: &[String], cwd: &Path, timeout: Duration) -
         return Outcome { output: format!("could not start {program}"), code: None, timed_out: false, cut: false };
     };
     command.stdout(writer).stderr(stderr);
-    collect(command, Some(reader), program, cwd, timeout, KEEP_BYTES, None)
+    collect(command, Some(reader), program, cwd, timeout, keep, None)
 }
 
 /// How an argv launch is shown in the transcript: each argument quoted when it needs it (display only, never run).
