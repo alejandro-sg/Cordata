@@ -143,10 +143,16 @@ SHA-256 of its command, arguments and environment values. A `git pull` or checko
 server back again ("changed since you approved it"); a nested checkout or worktree is a different folder and asks on its
 own; a repository's own settings cannot approve anything, and a project server never replaces one of yours with the same
 name. Servers
-start with an allowlisted environment (`PATH`, `HOME`, locale; no provider keys) plus their own `env` block, and stop
-with the session. Every MCP tool call asks first, like an edit.
+start with an allowlisted environment (`PATH`, `HOME`, locale; no provider keys) plus their own `env` block, which may
+not set `PATH`, `HOME`, `DYLD_*`, `LD_*` or the other protected variables (such a server does not start), and stop with
+the session. Every MCP tool call is guarded by kind and asks first, like an edit.
 
-Not covered: a started server runs with your rights, outside the command sandbox.
+Since harness RFC M4b a server runs inside the command sandbox (H-15): it writes only the project and temporary
+folders, cannot read `.env` files or credential folders, and has no network.
+
+**Known limit (M4b follow-up):** every server gets the same confinement, network off. A server that needs the internet
+(a GitHub or web-search server) fails to start rather than running unconfined; a per-server confinement with an egress
+allowance is not built yet.
 
 ## Tool hooks
 
@@ -202,3 +208,5 @@ ending it, so a turn in progress keeps running until you quit with ⌘Q.
 - Session masking is pattern-based; a secret with no recognisable shape is saved as typed.
 - The command screen is a model and can be wrong; the pattern guard and the no-network, no-write sandbox stay underneath it.
 - Seatbelt is macOS-only and `sandbox-exec` is deprecated by Apple; if it disappears, commands stop running (fail closed).
+- MCP servers share one confinement with the network off, so a server that needs the network does not start (see MCP
+  servers).
