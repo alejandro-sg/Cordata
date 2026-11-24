@@ -1,6 +1,6 @@
 # One workspace for Cordata (harness RFC M1a): library crates under crates/, hosts and tools under apps/.
 #
-#   crates/  harness, cordata-guard, cordata-repomap, cordata-orchestrator,
+#   crates/  harness, cordata-guard, harness-repomap, cordata-orchestrator,
 #            cordata-view, harness-*, isolation-cow, peer-bus, pipeline-coding, sandbox-seatbelt, store-sqlite, worker-*
 #   apps/    cordata-run, acp-tui, cordata-app (Cordata.app, docs/app.md), cordata-doctor, cordata-floorplan,
 #            cordata-quota, cordata-theme
@@ -8,7 +8,7 @@
 resolver = "3"
 members = [
     "crates/harness", "crates/cordata-guard",
-    "crates/cordata-orchestrator", "crates/cordata-repomap", "crates/cordata-view", "crates/harness-bench", "crates/harness-checkpoints", "crates/harness-context", "crates/harness-egress", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-notify", "crates/harness-ui-model", "crates/harness-tools", "crates/isolation-cow", "crates/peer-bus", "crates/pipeline-coding", "crates/sandbox-linux", "crates/sandbox-seatbelt", "crates/store-sqlite", "crates/worker-cli", "crates/worker-native",
+    "crates/cordata-orchestrator", "crates/harness-repomap", "crates/cordata-view", "crates/harness-bench", "crates/harness-checkpoints", "crates/harness-context", "crates/harness-egress", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-notify", "crates/harness-ui-model", "crates/harness-tools", "crates/isolation-cow", "crates/peer-bus", "crates/pipeline-coding", "crates/sandbox-linux", "crates/sandbox-seatbelt", "crates/store-sqlite", "crates/worker-cli", "crates/worker-native",
     "apps/acp-tui", "apps/cordata-app", "apps/cordata-doctor", "apps/cordata-evolve", "apps/cordata-floorplan", "apps/cordata-quota", "apps/cordata-run", "apps/cordata-theme",
 ]
 
@@ -38,7 +38,7 @@ libc = "0.2"
 # The SYNTHESIZE check: syntax of Python (tree-sitter), JSON, TOML and YAML files, and imports between project modules.
 tree-sitter = "0.26"
 tree-sitter-python = "0.25"
-# The repo map (crates/cordata-repomap): definitions and references for Rust, TypeScript/JavaScript and Go too.
+# The repo map (crates/harness-repomap): definitions and references for Rust, TypeScript/JavaScript and Go too.
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
 tree-sitter-javascript = "0.23"

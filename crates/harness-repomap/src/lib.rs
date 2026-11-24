@@ -38,9 +38,13 @@ const EXPAND_PER_TERM: usize = 4;
 const EXPAND_WEIGHT: f64 = 0.6;
 /// Characters per token, for the budget (code averages a little under four).
 const CHARS_PER_TOKEN: usize = 4;
+/// Room kept for the "…N definitions cut" line.
+const NOTICE_RESERVE: usize = 64;
+/// Hub blocking applies from this many files up; in a small project every name looks like a hub.
+const HUB_MIN_FILES: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Lang {
+pub(crate) enum Lang {
     Rust,
     Python,
     TypeScript,
@@ -142,6 +146,8 @@ pub struct RepoMap {
     /// Every word the code uses in names and comments, embedded once: what a question's words are matched against
     /// when they are not the code's own.
     vocab: HashMap<String, Vec<f32>>,
+    /// Languages registered with [`RepoMap::with_language`], tried before the built-ins.
+    plugins: Vec<std::sync::Arc<lang::Registered>>,
 }
 
 /// A local static embedding model (Model2Vec): a token-table lookup and a mean, no network, no GPU — microseconds per
@@ -203,7 +209,7 @@ fn def_text(path: &Path, d: &Def) -> String {
 
 impl RepoMap {
     pub fn new(root: &Path) -> Self {
-        Self { root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()), files: BTreeMap::new(), embedder: None, vocab: HashMap::new() }
+        Self { root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()), files: BTreeMap::new(), embedder: None, vocab: HashMap::new(), plugins: Vec::new() }
     }
 
     /// Ranks with `embedder` too (definitions are embedded as they are parsed; set it before the first refresh).
@@ -212,17 +218,28 @@ impl RepoMap {
         self
     }
 
+    /// Maps files with these extensions with `plugin`'s grammar too (set it before the first refresh).
+    pub fn with_language(mut self, plugin: impl LanguagePlugin + 'static) -> Self {
+        self.plugins.push(lang::Registered::new(plugin));
+        self
+    }
+
+    fn grammar_of(&self, path: &Path) -> Option<lang::Grammar> {
+        let ext = path.extension()?.to_str()?;
+        self.plugins.iter().find(|p| p.handles(ext)).map(|p| lang::Grammar::Plugin(p.clone())).or_else(|| Lang::of(path).map(lang::Grammar::Builtin))
+    }
+
     /// Walks the tree (gitignore-aware) and re-parses only files that are new or changed; forgets deleted ones.
     pub fn refresh(&mut self) -> Refresh {
         let start = Instant::now();
-        let mut seen: Vec<(PathBuf, Lang, Stamp)> = Vec::new();
+        let mut seen: Vec<(PathBuf, lang::Grammar, Stamp)> = Vec::new();
         let walk = ignore::WalkBuilder::new(&self.root).hidden(true).git_ignore(true).require_git(false).build();
         for entry in walk.flatten() {
             if seen.len() >= MAX_FILES {
                 break;
             }
             let path = entry.path();
-            let Some(lang) = Lang::of(path) else { continue };
+            let Some(lang) = self.grammar_of(path) else { continue };
             let Ok(meta) = entry.metadata() else { continue };
             if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
                 continue;
@@ -230,7 +247,7 @@ impl RepoMap {
             let Ok(rel) = path.strip_prefix(&self.root) else { continue };
             seen.push((rel.to_path_buf(), lang, (meta.len(), meta.modified().ok())));
         }
-        let stale: Vec<(PathBuf, Lang, Stamp)> =
+        let stale: Vec<(PathBuf, lang::Grammar, Stamp)> =
             seen.iter().filter(|(rel, _, stamp)| self.files.get(rel).is_none_or(|f| f.stamp != *stamp)).cloned().collect();
         let parsed = parse_all(&self.root, &stale);
         let keep: HashSet<&PathBuf> = seen.iter().map(|(rel, _, _)| rel).collect();
@@ -304,27 +321,48 @@ impl RepoMap {
     /// ```text
     /// crates/cordata-guard/src/redact.rs
     ///   98│ pub fn scrub(text: &str) -> (String, usize) {
+    /// …12 definitions cut; tokens=2400 would fit all
     /// ```
+    ///
+    /// Seeding (T6): with a question, each of its words first gets its best-ranked definition that names it, so no
+    /// word of the question goes unanswered while the budget lasts; then the rest in rank order. Whatever does not fit
+    /// is counted in a last line, with the budget that would fit it all (T8), instead of being cut silently.
     pub fn render(&self, query: &str, mentioned: &[&str], budget_tokens: usize) -> String {
-        let budget = budget_tokens * CHARS_PER_TOKEN;
+        // The cut line's room comes out of the budget too, so the whole map stays within it.
+        let budget = (budget_tokens * CHARS_PER_TOKEN).saturating_sub(NOTICE_RESERVE);
+        let ranked = self.rank(query, mentioned);
+        let mut order: Vec<usize> = Vec::with_capacity(ranked.len());
+        for term in words(query) {
+            let stemmed = stem(&term);
+            let seed = ranked.iter().position(|h| h.score > 0.0 && words(&h.def.name).iter().any(|w| *w == term || stem(w) == stemmed));
+            if let Some(at) = seed.filter(|at| !order.contains(at)) {
+                order.push(at);
+            }
+        }
+        let seeded = order.clone();
+        order.extend((0..ranked.len()).filter(|i| !seeded.contains(i)));
+        let relevant = |h: &Hit| query.trim().is_empty() || h.score > 0.0;
         let mut by_file: Vec<(PathBuf, Vec<Def>)> = Vec::new();
-        let mut used = 0;
-        for hit in self.rank(query, mentioned) {
+        let (mut used, mut cut, mut wanted) = (0usize, 0usize, 0usize);
+        let mut headers: HashSet<&Path> = HashSet::new();
+        for &at in &order {
+            let hit = &ranked[at];
             let line = format!("  {:>4}│ {}\n", hit.def.line, hit.def.sig);
+            if relevant(hit) {
+                wanted += line.len() + if headers.insert(hit.path.as_path()) { hit.path.as_os_str().len() + 1 } else { 0 };
+            }
             let header = if by_file.iter().any(|(p, _)| *p == hit.path) { 0 } else { hit.path.as_os_str().len() + 1 };
             if used + header + line.len() > budget {
-                if used + 40 > budget {
-                    break;
-                }
+                cut += usize::from(relevant(hit));
                 continue;
             }
             used += header + line.len();
             match by_file.iter_mut().find(|(p, _)| *p == hit.path) {
-                Some((_, defs)) => defs.push(hit.def),
-                None => by_file.push((hit.path, vec![hit.def])),
+                Some((_, defs)) => defs.push(hit.def.clone()),
+                None => by_file.push((hit.path.clone(), vec![hit.def.clone()])),
             }
         }
-        let mut out = String::with_capacity(used);
+        let mut out = String::with_capacity(used + 64);
         for (path, mut defs) in by_file {
             defs.sort_by_key(|d| d.line);
             out.push_str(&path.to_string_lossy());
@@ -332,6 +370,9 @@ impl RepoMap {
             for def in defs {
                 out.push_str(&format!("  {:>4}│ {}\n", def.line, def.sig));
             }
+        }
+        if cut > 0 {
+            out.push_str(&format!("…{cut} definitions cut; tokens={} would fit all\n", wanted.div_ceil(CHARS_PER_TOKEN)));
         }
         out
     }
@@ -379,6 +420,15 @@ impl RepoMap {
             personal.iter_mut().for_each(|p| *p /= total);
         }
 
+        // Hubs: a name that most files refer to (a logger, a common helper) carries no signal about any one question.
+        let mut referencers: HashMap<&str, usize> = HashMap::new();
+        for (_, f) in &files {
+            for name in f.refs.keys() {
+                *referencers.entry(name.as_str()).or_default() += 1;
+            }
+        }
+        let hub = |name: &str| if n >= HUB_MIN_FILES && referencers.get(name).is_some_and(|&c| c * 2 > n) { 0.1 } else { 1.0 };
+
         // Edges: user file → definer file, weighted as Aider weighs them.
         let mut edges: Vec<Vec<(usize, f64, &str)>> = vec![Vec::new(); n];
         for (i, (_, f)) in files.iter().enumerate() {
@@ -417,8 +467,10 @@ impl RepoMap {
                     dangling += rank[i];
                     continue;
                 }
-                for &(d, w, _) in &edges[i] {
-                    next[d] += 0.85 * rank[i] * w / out_weight[i];
+                for &(d, w, name) in &edges[i] {
+                    // A hub (referred to by most files) passes on a tenth of what flows to it: per-file weights are
+                    // normalised, so only damping the flow itself keeps a logger from collecting every file's rank.
+                    next[d] += 0.85 * rank[i] * w / out_weight[i] * hub(name);
                 }
             }
             for (x, p) in next.iter_mut().zip(&personal) {
@@ -431,7 +483,7 @@ impl RepoMap {
         let mut def_rank: HashMap<(usize, &str), f64> = HashMap::new();
         for i in 0..n {
             for &(d, w, name) in &edges[i] {
-                *def_rank.entry((d, name)).or_default() += rank[i] * w / out_weight[i];
+                *def_rank.entry((d, name)).or_default() += rank[i] * w / out_weight[i] * hub(name);
             }
         }
         let bm25 = Bm25::new(&files, &self.expand(&terms));
@@ -626,7 +678,7 @@ pub fn stem(word: &str) -> String {
 type Stamp = (u64, Option<SystemTime>);
 
 /// Parses `stale` across the machine's cores; each thread keeps its own parser.
-fn parse_all(root: &Path, stale: &[(PathBuf, Lang, Stamp)]) -> Vec<(PathBuf, FileTags)> {
+fn parse_all(root: &Path, stale: &[(PathBuf, lang::Grammar, Stamp)]) -> Vec<(PathBuf, FileTags)> {
     if stale.is_empty() {
         return Vec::new();
     }
@@ -640,7 +692,7 @@ fn parse_all(root: &Path, stale: &[(PathBuf, Lang, Stamp)]) -> Vec<(PathBuf, Fil
                     let mut parser = Parser::new();
                     // A file that cannot be read or parsed is kept empty with its stamp, so it is not retried every refresh.
                     part.iter().map(|(rel, lang, stamp)| {
-                        let mut parsed = std::fs::read_to_string(root.join(rel)).ok().and_then(|text| tags(&mut parser, *lang, &text));
+                        let mut parsed = std::fs::read_to_string(root.join(rel)).ok().and_then(|text| tags(&mut parser, lang, &text));
                         if is_test_path(rel) && let Some(f) = parsed.as_mut() {
                             f.defs.iter_mut().for_each(|d| d.test = true);
                         }
@@ -697,9 +749,12 @@ fn is_test_path(rel: &Path) -> bool {
 /// The kinds of leaf node that name something a file uses.
 const IDENT_KINDS: &[&str] = &["identifier", "type_identifier", "field_identifier", "property_identifier", "shorthand_property_identifier", "package_identifier"];
 
-fn tags(parser: &mut Parser, lang: Lang, text: &str) -> Option<FileTags> {
-    let query = QUERIES.get(&lang)?.as_ref()?;
-    parser.set_language(&lang.language()).ok()?;
+fn tags(parser: &mut Parser, grammar: &lang::Grammar, text: &str) -> Option<FileTags> {
+    let (query, language, marker) = match grammar {
+        lang::Grammar::Builtin(l) => (QUERIES.get(l)?.as_ref()?, l.language(), (*l == Lang::Rust).then_some("#[cfg(test)]")),
+        lang::Grammar::Plugin(p) => (p.query.as_ref()?, p.plugin.language(), p.plugin.test_marker()),
+    };
+    parser.set_language(&language).ok()?;
     let tree = parser.parse(text, None)?;
     let names = query.capture_names();
     let lines: Vec<&str> = text.lines().collect();
@@ -729,7 +784,7 @@ fn tags(parser: &mut Parser, lang: Lang, text: &str) -> Option<FileTags> {
     defs.sort_by_key(|d| d.line);
     defs.dedup_by(|a, b| a.line == b.line && a.name == b.name);
     // Rust keeps tests at the bottom of the file in `#[cfg(test)]` modules; other languages name them.
-    let test_from = (lang == Lang::Rust).then(|| lines.iter().position(|l| l.trim_start().starts_with("#[cfg(test)]")).map(|r| r + 1)).flatten();
+    let test_from = marker.and_then(|m| lines.iter().position(|l| l.trim_start().starts_with(m)).map(|r| r + 1));
     for d in &mut defs {
         d.test = test_from.is_some_and(|from| d.line > from) || d.name.starts_with("test_") || d.name.starts_with("Test");
     }
@@ -760,276 +815,24 @@ fn tags(parser: &mut Parser, lang: Lang, text: &str) -> Option<FileTags> {
     Some(FileTags { stamp: (0, None), defs, refs, vecs: Vec::new() })
 }
 
-/// One map per project for a process, refreshed on each use (a stat walk when nothing changed).
-static MAPS: LazyLock<Mutex<HashMap<PathBuf, RepoMap>>> = LazyLock::new(Mutex::default);
+/// One map per project for a process, refreshed on each use (a stat walk when nothing changed); at most
+/// [`cache::MAX_PROJECTS`], least recently used evicted first (B10).
+static MAPS: LazyLock<Mutex<cache::Lru<RepoMap>>> = LazyLock::new(|| Mutex::new(cache::Lru::new(cache::MAX_PROJECTS)));
 
 /// [`RepoMap::render`] for `root`, from a map kept warm across calls.
 pub fn render_cached(root: &Path, query: &str, mentioned: &[&str], budget_tokens: usize) -> String {
     let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let Ok(mut maps) = MAPS.lock() else { return String::new() };
     static EMBEDDER: LazyLock<Option<std::sync::Arc<Embedder>>> = LazyLock::new(|| Embedder::from_env().map(std::sync::Arc::new));
-    let map = maps.entry(key.clone()).or_insert_with(|| RepoMap::new(&key).with_embedder(EMBEDDER.clone()));
+    let map = maps.get_or_insert_with(&key, || RepoMap::new(&key).with_embedder(EMBEDDER.clone()));
     map.refresh();
     map.render(query, mentioned, budget_tokens)
 }
 
+pub mod cache;
+pub mod lang;
+
+pub use lang::LanguagePlugin;
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn repo(files: &[(&str, &str)]) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        for (path, body) in files {
-            let p = dir.path().join(path);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, body).unwrap();
-        }
-        dir
-    }
-
-    #[test]
-    fn every_grammar_query_compiles() {
-        for (lang, q) in QUERIES.iter() {
-            assert!(q.is_some(), "{lang:?}");
-        }
-    }
-
-    #[test]
-    fn words_split_identifiers_and_drop_noise() {
-        assert_eq!(words("parseMcpConfig"), ["parse", "mcp", "config"]);
-        assert_eq!(words("parse_mcp_config(x)"), ["parse", "mcp", "config"]);
-        assert_eq!(words("where is the HTTPServer"), ["httpserver"]);
-    }
-
-    #[test]
-    fn finds_definitions_in_each_language() {
-        let dir = repo(&[
-            ("a.rs", "pub struct Ledger;\nimpl Ledger { pub fn charge(&self) {} }\npub trait Pool {}\n"),
-            ("b.py", "class Vault:\n    def unlock(self):\n        pass\n"),
-            ("c.ts", "export function route(x: number) { return x }\nexport class Router {}\ninterface Opts {}\n"),
-            ("d.go", "package d\nfunc Serve() {}\ntype Server struct{}\n"),
-            ("e.js", "function draw() {}\n"),
-        ]);
-        let mut map = RepoMap::new(dir.path());
-        let r = map.refresh();
-        assert_eq!(r.files, 5);
-        let names: HashSet<String> = map.files.values().flat_map(|f| f.defs.iter().map(|d| d.name.clone())).collect();
-        for want in ["Ledger", "charge", "Pool", "Vault", "unlock", "route", "Router", "Serve", "Server", "draw"] {
-            assert!(names.contains(want), "{want} missing from {names:?}");
-        }
-    }
-
-    #[test]
-    fn the_used_definition_outranks_the_unused_and_the_question_steers() {
-        let dir = repo(&[
-            ("core/redact.rs", "pub fn scrub_secrets(t: &str) -> String { t.into() }\npub fn unused_helper() {}\n"),
-            ("ui/a.rs", "fn a() { scrub_secrets(\"x\"); }\n"),
-            ("ui/b.rs", "fn b() { scrub_secrets(\"y\"); }\n"),
-            ("net/socket.rs", "pub fn open_socket_listener() {}\n"),
-        ]);
-        let mut map = RepoMap::new(dir.path());
-        map.refresh();
-        let top = map.search("", &[], 1);
-        assert_eq!(top[0].def.name, "scrub_secrets", "referenced from two files");
-        let steered = map.search("open a socket listener", &[], 1);
-        assert_eq!(steered[0].def.name, "open_socket_listener");
-    }
-
-    #[test]
-    fn the_render_keeps_to_its_budget_and_refresh_reparses_only_changes() {
-        let body: String = (0..400).map(|i| format!("pub fn function_number_{i}() {{}}\n")).collect();
-        let dir = repo(&[("big.rs", &body), ("small.rs", "pub fn tiny() {}\n")]);
-        let mut map = RepoMap::new(dir.path());
-        assert_eq!(map.refresh().parsed, 2);
-        let out = map.render("", &[], 200);
-        assert!(out.len() <= 200 * CHARS_PER_TOKEN, "{}", out.len());
-        assert!(out.contains("│ pub fn"), "{out}");
-        assert_eq!(map.refresh().parsed, 0, "nothing changed");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        std::fs::write(dir.path().join("small.rs"), "pub fn tiny() {}\npub fn tinier() {}\n").unwrap();
-        assert_eq!(map.refresh().parsed, 1);
-        std::fs::remove_file(dir.path().join("big.rs")).unwrap();
-        assert_eq!(map.refresh().files, 1);
-    }
-
-    #[test]
-    fn multibyte_text_near_a_definition_does_not_lose_the_file() {
-        let body = format!("def f():\n    x = '{}'\n", "é".repeat(400));
-        let dir = repo(&[("a.py", &body), ("b.py", "def g():\n    pass\n")]);
-        let mut map = RepoMap::new(dir.path());
-        let r = map.refresh();
-        assert_eq!((r.files, r.defs), (2, 2));
-        assert_eq!(map.refresh().parsed, 0);
-    }
-
-    #[test]
-    fn the_code_outranks_its_tests() {
-        let dir = repo(&[
-            ("src/store.rs", "/// Writes the session to disk.\npub fn save_session() {}\n#[cfg(test)]\nmod tests {\n    fn save_session_round_trips() { super::save_session(); }\n}\n"),
-            ("tests/store_test.rs", "fn save_session_twice() {}\n"),
-        ]);
-        let mut map = RepoMap::new(dir.path());
-        map.refresh();
-        let hits = map.search("save session", &[], 3);
-        assert_eq!(hits[0].def.name, "save_session");
-        assert!(hits[1..].iter().all(|h| h.def.test), "{hits:?}");
-        assert!(is_test_path(Path::new("web/src/a.test.ts")) && is_test_path(Path::new("pkg/x_test.go")) && !is_test_path(Path::new("src/testing.rs")));
-    }
-
-    #[test]
-    fn ignored_files_stay_out() {
-        let dir = repo(&[(".gitignore", "target/\n"), ("target/gen.rs", "pub fn generated() {}\n"), ("src/lib.rs", "pub fn real() {}\n")]);
-        let mut map = RepoMap::new(dir.path());
-        map.refresh();
-        assert!(map.render("", &[], 500).contains("real") && !map.render("", &[], 500).contains("generated"));
-    }
-}
-
-/// On this repository: `cargo test --release -p cordata-repomap bench_ -- --ignored --nocapture` (scripts/bench.sh).
-#[cfg(test)]
-mod bench {
-    use super::*;
-
-    /// (question, a definition that answers it, the file it lives in)
-    const QUESTIONS: &[(&str, &str, &str)] = &[
-        ("where are credentials masked before drawing text", "shown", "cordata-view/src/lib.rs"),
-        ("agy worker sandbox rules for its home state", "agy_home_rules", "scope.rs"),
-        ("which mcp servers start in an untrusted project folder", "configured", "native/mcp.rs"),
-        ("orchestrator posts a system message to the run bus", "post_system", "cordata-bus/src/lib.rs"),
-        ("save chat session history to disk", "save_in", "harness/src/history.rs"),
-        ("current git worktree detection", "current_worktree", "git_ops.rs"),
-        ("does this tool call need approval", "needs_approval", "native/tools.rs"),
-        ("kill the process group of a worker", "kill_group", "workers/cli.rs"),
-    ];
-
-    /// What an agent does without a map: `code_search` for the question's words (200 matching lines at most, as the
-    /// native tool caps it), then reads the three files with the most matches in full.
-    fn grep_and_read(map: &RepoMap, query: &str) -> (usize, Vec<PathBuf>) {
-        let terms = words(query);
-        let mut lines = 0usize;
-        let mut chars = 0usize;
-        let mut per_file: Vec<(usize, PathBuf, usize)> = Vec::new();
-        for rel in map.files.keys() {
-            let Ok(text) = std::fs::read_to_string(map.root.join(rel)) else { continue };
-            let mut hits = 0;
-            for line in text.lines() {
-                let lower = line.to_lowercase();
-                if terms.iter().any(|t| lower.contains(t.as_str())) {
-                    hits += 1;
-                    if lines < 200 {
-                        lines += 1;
-                        chars += rel.as_os_str().len() + 8 + line.len().min(200);
-                    }
-                }
-            }
-            if hits > 0 {
-                per_file.push((hits, rel.clone(), text.len()));
-            }
-        }
-        per_file.sort_by_key(|f| std::cmp::Reverse(f.0));
-        let read: Vec<PathBuf> = per_file.iter().take(3).map(|(_, p, _)| p.clone()).collect();
-        chars += per_file.iter().take(3).map(|(_, _, len)| len).sum::<usize>();
-        (chars / CHARS_PER_TOKEN, read)
-    }
-
-    /// The same answers asked the way a person would, with few of the code's own words.
-    const PARAPHRASED: &[(&str, &str, &str)] = &[
-        ("stop secrets from appearing on screen", "shown", "cordata-view/src/lib.rs"),
-        ("keep a confined coding agent from overwriting its own executable", "agy_home_rules", "scope.rs"),
-        ("decide which external tool servers to launch for a repository", "configured", "native/mcp.rs"),
-        ("broadcast what a finished step found to the other agents", "post_system", "cordata-bus/src/lib.rs"),
-        ("persist the conversation so it can be resumed later", "save_in", "harness/src/history.rs"),
-        ("figure out which checkout of the repository the user is in", "current_worktree", "git_ops.rs"),
-        ("require a person to say yes before a tool changes anything", "needs_approval", "native/tools.rs"),
-        ("terminate a child program together with everything it spawned", "kill_group", "workers/cli.rs"),
-    ];
-
-    fn quality(map: &RepoMap, set: &[(&str, &str, &str)]) -> (Vec<usize>, f64, usize, usize) {
-        let ranks: Vec<usize> = set
-            .iter()
-            .map(|(q, def, file)| map.search(q, &[], 500).iter().position(|h| h.def.name == *def && h.path.to_string_lossy().ends_with(file)).map_or(501, |p| p + 1))
-            .collect();
-        let mrr = ranks.iter().map(|r| 1.0 / *r as f64).sum::<f64>() / set.len() as f64;
-        let in_map = |budget: usize| set.iter().filter(|(q, def, file)| map.search(q, &[], 500).iter().take_while({
-            let mut used = 0;
-            move |h| { used += h.def.sig.len() + 8; used <= budget * CHARS_PER_TOKEN }
-        }).any(|h| h.def.name == *def && h.path.to_string_lossy().ends_with(file))).count();
-        (ranks.clone(), mrr, in_map(256), in_map(1024))
-    }
-
-    #[test]
-    #[ignore]
-    fn bench_ranking_words_versus_meaning() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut plain = RepoMap::new(&root);
-        plain.refresh();
-        let mut rows = vec![("graph+BM25", plain)];
-        for model in ["potion-base-8M", "potion-code-16M"] {
-            let dir = harness_security::env::var_home().map(PathBuf::from).unwrap_or_default().join(".cordata/models").join(model);
-            let start = Instant::now();
-            let Some(e) = Embedder::load(&dir) else {
-                println!("BENCH ranking: {model} not loaded (build with --features embed and put the model in {})", dir.display());
-                continue;
-            };
-            let load = start.elapsed().as_secs_f64() * 1e3;
-            let mut map = RepoMap::new(&root).with_embedder(Some(std::sync::Arc::new(e)));
-            let r = map.refresh();
-            println!("BENCH ranking: {model} load {load:.0}ms, index with embeddings {:.0}ms ({} definitions)", r.ms, r.defs);
-            rows.push((model, map));
-        }
-        for (name, map) in &rows {
-            let start = Instant::now();
-            let (r1, m1, s1, b1) = quality(map, QUESTIONS);
-            let (r2, m2, s2, b2) = quality(map, PARAPHRASED);
-            let per_q = start.elapsed().as_secs_f64() * 1e3 / (2 * QUESTIONS.len()) as f64;
-            println!("BENCH ranking {name:<16} code words: MRR {m1:.2} ranks {r1:?} in 256/1024 tok {s1}/{b1} | paraphrased: MRR {m2:.2} ranks {r2:?} in 256/1024 tok {s2}/{b2} | {per_q:.1}ms/query");
-        }
-    }
-
-    #[test]
-    #[ignore]
-    fn bench_repomap_on_this_repository() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut map = RepoMap::new(&root);
-        let cold = map.refresh();
-        let warm = map.refresh();
-        println!("BENCH repomap index: {} files, {} definitions, cold {:.0}ms, warm refresh {:.1}ms", cold.files, cold.defs, cold.ms, warm.ms);
-        let (mut map_hits, mut grep_hits, mut map_tokens, mut grep_tokens, mut ms) = (0, 0, 0, 0, 0.0);
-        for (q, def, file) in QUESTIONS {
-            let start = Instant::now();
-            let out = map.render(q, &[], 1024);
-            ms += start.elapsed().as_secs_f64() * 1e3;
-            let found = out.split('\n').scan(String::new(), |cur, line| {
-                if !line.starts_with(' ') {
-                    *cur = line.to_owned();
-                }
-                Some((cur.clone(), line.to_owned()))
-            }).any(|(path, line)| path.ends_with(file) && line.contains(&format!(" {def}")));
-            let (tokens, read) = grep_and_read(&map, q);
-            let grep_found = read.iter().any(|p| p.to_string_lossy().ends_with(file));
-            map_hits += usize::from(found);
-            grep_hits += usize::from(grep_found);
-            map_tokens += out.len() / CHARS_PER_TOKEN;
-            grep_tokens += tokens;
-            println!("BENCH   {:<58} map {} {:>4} tok | grep+read {} {:>6} tok", q, if found { "✓" } else { "✗" }, out.len() / CHARS_PER_TOKEN, if grep_found { "✓" } else { "✗" }, tokens);
-        }
-        let n = QUESTIONS.len();
-        let ranks: Vec<usize> = QUESTIONS
-            .iter()
-            .map(|(q, def, file)| map.search(q, &[], 500).iter().position(|h| h.def.name == *def && h.path.to_string_lossy().ends_with(file)).map_or(501, |p| p + 1))
-            .collect();
-        let mrr = ranks.iter().map(|r| 1.0 / *r as f64).sum::<f64>() / n as f64;
-        let small = QUESTIONS.iter().filter(|(q, def, file)| {
-            let out = map.render(q, &[], 256);
-            out.contains(&format!(" {def}")) && out.contains(file)
-        }).count();
-        println!("BENCH repomap: rank of the answer {ranks:?} (MRR {mrr:.2}); in a 256-token map {small}/{n}");
-        println!(
-            "BENCH repomap: answer in context {map_hits}/{n} with {} tokens/question ({:.1}ms/query) | grep+read {grep_hits}/{n} with {} tokens/question",
-            map_tokens / n,
-            ms / n as f64,
-            grep_tokens / n
-        );
-    }
-}
-
+mod tests;

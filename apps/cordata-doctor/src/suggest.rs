@@ -1,5 +1,5 @@
 //! `covers:` suggestions: for each doc section with no marker, the code the section most likely describes, ranked by
-//! the repo map (`cordata-repomap`: definitions, a reference graph and BM25 over names and comments). A suggestion is a
+//! the repo map (`harness-repomap`: definitions, a reference graph and BM25 over names and comments). A suggestion is a
 //! marker line to paste under the heading, never written for you: whether the section really covers that code is the
 //! reviewer's call. Paths the section names itself (in backticks) and that exist come first.
 
@@ -42,7 +42,7 @@ fn parts(text: &str) -> Vec<Part> {
 }
 
 fn stems(text: &str) -> std::collections::HashSet<String> {
-    cordata_repomap::words(text).iter().map(|w| cordata_repomap::stem(w)).collect()
+    harness_repomap::words(text).iter().map(|w| harness_repomap::stem(w)).collect()
 }
 
 /// `crates/<name>/…` and `apps/<name>/…` count as their crate (as did `tui/crates/<name>/…` and `app/crates/<name>/…`
@@ -70,7 +70,7 @@ fn named(root: &Path, body: &str) -> Vec<String> {
 
 /// At most `per_section` paths for every unmarked, non-trivial section of the repo's docs.
 pub fn suggest(repo: &Path, per_section: usize) -> Vec<Suggestion> {
-    let mut map = cordata_repomap::RepoMap::new(repo);
+    let mut map = harness_repomap::RepoMap::new(repo);
     map.refresh();
     let mut out = Vec::new();
     for file in crate::docs::doc_files(repo) {

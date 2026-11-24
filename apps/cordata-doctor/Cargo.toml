@@ -14,7 +14,7 @@ path = "src/main.rs"
 clap.workspace = true
 cordata-guard = { path = "../../crates/cordata-guard" }
 harness-security = { path = "../../crates/harness-security" }
-cordata-repomap = { path = "../../crates/cordata-repomap" }
+harness-repomap = { path = "../../crates/harness-repomap" }
 serde.workspace = true
 serde_json.workspace = true
 

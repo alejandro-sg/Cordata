@@ -18,7 +18,7 @@ sandbox-seatbelt = { path = "../sandbox-seatbelt" }
 cordata-guard = { path = "../cordata-guard" }
 peer-bus = { path = "../peer-bus" }
 worker-cli = { path = "../worker-cli" }
-cordata-repomap = { path = "../cordata-repomap", version = "0.5.0", features = ["embed"] }
+harness-repomap = { path = "../harness-repomap", version = "0.5.0", features = ["embed"] }
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

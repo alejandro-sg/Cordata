@@ -1,5 +1,5 @@
 //! Compatibility layer over [`harness_orchestra::executor`] (L2) wiring `cordata-bus`,
-//! `cordata-repomap`, `TapeObserver`, and `audit::touches_build` (harness RFC M6c).
+//! `harness-repomap`, `TapeObserver`, and `audit::touches_build` (harness RFC M6c).
 
 use std::collections::HashMap;
 use std::ops::Deref;
@@ -140,7 +140,7 @@ impl<'a> StepExecutor<'a> {
         }
         let prompt_context: PromptContextFn = Arc::new(|project: &Path, desc: &str, file_scope: &[String]| {
             let mentioned: Vec<&str> = file_scope.iter().map(String::as_str).collect();
-            let repomap = cordata_repomap::render_cached(project, desc, &mentioned, 1000);
+            let repomap = harness_repomap::render_cached(project, desc, &mentioned, 1000);
             if repomap.trim().is_empty() {
                 None
             } else {

@@ -1,5 +1,5 @@
 [package]
-name = "cordata-repomap"
+name = "harness-repomap"
 description = "A ranked, token-budgeted map of a repository's definitions: tree-sitter tags, a reference graph, PageRank and BM25"
 edition.workspace = true
 version.workspace = true

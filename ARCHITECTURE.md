@@ -42,7 +42,7 @@ process.
 | `apps/cordata-run` | the `cordata run` / `status` / `show` / `resume` / `attach` / `export` / `evolve` command |
 | `apps/cordata-evolve` | the frozen self-improvement cycle and taste evaluator behind `cordata evolve` (M6c) |
 | `crates/peer-bus` | the per-run message bus workers use to talk to each other; its binary is `cordata-bus` (`cordata-bus mcp` is the shim a worker's CLI starts; M6d) |
-| `crates/cordata-repomap` | the ranked repository map behind the `code_map` tool and the workers' task packets |
+| `crates/harness-repomap` | L3: the ranked repository map behind the `code_map` tool and the workers' task packets (was `cordata-repomap`). Each question word gets a seed, names most files use are damped as hubs, a cut map says how much it cut and what budget fits it all, at most eight projects stay cached, and a `LanguagePlugin` adds a grammar (harness RFC M8b) |
 | `apps/cordata-floorplan` | `cordata floorplan`: an architectural map of a project with the files being worked on, in the terminal or as HTML |
 | `apps/cordata-doctor` | `cordata doctor`, including `--docs` (which doc sections are stale) |
 | `crates/cordata-guard` | `cordata-secrets` (no credential in git); re-exports the guard and masking now in `harness-security` |

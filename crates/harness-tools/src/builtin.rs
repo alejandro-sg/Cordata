@@ -351,7 +351,7 @@ impl Tool for CodeMapTool {
             let tokens = input.get("tokens").and_then(Value::as_u64).unwrap_or(1024).clamp(128, 8192) as usize;
             let root = cx.cwd.to_path_buf();
             // A first map parses the whole tree (~0.1s here): off the async workers.
-            match tokio::task::spawn_blocking(move || cordata_repomap::render_cached(&root, &query, &[], tokens)).await {
+            match tokio::task::spawn_blocking(move || harness_repomap::render_cached(&root, &query, &[], tokens)).await {
                 Ok(map) => {
                     let out = if map.is_empty() {
                         "no definitions found (code_map reads Rust, Python, TypeScript/JavaScript and Go)".into()

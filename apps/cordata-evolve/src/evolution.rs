@@ -244,7 +244,7 @@ pub fn evaluate_fitness(target: &EvolutionTarget, root: &Path) -> Result<Fitness
                 "Cargo.toml",
                 "--release",
                 "-p",
-                "cordata-repomap",
+                "harness-repomap",
                 "bench_ranking_words_versus_meaning",
                 "--",
                 "--ignored",
@@ -444,7 +444,7 @@ pub fn evaluate_candidate(
 
     // Gate 3: Hermetic Unit Tests
     let crate_name = match target {
-        EvolutionTarget::Repomap => "cordata-repomap",
+        EvolutionTarget::Repomap => "harness-repomap",
         EvolutionTarget::Economizer => "harness-context",
         EvolutionTarget::Guard => "cordata-guard",
         EvolutionTarget::Custom(c) => c.as_str(),
@@ -568,7 +568,7 @@ pub fn propose_changes(sandbox: &Path, root: &Path, cmd: &str, target: &Evolutio
 /// The goal handed to the model: improve the target's measured fitness without touching what judges it.
 pub fn proposal_goal(target: &EvolutionTarget, baseline: &FitnessScore, direction: Option<&str>) -> String {
     let krate = match target {
-        EvolutionTarget::Repomap => "cordata-repomap",
+        EvolutionTarget::Repomap => "harness-repomap",
         EvolutionTarget::Economizer => "harness-context",
         EvolutionTarget::Guard => "cordata-guard",
         EvolutionTarget::Custom(c) => c.as_str(),

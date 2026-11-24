@@ -1274,7 +1274,7 @@ version = "0.5.0"
 dependencies = [
  "clap",
  "cordata-guard",
- "cordata-repomap",
+ "harness-repomap",
  "harness-security",
  "serde",
  "serde_json",
@@ -1321,11 +1321,11 @@ name = "cordata-orchestrator"
 version = "0.5.0"
 dependencies = [
  "cordata-guard",
- "cordata-repomap",
  "futures",
  "harness-checkpoints",
  "harness-orchestra",
  "harness-protocol",
+ "harness-repomap",
  "harness-security",
  "harness-store",
  "isolation-cow",
@@ -1362,22 +1362,6 @@ dependencies = [
  "store-sqlite",
  "tempfile",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "cordata-repomap"
-version = "0.5.0"
-dependencies = [
- "harness-security",
- "ignore",
- "model2vec-rs",
- "tempfile",
- "tree-sitter",
- "tree-sitter-go",
- "tree-sitter-javascript",
- "tree-sitter-python 0.25.0",
- "tree-sitter-rust",
- "tree-sitter-typescript",
 ]
 
 [[package]]
@@ -3627,9 +3611,9 @@ dependencies = [
 name = "harness-bench"
 version = "0.5.0"
 dependencies = [
- "cordata-repomap",
  "harness-context",
  "harness-protocol",
+ "harness-repomap",
  "serde",
  "serde_json",
  "tempfile",
@@ -3754,6 +3738,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "harness-repomap"
+version = "0.5.0"
+dependencies = [
+ "harness-security",
+ "ignore",
+ "model2vec-rs",
+ "tempfile",
+ "tree-sitter",
+ "tree-sitter-go",
+ "tree-sitter-javascript",
+ "tree-sitter-python 0.25.0",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+]
+
+[[package]]
 name = "harness-sandbox"
 version = "0.5.0"
 dependencies = [
@@ -3787,11 +3787,11 @@ dependencies = [
 name = "harness-tools"
 version = "0.5.0"
 dependencies = [
- "cordata-repomap",
  "futures",
  "harness-context",
  "harness-core",
  "harness-protocol",
+ "harness-repomap",
  "harness-sandbox",
  "harness-security",
  "ignore",
@@ -6214,10 +6214,10 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 name = "pipeline-coding"
 version = "0.5.0"
 dependencies = [
- "cordata-repomap",
  "futures",
  "harness-orchestra",
  "harness-protocol",
+ "harness-repomap",
  "harness-security",
  "harness-store",
  "libc",

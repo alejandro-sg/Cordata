@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use cordata_repomap::RepoMap;
+use harness_repomap::RepoMap;
 
 use crate::fixtures::key_facts;
 

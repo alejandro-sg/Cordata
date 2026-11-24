@@ -2,6 +2,7 @@
 //! `harness-bench --write P`                    records it to `P`
 //! `harness-bench --check P [--max-regress N]`  recomputes and fails on difference (or regression > N)
 //! `harness-bench --time [--runs N] -- CMD ARGS…`  prints the median wall time of `CMD` in ms (for `make bench`)
+//! `harness-bench repomap --embed off --min-mrr-code-from P`  fails if the repo map's code-word MRR fell below P's
 
 use std::process::ExitCode;
 
@@ -88,6 +89,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             println!("{ms:.1}");
             Ok(ExitCode::SUCCESS)
         }
+        Some("repomap") => repomap(&args[1..]),
         Some(other) => Err(format!("unknown argument {other}")),
     }
 }
@@ -98,4 +100,32 @@ fn measured() -> Result<harness_bench::Baseline, String> {
 
 fn pretty(baseline: &harness_bench::Baseline) -> String {
     serde_json::to_string_pretty(baseline).expect("baseline serializes")
+}
+
+/// `harness-bench repomap --embed off --min-mrr-code-from P`: the repo map's code-word MRR on the synthetic project,
+/// embedder off, must not fall below the `mrr_code_words` recorded in `P` (harness RFC M8b gate).
+fn repomap(args: &[String]) -> Result<ExitCode, String> {
+    let (mut embed_off, mut floor_from) = (true, None);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--embed" => embed_off = it.next().is_some_and(|v| v == "off"),
+            "--min-mrr-code-from" => floor_from = it.next().cloned(),
+            other => return Err(format!("repomap: unknown argument {other}")),
+        }
+    }
+    if !embed_off {
+        return Err("repomap: only --embed off is hermetic; the model-backed bench is `make bench`".into());
+    }
+    let measured = measured()?;
+    println!("harness-bench repomap: code-word MRR {:.4} (embedder off), ranks {:?}", measured.mrr_code_words, measured.ranks);
+    let Some(path) = floor_from else { return Ok(ExitCode::SUCCESS) };
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+    let recorded: harness_bench::Baseline = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+    if measured.mrr_code_words + 1e-9 < recorded.mrr_code_words {
+        eprintln!("harness-bench repomap: code-word MRR fell from {:.4} to {:.4}", recorded.mrr_code_words, measured.mrr_code_words);
+        return Ok(ExitCode::FAILURE);
+    }
+    println!("harness-bench repomap: at or above {:.4} from {path}", recorded.mrr_code_words);
+    Ok(ExitCode::SUCCESS)
 }

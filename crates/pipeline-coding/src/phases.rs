@@ -376,7 +376,7 @@ impl<'a> CodingPipeline<'a> {
         while let Some((candidate, retried)) = queue.pop() {
             let timeout = kernel.config.plan_timeout_s;
             let mut full_prompt = prompt.clone();
-            let repomap = cordata_repomap::render_cached(Path::new(&kernel.project), &prompt, &[], 2000);
+            let repomap = harness_repomap::render_cached(Path::new(&kernel.project), &prompt, &[], 2000);
             if !repomap.trim().is_empty() {
                 full_prompt.push_str(&format!("\n\nRepository structure and key definitions:\n```\n{}\n```", repomap.trim()));
             }
@@ -436,7 +436,7 @@ impl<'a> CodingPipeline<'a> {
         let extra = [own, learned].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n");
         let prompt_context: PromptContextFn = Arc::new(|project: &Path, desc: &str, file_scope: &[String]| {
             let mentioned: Vec<&str> = file_scope.iter().map(String::as_str).collect();
-            let repomap = cordata_repomap::render_cached(project, desc, &mentioned, 1000);
+            let repomap = harness_repomap::render_cached(project, desc, &mentioned, 1000);
             if repomap.trim().is_empty() {
                 None
             } else {
