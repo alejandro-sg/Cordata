@@ -136,10 +136,10 @@ impl LinuxSandbox {
                 }
             }
         } else {
-            report.push(
-                LauncherStage::Cgroup,
-                StageOutcome::Applied { detail: "no systemd cgroup directory configured for this in-process check".into() },
-            );
+            // R-06: no cgroup means no memory or swap limit; that is a failed stage, not an applied one.
+            let reason = "no cgroup directory configured (required_cgroup_dir): workers would run without a memory limit".to_owned();
+            report.push(LauncherStage::Cgroup, StageOutcome::Failed { reason: reason.clone() });
+            return Err((Unavailable(format!("cgroup stage failed: {reason}")), report));
         }
 
         // Stage 2: uid
@@ -160,8 +160,10 @@ impl LinuxSandbox {
             }
         }
 
-        // Stage 4: Landlock (best-effort, always recorded explicitly — never silent)
-        let ll_status = landlock::probe_status(false);
+        // Stage 4: Landlock (best-effort, always recorded explicitly — never silent). The launcher does not apply a
+        // ruleset yet (`apply_best_effort` has no caller on the exec path), so the report says so instead of
+        // claiming `Enforced`: an available ABI is not a restriction (R-06).
+        let ll_status = landlock::launcher_status();
         report.push(LauncherStage::Landlock, StageOutcome::BestEffort { status: ll_status });
 
         // Stage 5: seccomp
@@ -245,6 +247,7 @@ impl Sandbox for LinuxSandbox {
     fn run<'a>(&'a self, plan: ExecPlan, confinement: &'a Confinement) -> BoxFuture<'a, Result<Exit, SandboxError>> {
         Box::pin(async move {
             validate_plan(&plan, confinement)?;
+            self.network_reachable(confinement)?;
             self.probe().map_err(|u| SandboxError::Unavailable(u.0))?;
             let timeout = plan.timeout.map_or(confinement.timeout, |t| t.min(confinement.timeout));
             exec_linux(self, &plan, confinement, timeout).await
@@ -258,9 +261,21 @@ impl Sandbox for LinuxSandbox {
     ) -> BoxFuture<'a, Result<ConfinedChild, SandboxError>> {
         Box::pin(async move {
             validate_plan(&plan, confinement)?;
+            self.network_reachable(confinement)?;
             self.probe().map_err(|u| SandboxError::Unavailable(u.0))?;
             spawn_stdio_linux(self, &plan, confinement).await
         })
+    }
+}
+
+impl LinuxSandbox {
+    /// A command that may use the network reaches it only through the egress bridge (H-09, R-03). Without one it is
+    /// refused: falling back to the host network would bypass the proxy's allowlist.
+    fn network_reachable(&self, confinement: &Confinement) -> Result<(), SandboxError> {
+        if confinement.network && self.config.netns_bridge.is_none() {
+            return Err(SandboxError::Unavailable("network needs the egress bridge (netns_bridge), which is not configured; refused rather than using the host network".into()));
+        }
+        Ok(())
     }
 }
 
@@ -286,9 +301,12 @@ fn real(path: &Path) -> PathBuf {
 fn check_uid(required_uid: Option<u32>) -> Result<String, String> {
     // SAFETY: geteuid has no preconditions.
     let euid = unsafe { libc::geteuid() };
-    if let Some(expected) = required_uid
-        && euid != expected
-    {
+    // R-06: a worker runs as its own unprivileged uid. Unconfigured, or root, is a failed stage.
+    let Some(expected) = required_uid else { return Err(format!("no worker uid configured (required_uid); running as {euid}")) };
+    if expected == 0 || euid == 0 {
+        return Err("a worker never runs as root".into());
+    }
+    if euid != expected {
         return Err(format!("expected uid {expected}, running as {euid}"));
     }
     Ok(format!("euid={euid}"))
@@ -584,5 +602,34 @@ mod tests {
         assert_eq!(report.stages.len(), 1);
         assert_eq!(report.stages[0].stage, LauncherStage::Cgroup);
         assert!(matches!(report.stages[0].outcome, StageOutcome::Failed { .. }));
+    }
+}
+
+#[cfg(test)]
+mod unconfigured_stages {
+    use super::*;
+
+    /// R-06: a default config has no cgroup and no worker uid; the probe fails at the first, never reports it applied.
+    #[test]
+    fn an_unconfigured_cgroup_or_uid_fails_closed() {
+        let (err, report) = LinuxSandbox::new(LinuxSandboxConfig::default()).probe_stages().unwrap_err();
+        assert!(err.0.contains("cgroup stage failed"), "{}", err.0);
+        assert!(matches!(report.stages[0].outcome, StageOutcome::Failed { .. }));
+        assert!(check_uid(None).is_err() && check_uid(Some(0)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod network_without_bridge {
+    use super::*;
+
+    /// H-09: without the egress bridge, a network command is refused before anything starts.
+    #[tokio::test]
+    async fn is_refused_not_given_the_host_network() {
+        let sandbox = LinuxSandbox::new(LinuxSandboxConfig::default());
+        let dir = tempfile::tempdir().unwrap();
+        let confinement = Confinement { project: dir.path().to_path_buf(), write_roots: vec![], network: true, timeout: Duration::from_secs(5) };
+        let refused = sandbox.run(ExecPlan::new(dir.path(), ["/usr/bin/curl", "https://example.com"]), &confinement).await;
+        assert!(matches!(refused, Err(SandboxError::Unavailable(why)) if why.contains("egress bridge")));
     }
 }

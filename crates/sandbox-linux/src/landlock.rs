@@ -222,6 +222,15 @@ pub fn probe_status(allow_network: bool) -> LandlockStatus {
     }
 }
 
+/// What the launch report records for Landlock today: the launcher does not apply a ruleset yet, so this is never
+/// `Enforced`. `Unsupported` names why: no ABI, or an ABI that the launcher does not use yet.
+pub fn launcher_status() -> LandlockStatus {
+    match probe_abi() {
+        Ok(abi) => LandlockStatus::Unsupported { reason: format!("Landlock ABI {abi} is available but this launcher does not apply a ruleset yet; filesystem limits come from bwrap alone") },
+        Err(reason) => LandlockStatus::Unsupported { reason },
+    }
+}
+
 /// Applies Landlock best-effort and always returns an explicit [`LandlockStatus`].
 pub fn apply_best_effort(config: &LandlockConfig) -> LandlockStatus {
     #[cfg(target_os = "linux")]
@@ -232,5 +241,14 @@ pub fn apply_best_effort(config: &LandlockConfig) -> LandlockStatus {
     {
         let _ = config;
         LandlockStatus::Unsupported { reason: "Landlock is only supported on Linux".into() }
+    }
+}
+
+#[cfg(test)]
+mod launcher_tests {
+    /// R-06: the report never says Enforced for a ruleset nothing applied.
+    #[test]
+    fn the_launcher_never_reports_an_unapplied_ruleset_as_enforced() {
+        assert!(matches!(super::launcher_status(), super::LandlockStatus::Unsupported { .. }));
     }
 }
