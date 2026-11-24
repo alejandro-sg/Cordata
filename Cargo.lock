@@ -3754,6 +3754,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "harness-review"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "harness-routing"
 version = "0.5.0"
 

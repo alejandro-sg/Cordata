@@ -1,0 +1,16 @@
+[package]
+name = "harness-review"
+description = "L2 fresh-context review of the Cordata harness: the review-loop enum, goldfish contexts, summary-only fan-in (harness RFC M9b)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# No runtime and no I/O: the host runs the reviewer; this crate decides what it sees and when the loop stops.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

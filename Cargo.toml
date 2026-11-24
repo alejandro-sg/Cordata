@@ -8,7 +8,7 @@
 resolver = "3"
 members = [
     "crates/harness", "crates/cordata-guard",
-    "crates/cordata-orchestrator", "crates/harness-repomap", "crates/harness-routing", "crates/cordata-view", "crates/harness-bench", "crates/harness-checkpoints", "crates/harness-context", "crates/harness-egress", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-notify", "crates/harness-ui-model", "crates/harness-tools", "crates/isolation-cow", "crates/peer-bus", "crates/pipeline-coding", "crates/sandbox-linux", "crates/sandbox-seatbelt", "crates/store-sqlite", "crates/worker-cli", "crates/worker-native",
+    "crates/cordata-orchestrator", "crates/harness-repomap", "crates/harness-review", "crates/harness-routing", "crates/cordata-view", "crates/harness-bench", "crates/harness-checkpoints", "crates/harness-context", "crates/harness-egress", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-notify", "crates/harness-ui-model", "crates/harness-tools", "crates/isolation-cow", "crates/peer-bus", "crates/pipeline-coding", "crates/sandbox-linux", "crates/sandbox-seatbelt", "crates/store-sqlite", "crates/worker-cli", "crates/worker-native",
     "apps/acp-tui", "apps/cordata-app", "apps/cordata-doctor", "apps/cordata-evolve", "apps/cordata-floorplan", "apps/cordata-quota", "apps/cordata-run", "apps/cordata-theme",
 ]
 
