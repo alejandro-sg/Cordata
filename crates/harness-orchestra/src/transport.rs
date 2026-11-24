@@ -278,10 +278,13 @@ pub trait Transport: Send + Sync {
     fn open<'a>(&'a self, place: &'a Place) -> BoxFuture<'a, Result<Channel, TransportError>>;
 }
 
+/// Opens the byte stream to a place.
+type Connector<R, W> = Arc<dyn Fn(&Place) -> BoxFuture<'static, Result<(R, W), TransportError>> + Send + Sync>;
+
 /// NDJSON [`Transport`] over any async byte stream (`AsyncRead` + `AsyncWrite`) with a `Hello` handshake first.
 pub struct StreamTransport<R, W> {
     hello: Hello,
-    connector: Arc<dyn Fn(&Place) -> BoxFuture<'static, Result<(R, W), TransportError>> + Send + Sync>,
+    connector: Connector<R, W>,
     last_peer: Mutex<Option<Hello>>,
 }
 
