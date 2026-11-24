@@ -119,8 +119,9 @@ pub enum Effect {
 pub enum LocalEvent {
     /// The review overlay's `git diff`.
     ReviewDone(crate::shell::Outcome),
-    /// The board overlay's `cordata board --json`.
-    BoardDone(crate::shell::Outcome),
+    /// The board overlay's `cordata board --json`, with the seq it was asked for (a late answer for another seq is
+    /// dropped).
+    BoardDone { upto: Option<u64>, outcome: crate::shell::Outcome },
     ShellDone {
         command: String,
         outcome: crate::shell::Outcome,
@@ -1025,9 +1026,9 @@ impl App {
                 }
                 return;
             }
-            LocalEvent::BoardDone(outcome) => {
+            LocalEvent::BoardDone { upto, outcome } => {
                 if let Some(overlay) = self.overlay.as_mut() {
-                    overlay.board_loaded(&outcome);
+                    overlay.board_loaded(upto, &outcome);
                 }
                 return;
             }

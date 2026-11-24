@@ -60,7 +60,14 @@ pub fn board_cmd(run_id: &str, upto: Option<u64>, as_json: bool) -> i32 {
         }
     };
     if as_json {
-        println!("{}", serde_json::to_string_pretty(&board).expect("a board serializes"));
+        let mut value = serde_json::to_value(&board).expect("a board serializes");
+        // The whole log's shape, whatever seq is shown, so a player can step and pace post by post and a scrubber
+        // knows the end: the number of events, and each post's event seq and time.
+        if let Value::Object(map) = &mut value {
+            map.insert("total_seq".into(), Value::from(events.len() as u64));
+            map.insert("post_index".into(), Value::Array(post_index(&events)));
+        }
+        println!("{}", serde_json::to_string_pretty(&value).expect("a board serializes"));
     } else {
         print!("{}", render(&board));
     }
@@ -71,6 +78,7 @@ fn shown(s: Shown) -> &'static str {
     match s {
         Shown::NeedsYou => "needs you",
         Shown::Stalled => "stalled",
+        Shown::Failed => "failed",
         Shown::WaitingOn => "waiting on",
         Shown::Moving => "moving",
         Shown::NotStarted => "not started",
@@ -104,6 +112,22 @@ pub fn render(board: &Board) -> String {
         for p in board.posts.iter().rev().take(10).rev() {
             let to = p.to.as_deref().map(|t| format!(" → {t}")).unwrap_or_default();
             out.push_str(&format!("  #{:<4} {:<4} {:<11} {}{to}  {}\n", p.event_seq, p.step, p.kind.as_str(), if p.to_person { "(to you)" } else { "" }, p.line));
+        }
+    }
+    out
+}
+
+/// Every post in the whole log: `{event_seq, ts}`, in log order.
+fn post_index(events: &[RunEvent]) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (i, event) in events.iter().enumerate() {
+        if event.kind != harness_protocol::RunEventKind::BusMessages {
+            continue;
+        }
+        let event_ts = event.fields.get("ts").and_then(Value::as_f64);
+        for m in event.fields.get("messages").and_then(Value::as_array).into_iter().flatten() {
+            let ts = m.get("ts").and_then(Value::as_f64).or(event_ts);
+            out.push(serde_json::json!({"event_seq": i as u64 + 1, "ts": ts}));
         }
     }
     out

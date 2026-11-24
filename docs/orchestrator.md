@@ -18,6 +18,7 @@ family reviews, and the planner checks the result against its own plan.
 cordata run "Add retries to the HTTP client and test them" --cwd ~/proj --allow-direct
 cordata status            # quota left in each pool, recent runs and handoffs; spends nothing
 cordata show <run_id>     # plan, history, audit, verdicts, usage per role and worker
+cordata board <run_id>    # the run as a team: lanes, members, posts, waits on, stalls; --upto N replays, --json
 cordata resume <run_id>   # continue a paused or interrupted run (refused if your settings now turn off a safety guard
                           # the run started with — harden, tier2, screen, conformance, isolate_waves —
                           # unless you pass --allow-weaker-guards; other changed settings are recorded as a warning)
@@ -173,13 +174,32 @@ but built for untrusted workers:
   `--mcp-config` naming `cordata-bus mcp`. `--strict-mcp-config` keeps every other MCP server out. The bus serves a
   token only to the worker process it was issued to, or one of that process's descendants (checked with `LOCAL_PEERPID`
   on macOS, `SO_PEERCRED` on Linux). It stamps the sender itself.
-- Tools: `read` (long-poll up to 30 s), `post` (note/question/answer/finding/blocked/worker_done, ≤4 KiB, scrubbed, 20/min), `status`,
+- Tools: `read` (long-poll up to 30 s; `to_me` keeps only what names your step), `post` (note/question/answer/finding/blocked/worker_done, ≤4 KiB, scrubbed, 20/min; a question or answer may name one step it is for with `to`, checked against the run's steps: a filter on reads, never a doorbell), `status`,
   `peers`, `claim`/`release`. Claims are advisory and only allowed inside the step's own scope.
   Plan and audit steps may only read and set status.
 - Read results are fenced as peer data. Peer messages cannot grant permission, widen a scope or approve anything.
   No tool can type into another worker; only the orchestrator starts workers.
 - Antigravity has no per-run MCP flag. Steps run there (and any retry) get a digest of the bus in their prompt instead.
-  Each wave's messages are emitted as a `bus_messages` event. `CORDATA_BUS=off` disables the bus.
+  The bus is reported to the run's record as `bus_messages` every 30 s while a worker runs, at every `blocked` and
+  `worker_done`, and at the end of each wave. `CORDATA_BUS=off` disables the bus.
+- At its first dispatch each step's **brief** is posted by the orchestrator: Task (description, behavior), Guardrails
+  (role, scope) and Definition of Done (criteria commands), built from plan fields only
+  (`harness_orchestra::brief`). A worker cannot post `brief`.
+- While a worker produces output a durable `progress{step_id, n}` (counts only) is recorded at most once a minute, so
+  the board can tell a long build from a hang. `quiet_after_s` (default 600, `RunConfig`) is how long a running step
+  may be silent before the board shows it as stalled.
+
+### The run board
+
+`cordata board <run_id>` (the terminal's Ctrl+B, the window's ⇧⌘B) shows one run as a team, folded from its plan
+and `events.ndjson` by one reducer in `harness-ui-model` (no I/O, no model): lanes (each connected group of
+`depends_on`), members (worker, tokens, cost, last sign of life), posts by kind, what each step waits on, and stalls.
+A stall is one of three rules with its reason and the event seqs that prove it: `Silent` (running, no sign of life for
+`quiet_after_s`), `UpstreamFailed` (a dependency failed), `RunnerGone` (the host reports no runner and nothing happened
+for `quiet_after_s`). Asking the person, paused, waiting on a running step and a plan awaiting approval are not
+stalls. A post's text never changes a state; done comes only from `step_result`. An unknown event or post kind is an
+error; with no runner report (not wired yet) a running step shows as unknown, never moving. `--upto N` replays: the
+board at seq N is the same reducer stopped there.
 
 ### Telling the person it is blocked (one way)
 

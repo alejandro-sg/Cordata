@@ -66,6 +66,7 @@ network and write scope commands run under. Any `*.md` in `.cordata/commands/` (
 | Ctrl+N · Ctrl+←/→ · Alt+1…9 | new session · previous/next · session n |
 | Ctrl+G | the session that needs you: an approval first, then one that finished unseen (`✓` in the footer) |
 | F4 | diff review: files, hunks, line numbers |
+| Ctrl+B | run board: the newest run here as lanes, members, posts and stalls; ←→ [ ] replay, l live |
 | `?` or F1 | all keys and commands |
 | Ctrl+Q | quit |
 

@@ -31,10 +31,16 @@ async fn a_worker_posting_a_brief_is_refused_and_the_orchestrator_may() {
     assert_eq!((brief.seq, brief.kind.as_str(), brief.from_worker.as_str()), (seq, "brief", "orchestrator"));
     assert!(bus.post_system("s1", "orchestrator", "run", "doorbell", "wake s2").is_none(), "an unknown kind posts nothing");
 
-    // A peer reads the brief as data, like any post.
+    // The brief is for the board and the person: peers do not read it and it stays out of the prompt digest, so a
+    // long brief cannot crowd findings out.
+    bus.post_system("s1", "orchestrator", "run", "finding", "GET /items returns {id,name}");
     let peer = started(&bus, "s2");
     let read = call(&peer, "read", json!({"since": 0})).await;
-    assert_eq!(read["messages"][0]["kind"], "brief");
+    let kinds: Vec<&str> = read["messages"].as_array().unwrap().iter().filter_map(|m| m["kind"].as_str()).collect();
+    assert_eq!(kinds, ["finding"]);
+    let digest = bus.digest(2500).unwrap();
+    assert!(digest.contains("GET /items") && !digest.contains("RunHandle"), "{digest}");
+    assert_eq!(bus.messages().iter().filter(|m| m.kind == "brief").count(), 1, "the record still has it (bus_messages)");
 }
 
 #[tokio::test]

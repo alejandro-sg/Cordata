@@ -27,7 +27,7 @@ fn a_label_renames_but_never_regroups() {
 
 #[test]
 fn lane_state_follows_the_fixed_order() {
-    let order = [Shown::NeedsYou, Shown::Stalled, Shown::WaitingOn, Shown::Moving, Shown::NotStarted, Shown::Done, Shown::Unknown];
+    let order = [Shown::NeedsYou, Shown::Stalled, Shown::Failed, Shown::WaitingOn, Shown::Moving, Shown::NotStarted, Shown::Done, Shown::Unknown];
     assert!(order.windows(2).all(|w| w[0] < w[1]));
 
     let mut board = Board::new("r-board", &common::plan(), 600.0);
@@ -39,7 +39,7 @@ fn lane_state_follows_the_fixed_order() {
     let state = |name: &str| board.lanes.iter().find(|l| l.name == name).unwrap().state;
     assert_eq!(state("core"), Shown::Moving, "s1 done, s2 moving: the lane moves");
     assert_eq!(state("remote"), Shown::NeedsYou);
-    assert_eq!(state("lane 3"), Shown::Stalled, "a failed step holds its lane up");
+    assert_eq!(state("lane 3"), Shown::Failed, "a failed step holds its lane up, shown as failed, not as a stall");
     assert_eq!((board.lanes[0].done, board.lanes[0].total), (1, 2));
     // A worker's "[done]" post changes nothing: s2 is still running, s4 failed despite its worker_done.
     assert_eq!(board.step("s2").unwrap().status, Status::Running);

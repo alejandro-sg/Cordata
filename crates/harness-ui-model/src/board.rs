@@ -51,6 +51,8 @@ pub enum Status {
 pub enum Shown {
     NeedsYou,
     Stalled,
+    /// Failed or cancelled: ranked with the stalls (it holds its lane up) but not a stall rule.
+    Failed,
     WaitingOn,
     Moving,
     NotStarted,
@@ -292,7 +294,10 @@ impl Board {
     }
 
     fn sign(&mut self, id: &str, seq: u64, ts: Option<f64>, what: String) {
-        if let Some(row) = self.row(id) {
+        // A late bus flush carries older post times: a sign of life never moves backwards.
+        if let Some(row) = self.row(id)
+            && row.last_sign.as_ref().and_then(|s| s.ts).is_none_or(|old| ts.is_some_and(|new| new >= old))
+        {
             row.last_sign = Some(Sign { seq, ts, what });
         }
     }
@@ -427,7 +432,7 @@ impl Board {
             shown.push(match s.status {
                 Status::NeedsYou => Shown::NeedsYou,
                 _ if stalled.contains(s.step_id.as_str()) => Shown::Stalled,
-                Status::Failed | Status::Cancelled => Shown::Stalled,
+                Status::Failed | Status::Cancelled => Shown::Failed,
                 Status::Done => Shown::Done,
                 Status::Paused => Shown::WaitingOn,
                 Status::Running if !runner_known && !terminal => Shown::Unknown,

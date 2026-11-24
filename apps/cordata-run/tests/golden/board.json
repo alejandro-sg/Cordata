@@ -85,7 +85,7 @@
       "name": "Docs",
       "lane": 2,
       "status": "failed",
-      "shown": "stalled",
+      "shown": "failed",
       "since_seq": 12,
       "worker": "claude_code:haiku",
       "attempts": 1,
@@ -131,7 +131,7 @@
       "steps": [
         "s4"
       ],
-      "state": "stalled",
+      "state": "failed",
       "done": 0,
       "total": 1,
       "now": 4
@@ -215,6 +215,25 @@
       "attention": "blocked",
       "text": "s3 asks: keep the old field name?",
       "seq": 9
+    }
+  ],
+  "total_seq": 12,
+  "post_index": [
+    {
+      "event_seq": 3,
+      "ts": 1700000011.0
+    },
+    {
+      "event_seq": 7,
+      "ts": 1700000118.0
+    },
+    {
+      "event_seq": 7,
+      "ts": 1700000119.0
+    },
+    {
+      "event_seq": 11,
+      "ts": 1700000229.0
     }
   ]
 }

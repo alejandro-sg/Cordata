@@ -189,9 +189,9 @@ impl cordata_view::overlay::View for Overlay {
         }
     }
 
-    fn board_loaded(&mut self, outcome: &crate::shell::Outcome) {
+    fn board_loaded(&mut self, upto: Option<u64>, outcome: &crate::shell::Outcome) {
         if let Overlay::Board(board) = self {
-            board.load(outcome);
+            board.loaded(upto, outcome);
         }
     }
 

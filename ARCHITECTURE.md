@@ -28,7 +28,7 @@ process.
 | crate | what |
 |---|---|
 | `crates/harness` | the facade (`acp-core` until harness RFC M8a; the builder and prelude arrive in M11) over `harness-core`, the session API both front ends use: `SessionHandle`, `AppEvent`, the permission round-trip, the person's rules (`policy`), saved sessions (`history`), and the native engine (`native/`) |
-| `crates/harness-ui-model` | L1, no I/O: the one attention queue every front end ranks by (rank, then age; each item with its place and link) and the effects it asks hosts to run (harness RFC M8a) |
+| `crates/harness-ui-model` | L1, no I/O: the one attention queue every front end ranks by (rank, then age; each item with its place and link) and the effects it asks hosts to run (harness RFC M8a), and the run board reducer: lanes from the plan DAG, members, typed posts, waits, three stall rules with evidence, replay (M8c) |
 | `crates/harness-notify` | L3: the notification backends (terminal OSC 9/777, `osascript`, silent); system notifications stay silent from debug and test builds |
 | `apps/acp-tui` | the inline terminal client |
 | `crates/harness-core`, `crates/harness-providers`, `crates/harness-tools`, `crates/harness-mcp` | L2: the chat engine and its approval gate; L3: the provider adapters, the built-in tools and the confined MCP client (harness RFC M4a–c) |

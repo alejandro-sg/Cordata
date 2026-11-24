@@ -152,11 +152,11 @@ and the chat sandbox cannot reach the socket. `CORDATA_APP_CONTROL=off` keeps th
 <!-- covers: apps/cordata-app/src, apps/cordata-theme, crates/cordata-view/src @ 8c8464f -->
 
 - `cordata-view`: the state the terminal and the app share: the reducer (`App::on_event`), slash commands, input, menus,
-  the settings schema and editor, run board, the field, run feed and menu bar models, and the secret masking (`redact.rs`, re-exporting `harness_security::redact`, tested against
+  the settings schema and editor, run board, the field, run feed and menu bar models, the Board overlay effect (M8c), and the secret masking (`redact.rs`, re-exporting `harness_security::redact`, tested against
   `proto/fixtures/redact_cases.json`).
 - `cordata-theme`: colour roles with WCAG contrast tests; the terminal's palette reads it.
 - `cordata-app`: the window: `session.rs` (harness on a tokio runtime → the reducer → effects), `workspace.rs` and its
-  modules (`field.rs`, `menubar.rs`, ...), `transcript.rs`, `platform.rs`, `tray.rs` (the native status item), `control.rs` (the typed `harness-protocol` NDJSON control
+  modules (`field.rs`, `menubar.rs`, `board.rs`: the Board sheet, ⇧⌘B, lanes as cords with a scrubber, M8c, ...), `transcript.rs`, `platform.rs`, `tray.rs` (the native status item), `control.rs` (the typed `harness-protocol` NDJSON control
   socket behind `cordata-app status|ls|do`).
 
 The UI thread only draws; the agent's events reach it over channels a task drains.

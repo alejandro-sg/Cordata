@@ -350,7 +350,7 @@ impl Bus {
         let st = self.inner.state.lock().unwrap();
         let mut lines: Vec<String> = Vec::new();
         let mut used = 0;
-        for m in st.messages.iter().rev().filter(|m| !RETURN_KINDS.contains(&m.kind.as_str())) {
+        for m in st.messages.iter().rev().filter(|m| !RETURN_KINDS.contains(&m.kind.as_str()) && m.kind != "brief") {
             let line = format!("[{} from {} on {}] {}", m.kind, m.from_step, m.topic, m.body.replace('\n', " "));
             if used + line.len() > max_chars {
                 break;
@@ -618,7 +618,8 @@ fn collect(inner: &Inner, step: &str, since: u64, topics: &[String], to_me: bool
     for m in st.messages.iter().filter(|m| m.seq > since) {
         last = last.max(m.seq);
         let not_for_me = to_me && m.to.as_deref() != Some(step);
-        if not_for_me || RETURN_KINDS.contains(&m.kind.as_str()) || m.from_step == step || (!topics.is_empty() && !topics.iter().any(|t| m.topic == *t || m.topic.starts_with(&format!("{t}/")))) {
+        // A brief is for the board and the person: peers already have their own, and briefs would crowd findings out.
+        if not_for_me || m.kind == "brief" || RETURN_KINDS.contains(&m.kind.as_str()) || m.from_step == step || (!topics.is_empty() && !topics.iter().any(|t| m.topic == *t || m.topic.starts_with(&format!("{t}/")))) {
             continue;
         }
         if out.len() >= READ_LIMIT || chars + m.body.len() > READ_CHARS {

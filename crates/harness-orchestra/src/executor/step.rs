@@ -235,7 +235,7 @@ impl<'a> StepExecutor<'a> {
                 && let Some(bus) = &self.cfg.bus
             {
                 let criteria = self.plan.lock().unwrap().acceptance_criteria.clone();
-                bus.post_system(&step.step_id, "orchestrator", "run", "brief", &crate::brief::brief(&step, "execute", false, &criteria));
+                bus.post_system(&step.step_id, "orchestrator", "run", "brief", &crate::brief::brief(&step, "execute", step.risk == "read_only", &criteria));
             }
             let attempt_num = attempt as usize;
             self.notify(&ObserveEvent::TaskPrompt {

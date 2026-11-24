@@ -48,7 +48,7 @@ fn words(shown: &str) -> &str {
 fn shown_style(shown: &str) -> Style {
     match shown {
         "needs_you" => Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-        "stalled" => Style::new().fg(Color::Red),
+        "stalled" | "failed" => Style::new().fg(Color::Red),
         "moving" => Style::new().fg(Color::Cyan),
         "done" => Style::new().fg(Color::Green),
         _ => dim(),
@@ -58,6 +58,13 @@ fn shown_style(shown: &str) -> Style {
 impl Board {
     pub fn loading() -> Self {
         Self { state: State::Loading, run: None, upto: None }
+    }
+
+    /// A board came back for `upto`; one for a seq no longer asked for is dropped (answers can arrive out of order).
+    pub fn loaded(&mut self, upto: Option<u64>, outcome: &crate::shell::Outcome) {
+        if upto == self.upto {
+            self.load(outcome);
+        }
     }
 
     /// `cordata board --json` has come back.
@@ -80,17 +87,18 @@ impl Board {
         }
     }
 
-    fn head(&self) -> u64 {
+    /// The whole log's last seq (`total_seq`), whatever seq is shown.
+    fn total(&self) -> u64 {
         match &self.state {
-            State::Ready(b) => n(b, "head_seq"),
+            State::Ready(b) => b.get("total_seq").and_then(Value::as_u64).unwrap_or_else(|| n(b, "head_seq")),
             _ => 0,
         }
     }
 
-    /// The event seqs posts arrived at, in order.
+    /// The event seq of every post in the whole log (`post_index`), so stepping works from any replay.
     fn post_seqs(&self) -> Vec<u64> {
         match &self.state {
-            State::Ready(b) => b["posts"].as_array().into_iter().flatten().map(|p| n(p, "event_seq")).collect(),
+            State::Ready(b) => b["post_index"].as_array().into_iter().flatten().map(|p| n(p, "event_seq")).collect(),
             _ => Vec::new(),
         }
     }
@@ -102,7 +110,8 @@ impl Board {
 
     pub fn on_key(&mut self, _app: &mut App, key: KeyEvent) -> Outcome {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let at = self.upto.unwrap_or(self.head());
+        let total = self.total();
+        let at = self.upto.unwrap_or(total);
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => Outcome::close(None),
             KeyCode::Char('c' | 'b') if ctrl => Outcome::close(None),
@@ -110,8 +119,8 @@ impl Board {
             KeyCode::Char('l') => self.ask(None),
             KeyCode::Char('r') => self.ask(Some(0)),
             KeyCode::Left => self.ask(Some(at.saturating_sub(1))),
-            // Forward past what is recorded is live again.
-            KeyCode::Right if self.upto.is_some() => self.ask(Some(at + 1)),
+            // Forward to the end of what is recorded is live again.
+            KeyCode::Right if self.upto.is_some() => self.ask(Some(at + 1).filter(|next| *next < total)),
             KeyCode::Char('[') => {
                 let back = self.post_seqs().into_iter().filter(|s| *s < at).max().unwrap_or(0);
                 self.ask(Some(back))
@@ -265,6 +274,42 @@ mod tests {
         assert!(board.on_key(&mut app, key(KeyCode::Right)).effect.is_none(), "live has nothing ahead");
         assert!(board.on_key(&mut app, key(KeyCode::Char('a'))).effect.is_none(), "no key answers or acts from the board");
         assert!(board.on_key(&mut app, key(KeyCode::Esc)).close);
+    }
+
+    /// The golden board as `cordata board --upto N` prints it: the reducer's view at N, the whole log's index.
+    fn at(n: u64) -> crate::shell::Outcome {
+        let mut v: Value = serde_json::from_str(GOLDEN).unwrap();
+        v["head_seq"] = n.into();
+        let posts: Vec<Value> = v["posts"].as_array().unwrap().iter().filter(|p| p["event_seq"].as_u64() <= Some(n)).cloned().collect();
+        v["posts"] = Value::Array(posts);
+        crate::shell::Outcome { output: v.to_string(), code: Some(0), timed_out: false, cut: false }
+    }
+
+    /// Review finding: stepping from a replay must use the whole log's index, not the replayed board's posts, and an
+    /// answer for a seq no longer asked for is dropped.
+    #[test]
+    fn replay_steps_by_the_whole_logs_index_and_drops_stale_answers() {
+        let mut board = loaded();
+        let mut app = app();
+        let upto = |o: Outcome| match o.effect {
+            Some(Effect::Board { upto, .. }) => upto,
+            _ => panic!("expected a board request"),
+        };
+        assert_eq!(upto(board.on_key(&mut app, key(KeyCode::Char('r')))), Some(0));
+        board.loaded(Some(0), &at(0));
+        assert_eq!(upto(board.on_key(&mut app, key(KeyCode::Char(']')))), Some(3), "the brief, though the board at 0 has no post");
+        board.loaded(Some(3), &at(3));
+        assert_eq!(upto(board.on_key(&mut app, key(KeyCode::Char(']')))), Some(7));
+        board.loaded(Some(5), &at(5));
+        assert!(screen(&mut board).contains("replay #7") && !screen(&mut board).contains("head #5"), "a late answer for #5 is dropped");
+        board.loaded(Some(7), &at(7));
+        assert_eq!(upto(board.on_key(&mut app, key(KeyCode::Right))), Some(8));
+        board.loaded(Some(8), &at(8));
+        for _ in 0..4 {
+            let next = upto(board.on_key(&mut app, key(KeyCode::Right)));
+            board.loaded(next, &at(next.unwrap_or(12)));
+        }
+        assert_eq!(board.upto, None, "forward reaches the end and is live again, never past it");
     }
 
     #[test]

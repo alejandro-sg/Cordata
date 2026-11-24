@@ -539,7 +539,7 @@ async fn run(
                     let slot = &workspace.slots[workspace.active];
                     let (number, cwd, tx) = (slot.number, slot.app.project_dir(), workspace.local.clone());
                     tokio::task::spawn_blocking(move || {
-                        let _ = tx.send((number, LocalEvent::BoardDone(board_json(&cwd, run, upto))));
+                        let _ = tx.send((number, LocalEvent::BoardDone { upto, outcome: board_json(&cwd, run, upto) }));
                     });
                     Ok(())
                 }

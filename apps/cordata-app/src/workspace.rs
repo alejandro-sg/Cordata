@@ -1120,7 +1120,7 @@ impl Workspace {
             return;
         }
         if self.desk_mode == DeskMode::Board {
-            self.board.playing = false;
+            self.board.stop();
             self.desk_mode = DeskMode::Transcript;
             cx.notify();
             return;

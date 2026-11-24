@@ -32,11 +32,22 @@ pub(crate) struct BoardSheet {
     pub pacing: Pacing,
     pub playing: bool,
     busy: bool,
+    /// Bumped whenever playback stops or is stepped by hand: a timer from an older playback does nothing.
+    generation: u64,
+    /// The newest request made while a read was in flight, run when it ends.
+    pending: Option<Option<u64>>,
+}
+
+impl BoardSheet {
+    pub(super) fn stop(&mut self) {
+        self.playing = false;
+        self.generation += 1;
+    }
 }
 
 impl Default for BoardSheet {
     fn default() -> Self {
-        Self { state: BoardState::Idle, run: None, upto: None, pacing: Pacing::Even, playing: false, busy: false }
+        Self { state: BoardState::Idle, run: None, upto: None, pacing: Pacing::Even, playing: false, busy: false, generation: 0, pending: None }
     }
 }
 
@@ -81,7 +92,8 @@ pub(super) fn cords(board: &Value) -> Vec<Cord> {
 /// The next seq to show while playing, and how long to wait first: the next post after `at`, paced by the gap in
 /// run time between the two (`None` at the head).
 pub(super) fn next_beat(board: &Value, at: u64, pacing: Pacing) -> Option<(u64, f64)> {
-    let posts: Vec<&Value> = board["posts"].as_array().into_iter().flatten().collect();
+    // The whole log's index: a board replayed to N holds no post after N.
+    let posts: Vec<&Value> = board["post_index"].as_array().into_iter().flatten().collect();
     let next = posts.iter().filter(|p| n(p, "event_seq") > at).min_by_key(|p| n(p, "event_seq"))?;
     let last_ts = posts.iter().filter(|p| n(p, "event_seq") <= at).filter_map(|p| p["ts"].as_f64()).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.max(t))));
     let gap = match (last_ts, next["ts"].as_f64()) {
@@ -89,6 +101,11 @@ pub(super) fn next_beat(board: &Value, at: u64, pacing: Pacing) -> Option<(u64, 
         _ => 0.0,
     };
     Some((n(next, "event_seq"), pause(pacing, gap)))
+}
+
+/// The whole log's last seq, whatever seq is shown.
+fn total_seq(board: &Value) -> u64 {
+    board.get("total_seq").and_then(Value::as_u64).unwrap_or_else(|| n(board, "head_seq"))
 }
 
 fn read_board(cwd: &Path, run: Option<String>, upto: Option<u64>) -> Result<Value, String> {
@@ -119,13 +136,14 @@ fn read_board(cwd: &Path, run: Option<String>, upto: Option<u64>) -> Result<Valu
 impl Workspace {
     pub(super) fn open_board(&mut self, cx: &mut Context<Self>) {
         self.desk_mode = DeskMode::Board;
-        self.board.playing = false;
+        self.board.stop();
         self.load_board(None, cx);
     }
 
     /// Ask for the board at `upto` (`None`: live), off the UI thread; one read at a time.
     pub(super) fn load_board(&mut self, upto: Option<u64>, cx: &mut Context<Self>) {
         if self.board.busy {
+            self.board.pending = Some(upto);
             return;
         }
         self.board.busy = true;
@@ -149,7 +167,9 @@ impl Workspace {
                     }
                 }
                 cx.notify();
-                if this.board.playing {
+                if let Some(next) = this.board.pending.take() {
+                    this.load_board(next, cx);
+                } else if this.board.playing {
                     this.play_next(cx);
                 }
             });
@@ -159,7 +179,8 @@ impl Workspace {
 
     fn play_next(&mut self, cx: &mut Context<Self>) {
         let BoardState::Ready(board) = &self.board.state else { return };
-        let at = self.board.upto.unwrap_or_else(|| n(board, "head_seq"));
+        let at = self.board.upto.unwrap_or_else(|| total_seq(board));
+        let generation = self.board.generation;
         let Some((next, wait)) = next_beat(board, at, self.board.pacing) else {
             self.board.playing = false;
             return;
@@ -167,7 +188,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs_f64(wait)).await;
             let _ = this.update(cx, |this, cx| {
-                if this.board.playing && this.desk_mode == DeskMode::Board {
+                if this.board.playing && this.board.generation == generation && this.desk_mode == DeskMode::Board {
                     this.load_board(Some(next), cx);
                 }
             });
@@ -220,13 +241,14 @@ impl Workspace {
                     "done" => format!("● {id} ✓"),
                     "needs_you" => format!("{id} asks"),
                     "stalled" => format!("● {id} stalled"),
+                    "failed" => format!("● {id} failed"),
                     "moving" => format!("● {id}"),
                     other => format!("○ {id} {}", other.replace('_', " ")),
                 }));
                 knots = knots.child(match shown.as_str() {
                     // The step that needs you sits in an ochre gap in the cord.
                     "needs_you" => knot.rounded(px(3.)).bg(amber(cx, t::AMBER_FILL_MID)).border_1().border_color(amber(cx, t::AMBER_BORDER_STRONG)).text_color(c(tk.amber)),
-                    "stalled" => knot.text_color(c(tk.danger)),
+                    "stalled" | "failed" => knot.text_color(c(tk.danger)),
                     "done" => knot.text_color(c(tk.text_muted)),
                     _ => knot.text_color(c(tk.text_secondary)),
                 });
@@ -246,7 +268,7 @@ impl Workspace {
             // The question in Charter, as the gate shows one; answering stays where it is (the thread's gate or `cordata resume`).
             sheet = sheet.child(div().font_family(voice(cx)).text_size(px(17.)).text_color(c(tk.text_body)).child(SharedString::from(s(item, "text").to_owned())));
         }
-        let head = n(board, "head_seq").max(1);
+        let head = total_seq(board).max(1);
         let at = self.board.upto.unwrap_or(head);
         let pacing = match self.board.pacing {
             Pacing::Even => "even",
@@ -259,9 +281,16 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(self.board_button("board-back", "◀", cx, move |this, cx| this.load_board(Some(at.saturating_sub(1)), cx)))
+                    .child(self.board_button("board-back", "◀", cx, move |this, cx| {
+                        this.board.stop();
+                        this.load_board(Some(at.saturating_sub(1)), cx);
+                    }))
                     .child(self.board_button("board-play", if self.board.playing { "▮▮" } else { "▶ play" }, cx, |this, cx| {
-                        this.board.playing = !this.board.playing;
+                        if this.board.playing {
+                            this.board.stop();
+                        } else {
+                            this.board.playing = true;
+                        }
                         if this.board.playing {
                             if this.board.upto.is_none() {
                                 this.load_board(Some(0), cx);
@@ -271,7 +300,11 @@ impl Workspace {
                         }
                         cx.notify();
                     }))
-                    .child(self.board_button("board-forward", "▶", cx, move |this, cx| this.load_board(Some(at + 1), cx)))
+                    .child(self.board_button("board-forward", "▶", cx, move |this, cx| {
+                        this.board.stop();
+                        // The end of the log is live again, never past it.
+                        this.load_board(Some(at + 1).filter(|next| *next < head), cx);
+                    }))
                     .child(scrub)
                     .child(div().font_family(mono(cx)).text_size(px(t::TEXT_META)).text_color(c(tk.text_muted)).child(SharedString::from(format!("#{at} of #{head} · {pacing}"))))
                     .child(self.board_button("board-pacing", "pacing", cx, |this, cx| {
@@ -279,7 +312,7 @@ impl Workspace {
                         cx.notify();
                     }))
                     .child(self.board_button("board-live", "Live", cx, |this, cx| {
-                        this.board.playing = false;
+                        this.board.stop();
                         this.load_board(None, cx);
                     })),
             )
