@@ -1266,6 +1266,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "harness-protocol",
  "harness-security",
  "libc",
  "lsp-types",

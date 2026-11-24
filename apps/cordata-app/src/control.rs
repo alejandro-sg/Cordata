@@ -238,7 +238,7 @@ mod tests {
         let worker = std::thread::spawn(move || serve(server, &tx));
 
         let local = Hello::new(PeerKind::Terminal, "test", [5; 16]);
-        let mut reader = BufReader::new(&client);
+        let mut reader = BufReader::new(client.try_clone().unwrap());
         let mut server_hello = String::new();
         reader.read_line(&mut server_hello).unwrap();
         let remote = Hello::from_ndjson_line(&server_hello).unwrap();
@@ -263,7 +263,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let (mut client, server) = UnixStream::pair().unwrap();
         let worker = std::thread::spawn(move || serve(server, &tx));
-        let mut reader = BufReader::new(&client);
+        let mut reader = BufReader::new(client.try_clone().unwrap());
         let mut server_hello = String::new();
         reader.read_line(&mut server_hello).unwrap();
         let bad_hello = Hello { schema_version: harness_protocol::SCHEMA_VERSION + 1, peer: PeerKind::Terminal, host: "old".into(), nonce: [0; 16] };
@@ -280,7 +280,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let (mut client, server) = UnixStream::pair().unwrap();
         let worker = std::thread::spawn(move || serve(server, &tx));
-        let mut reader = BufReader::new(&client);
+        let mut reader = BufReader::new(client.try_clone().unwrap());
         let mut server_hello = String::new();
         reader.read_line(&mut server_hello).unwrap();
         client.write_all(local.to_ndjson_line().as_bytes()).unwrap();
