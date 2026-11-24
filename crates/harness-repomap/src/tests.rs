@@ -121,7 +121,8 @@ fn the_cut_is_counted_and_every_question_word_is_seeded() {
     let notice = out.lines().last().unwrap();
     assert!(notice.starts_with('…') && notice.contains("definitions cut; tokens="), "{notice}");
     let fits: usize = notice.split("tokens=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
-    assert!(!map.render("ledger entry rotate", &[], fits + NOTICE_RESERVE).contains("definitions cut"), "the named budget fits it all");
+    assert!(!map.render("ledger entry rotate", &[], fits).contains("definitions cut"), "the named budget fits it all");
+    assert!(map.render("ledger entry rotate", &[], 1).len() <= CHARS_PER_TOKEN, "a tiny budget is kept too");
 }
 
 /// A name every file uses (a logger) is a hub: it no longer outranks the definition that the code actually leans on.
@@ -165,11 +166,28 @@ fn a_language_plugin_maps_new_extensions() {
     let mut plain = RepoMap::new(dir.path());
     plain.refresh();
     assert!(plain.search("render widget", &[], 5).is_empty(), "the built-ins skip .rsx");
-    let mut map = RepoMap::new(dir.path()).with_language(RustAgain);
+    let mut map = RepoMap::new(dir.path()).with_language(RustAgain).unwrap();
     map.refresh();
     let hits = map.search("render widget", &[], 5);
     assert_eq!(hits[0].def.name, "render_widget", "{hits:?}");
     assert!(hits.iter().any(|h| h.def.name == "checks_widget" && h.def.test), "the plugin's test marker applies");
+    struct Broken;
+    impl LanguagePlugin for Broken {
+        fn name(&self) -> &str {
+            "broken"
+        }
+        fn extensions(&self) -> &[&str] {
+            &["rs"]
+        }
+        fn language(&self) -> tree_sitter::Language {
+            tree_sitter_rust::LANGUAGE.into()
+        }
+        fn tags_query(&self) -> String {
+            "(this is not a query".into()
+        }
+    }
+    let refused = RepoMap::new(dir.path()).with_language(Broken).err().unwrap();
+    assert!(refused.contains("broken"), "a broken plugin is refused, so it cannot switch Rust off: {refused}");
 }
 
 /// On this repository: `cargo test --release -p harness-repomap bench_ -- --ignored --nocapture` (scripts/bench.sh).

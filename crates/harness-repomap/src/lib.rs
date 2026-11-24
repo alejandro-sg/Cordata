@@ -218,10 +218,11 @@ impl RepoMap {
         self
     }
 
-    /// Maps files with these extensions with `plugin`'s grammar too (set it before the first refresh).
-    pub fn with_language(mut self, plugin: impl LanguagePlugin + 'static) -> Self {
-        self.plugins.push(lang::Registered::new(plugin));
-        self
+    /// Maps files with these extensions with `plugin`'s grammar too (set it before the first refresh). `Err` when the
+    /// plugin's tags query does not compile.
+    pub fn with_language(mut self, plugin: impl LanguagePlugin + 'static) -> Result<Self, String> {
+        self.plugins.push(lang::Registered::new(plugin)?);
+        Ok(self)
     }
 
     fn grammar_of(&self, path: &Path) -> Option<lang::Grammar> {
@@ -372,7 +373,12 @@ impl RepoMap {
             }
         }
         if cut > 0 {
-            out.push_str(&format!("…{cut} definitions cut; tokens={} would fit all\n", wanted.div_ceil(CHARS_PER_TOKEN)));
+            // The budget that fits it all includes the room this renderer keeps for the cut line.
+            let notice = format!("…{cut} definitions cut; tokens={} would fit all\n", (wanted + NOTICE_RESERVE).div_ceil(CHARS_PER_TOKEN));
+            // Under a tiny budget even the notice does not fit: then it is left out rather than overrun the budget.
+            if out.len() + notice.len() <= budget_tokens * CHARS_PER_TOKEN {
+                out.push_str(&notice);
+            }
         }
         out
     }
@@ -427,10 +433,11 @@ impl RepoMap {
                 *referencers.entry(name.as_str()).or_default() += 1;
             }
         }
-        let hub = |name: &str| if n >= HUB_MIN_FILES && referencers.get(name).is_some_and(|&c| c * 2 > n) { 0.1 } else { 1.0 };
+        let hub_of = |name: &str| if n >= HUB_MIN_FILES && referencers.get(name).is_some_and(|&c| c * 2 > n) { 0.1 } else { 1.0 };
 
         // Edges: user file → definer file, weighted as Aider weighs them.
-        let mut edges: Vec<Vec<(usize, f64, &str)>> = vec![Vec::new(); n];
+        // (definer, weight, name, hub factor): the factor is looked up once per edge, not in the PageRank loop.
+        let mut edges: Vec<Vec<(usize, f64, &str, f64)>> = vec![Vec::new(); n];
         for (i, (_, f)) in files.iter().enumerate() {
             for (name, &count) in &f.refs {
                 let Some(defs) = definers.get(name.as_str()) else { continue };
@@ -448,14 +455,15 @@ impl RepoMap {
                     mul *= 0.1; // `new`, `run`, `from`: defined everywhere, says nothing
                 }
                 let w = mul * f64::from(count).sqrt();
+                let hub = hub_of(name);
                 for &d in defs {
                     if d != i {
-                        edges[i].push((d, w, name.as_str()));
+                        edges[i].push((d, w, name.as_str(), hub));
                     }
                 }
             }
         }
-        let out_weight: Vec<f64> = edges.iter().map(|e| e.iter().map(|(_, w, _)| w).sum()).collect();
+        let out_weight: Vec<f64> = edges.iter().map(|e| e.iter().map(|(_, w, _, _)| w).sum()).collect();
 
         // Personalised PageRank.
         let mut rank = personal.clone();
@@ -467,10 +475,10 @@ impl RepoMap {
                     dangling += rank[i];
                     continue;
                 }
-                for &(d, w, name) in &edges[i] {
+                for &(d, w, _, hub) in &edges[i] {
                     // A hub (referred to by most files) passes on a tenth of what flows to it: per-file weights are
                     // normalised, so only damping the flow itself keeps a logger from collecting every file's rank.
-                    next[d] += 0.85 * rank[i] * w / out_weight[i] * hub(name);
+                    next[d] += 0.85 * rank[i] * w / out_weight[i] * hub;
                 }
             }
             for (x, p) in next.iter_mut().zip(&personal) {
@@ -482,8 +490,8 @@ impl RepoMap {
         // Each definition takes the rank flowing to it through its name, plus a floor from its own file.
         let mut def_rank: HashMap<(usize, &str), f64> = HashMap::new();
         for i in 0..n {
-            for &(d, w, name) in &edges[i] {
-                *def_rank.entry((d, name)).or_default() += rank[i] * w / out_weight[i] * hub(name);
+            for &(d, w, name, hub) in &edges[i] {
+                *def_rank.entry((d, name)).or_default() += rank[i] * w / out_weight[i] * hub;
             }
         }
         let bm25 = Bm25::new(&files, &self.expand(&terms));
