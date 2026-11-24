@@ -39,6 +39,11 @@ pub fn vars() -> std::collections::HashMap<String, String> {
     std::env::vars().filter(|(k, _)| !(refused && k == "CORDATA_HOME")).collect()
 }
 
+/// `$CREDENTIALS_DIRECTORY` (systemd `LoadCredential=` / `systemd-creds`), when set and not empty. The only read of it.
+pub fn credentials_directory() -> Option<PathBuf> {
+    std::env::var_os("CREDENTIALS_DIRECTORY").filter(|d| !d.is_empty()).map(PathBuf::from)
+}
+
 /// `$HOME`, when set and not empty.
 pub fn user_home() -> Option<PathBuf> {
     std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)

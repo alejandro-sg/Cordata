@@ -3668,6 +3668,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "harness-egress"
+version = "0.5.0"
+dependencies = [
+ "harness-egress",
+ "harness-security",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "harness-mcp"
 version = "0.5.0"
 dependencies = [

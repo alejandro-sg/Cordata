@@ -1,0 +1,22 @@
+[package]
+name = "harness-egress"
+description = "L3 egress proxy of the Cordata harness: allow-only hostnames, proxy-side DNS, CONNECT pass-through, placeholder swap over a Unix socket (harness RFC R0b)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# `Egress::with_test_upstream`: lets a loopback fake upstream stand in for one named host. Never on in a shipped build.
+test-support = []
+
+[dependencies]
+harness-security = { path = "../harness-security" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+harness-egress = { path = ".", features = ["test-support"] }
+tempfile.workspace = true

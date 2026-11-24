@@ -99,6 +99,7 @@ pub fn cordata_home() -> Option<PathBuf> {
 }
 
 pub mod auto;
+pub mod egress;
 pub mod hooks;
 pub mod receipts;
 
