@@ -28,6 +28,7 @@ pub enum Action {
     Review(bool),
     ToggleChangeSheet,
     ToggleRack,
+    ShowBoard,
     OpenAgentsSettings,
     /// Show the open thread at this index.
     Thread(usize),
@@ -100,6 +101,7 @@ impl Workspace {
             Item { group: "Project", label: "Open folder…".into(), shortcut: "", action: Action::OpenFolder },
             Item { group: "Desk", label: "Change sheet / Transcript".into(), shortcut: "⌘D", action: Action::ToggleChangeSheet },
             Item { group: "Desk", label: "Every thread at once".into(), shortcut: "⌘0", action: Action::ToggleRack },
+            Item { group: "Desk", label: "Run board: the newest run as lanes".into(), shortcut: "⇧⌘B", action: Action::ShowBoard },
             Item { group: "App", label: "Agents & delegation…".into(), shortcut: "", action: Action::OpenAgentsSettings },
             Item { group: "App", label: "Settings".into(), shortcut: "⌘,", action: Action::Settings },
         ]);
@@ -149,6 +151,7 @@ impl Workspace {
             Action::Review(branch) => self.request_review(branch, window, cx),
             Action::ToggleChangeSheet => self.toggle_change_sheet(cx),
             Action::ToggleRack => self.toggle_rack(cx),
+            Action::ShowBoard => self.open_board(cx),
             Action::OpenAgentsSettings => {
                 self.settings_section = super::settings_modal::Section::Agents;
                 self.on_settings_section(cx);

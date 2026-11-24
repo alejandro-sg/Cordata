@@ -33,6 +33,8 @@ pub enum DeskMode {
     Transcript,
     ChangeSheet,
     Rack,
+    /// The run board (M8c): the newest run in this project as lanes, beside the field.
+    Board,
 }
 
 /// Appends a local validation telemetry event to `~/.cordata/ux-events.jsonl` when running outside tests.
@@ -92,7 +94,7 @@ impl Workspace {
     pub(super) fn toggle_change_sheet(&mut self, cx: &mut Context<Self>) {
         self.desk_mode = match self.desk_mode {
             DeskMode::ChangeSheet => DeskMode::Transcript,
-            DeskMode::Transcript | DeskMode::Rack => {
+            DeskMode::Transcript | DeskMode::Rack | DeskMode::Board => {
                 self.load_review(cx);
                 record_ux_event("mode_switch", serde_json::json!({ "mode": "change_sheet" }));
                 DeskMode::ChangeSheet

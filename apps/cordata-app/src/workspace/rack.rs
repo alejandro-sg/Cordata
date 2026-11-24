@@ -49,7 +49,7 @@ impl Workspace {
     pub(super) fn toggle_rack(&mut self, cx: &mut Context<Self>) {
         self.desk_mode = match self.desk_mode {
             DeskMode::Rack => DeskMode::Transcript,
-            DeskMode::Transcript | DeskMode::ChangeSheet => {
+            DeskMode::Transcript | DeskMode::ChangeSheet | DeskMode::Board => {
                 record_ux_event("mode_switch", serde_json::json!({ "mode": "rack" }));
                 DeskMode::Rack
             }

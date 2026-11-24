@@ -316,7 +316,10 @@ impl Session {
                 Ok(())
             }
             // The window shows the board as its own sheet beside the field, not as a terminal overlay.
-            Effect::Board { .. } => Ok(()),
+            Effect::Board { .. } => {
+                cx.emit(SessionEvent::Window(WindowRequest::Board));
+                Ok(())
+            }
         };
         if let Err(error) = sent {
             self.view.messages.push(Message::Error(format!("session unavailable: {error}")));
@@ -346,6 +349,8 @@ pub enum WindowRequest {
     New,
     Close,
     Review,
+    /// Show the run board sheet (M8c).
+    Board,
     Switch(cordata_view::app::SwitchTarget),
 }
 

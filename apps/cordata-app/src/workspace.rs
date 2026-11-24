@@ -30,6 +30,7 @@ use crate::ui::{self, Dot, Kind};
 
 mod agents;
 mod attachments;
+mod board;
 mod conversation;
 pub(crate) use conversation::prompt_mark;
 mod desk;
@@ -129,6 +130,7 @@ actions!(
         SwitchTo9,
         ToggleDeck,
         ToggleRack,
+        ShowBoard,
         ForceAllowGate,
         About,
         HideApp,
@@ -179,6 +181,7 @@ pub struct Workspace {
     /// The window's own preferences.
     pub(super) prefs: Prefs,
     pub(super) desk_mode: DeskMode,
+    pub(super) board: board::BoardSheet,
     /// Selected agent slot in the Supervisory Control Room (`None` = overview).
     pub(super) rack_selected_slot: Option<usize>,
     /// Lanes (when) or ground (where) on the flight deck.
@@ -545,6 +548,7 @@ impl Workspace {
             keys: meter::Keys::default(),
             model_filter,
             desk_mode: default_desk_mode,
+            board: board::BoardSheet::default(),
             rack_selected_slot: None,
             rack_view_mode: cordata_view::flight::RackViewMode::Field,
             field_cam: cordata_view::field::Camera::default(),
@@ -957,6 +961,7 @@ impl Workspace {
                 self.desk_mode = DeskMode::ChangeSheet;
                 cx.notify();
             }
+            WindowRequest::Board => self.open_board(cx),
             WindowRequest::Switch(target) => self.switch(target, cx),
         }
     }
@@ -1114,6 +1119,12 @@ impl Workspace {
             cx.notify();
             return;
         }
+        if self.desk_mode == DeskMode::Board {
+            self.board.playing = false;
+            self.desk_mode = DeskMode::Transcript;
+            cx.notify();
+            return;
+        }
         if self.session.read(cx).view.turn_active {
             match self.esc_at {
                 Some(at) if at.elapsed() < DOUBLE_ESC => {
@@ -1190,6 +1201,10 @@ impl Workspace {
 
     fn toggle_rack_action(&mut self, _: &ToggleRack, _: &mut Window, cx: &mut Context<Self>) {
         self.toggle_rack(cx);
+    }
+
+    fn show_board_action(&mut self, _: &ShowBoard, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_board(cx);
     }
 
     fn force_allow_gate_action(&mut self, _: &ForceAllowGate, _: &mut Window, cx: &mut Context<Self>) {
@@ -2377,6 +2392,7 @@ impl Render for Workspace {
                 div().flex_1().min_h_0().child(self.change_sheet(cx)).into_any_element(),
                 Some(self.composer(cx)),
             ),
+            DeskMode::Board => (div().flex_1().min_h_0().child(self.board_sheet(cx)).into_any_element(), Some(self.composer(cx))),
             _ if has_conversation => (
                 div().id("transcript").role(gpui::Role::Log).aria_label("Transcript").flex_1().min_h_0().child(transcript_list).into_any_element(),
                 Some(self.composer(cx)),
@@ -2450,6 +2466,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::save_file_action))
             .on_action(cx.listener(Self::toggle_deck_action))
             .on_action(cx.listener(Self::toggle_rack_action))
+            .on_action(cx.listener(Self::show_board_action))
             .on_action(cx.listener(Self::force_allow_gate_action))
             .on_action(cx.listener(|this, _: &SwitchTo1, _, cx| this.switch_slot(1, cx)))
             .on_action(cx.listener(|this, _: &SwitchTo2, _, cx| this.switch_slot(2, cx)))
@@ -2537,6 +2554,7 @@ pub fn bind_keys(cx: &mut App) {
         gpui::KeyBinding::new("cmd-b", ToggleSidebar, Some("Workspace")),
         gpui::KeyBinding::new("cmd-d", ToggleDeck, Some("Workspace")),
         gpui::KeyBinding::new("cmd-0", ToggleRack, Some("Workspace")),
+        gpui::KeyBinding::new("cmd-shift-b", ShowBoard, Some("Workspace")),
         gpui::KeyBinding::new("cmd-y", ForceAllowGate, Some("Workspace")),
         gpui::KeyBinding::new("cmd-\\", TogglePanel, Some("Workspace")),
         gpui::KeyBinding::new("ctrl-`", ToggleTerminal, Some("Workspace")),
@@ -2621,6 +2639,7 @@ pub fn install_menus(cx: &mut App) {
             MenuItem::action("Toggle Panel", TogglePanel),
             MenuItem::action("Change Sheet / Transcript", ToggleDeck),
             MenuItem::action("Every Thread at Once", ToggleRack),
+            MenuItem::action("Run Board", ShowBoard),
             MenuItem::action("Terminal", ToggleTerminal),
             MenuItem::separator(),
             MenuItem::action("Show Thinking", ToggleThoughts),
