@@ -285,10 +285,7 @@ impl Egress {
         }
         body.truncate(len);
 
-        let tcp = self.dial(&host, port).await.map_err(|r| {
-            self.note("http", &host, port, false, &r.1);
-            r
-        })?;
+        let tcp = self.dial(&host, port).await.inspect_err(|r| self.note("http", &host, port, false, &r.1))?;
         let mut upstream: Box<dyn Stream> = if self.test_upstreams.contains_key(&host) {
             Box::new(tcp)
         } else {
