@@ -1,5 +1,5 @@
-//! R2 gate (R-08): `cordata-run serve-ssh -c COMMAND`, a box's login shell, runs only status, show, attach, answer,
-//! pause, stop and pull, never through a shell, and refuses everything else with nothing run or written.
+//! R2 gate (R-08): `cordata-run serve-ssh -c COMMAND`, a box's login shell, runs only status, show, attach, board,
+//! answer, pause, stop and pull, never through a shell, and refuses everything else with nothing run or written.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -46,6 +46,8 @@ fn the_seven_commands_map_to_fixed_argument_vectors() {
     assert_eq!(parse("cordata-run status"), Ok(run(&["status", "--json"])));
     assert_eq!(parse("show r-1 --json"), Ok(run(&["show", "r-1", "--json"])));
     assert_eq!(parse("attach r-1"), Ok(run(&["attach", "r-1"])));
+    assert_eq!(parse("board r-1 --json"), Ok(run(&["board", "r-1", "--json"])));
+    assert!(parse("board r-1 --upto 3").is_err() && parse("board ../x").is_err(), "board takes a run id and --json only");
     assert_eq!(parse("pause r-1"), Ok(Allowed::Pause("r-1".into())));
     assert_eq!(parse("stop r-1"), Ok(Allowed::Stop("r-1".into())));
     assert_eq!(parse("pull r-1"), Ok(Allowed::Pull("r-1".into())));

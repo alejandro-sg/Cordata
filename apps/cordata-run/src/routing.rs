@@ -20,9 +20,11 @@ fn strength(tier: i64) -> u8 {
     (tier.clamp(0, 254) + 1) as u8
 }
 
-/// `local` for a local model family (`ollama_local`), `cloud` for hosted APIs and coding CLIs (including Ollama Cloud).
+/// `local` for a family Cordata runs in its own engine (`ollama`, Ollama Cloud, and `ollama_local`), `cloud` for a
+/// coding CLI. This is the split `orchestrator.routeFallbacks` names (docs/settings.md): calling Ollama Cloud `cloud`
+/// would let a step move from Cordata's engine to a CLI with no `local>cloud` rule.
 pub fn category(family: &str) -> &'static str {
-    if family == "ollama_local" { "local" } else { "cloud" }
+    if matches!(family, "ollama" | "ollama_local") { "local" } else { "cloud" }
 }
 
 /// The route hook for a ceiling tier name and fallback rules, or `None` when routing is off (no ceiling, or `off`).
@@ -72,5 +74,18 @@ fn decide(router: &mut Router, query: &RouteQuery) -> Result<Vec<String>, String
         RouteStep::RunWorker { candidates, .. } => Ok(candidates.into_iter().map(|c| c.id).collect()),
         RouteStep::AskPerson(why) => Err(why),
         RouteStep::Done => Ok(Vec::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::category;
+
+    #[test]
+    fn engine_families_are_local_and_clis_are_cloud() {
+        assert_eq!(category("ollama"), "local");
+        assert_eq!(category("ollama_local"), "local");
+        assert_eq!(category("claude_code"), "cloud");
+        assert_eq!(category("antigravity"), "cloud");
     }
 }

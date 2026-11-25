@@ -28,8 +28,8 @@ On a Cordata box (remote mode, harness RFC R2-R4; the AWS side is not built yet)
 shell and the idle check:
 
 ```bash
-cordata-run -c "status --json"        # what `ssh box -- status --json` runs: only status, show, attach, answer, pause,
-                                      # stop, pull and receive-bundle pass (`serve-ssh`); `answer RUN ASK TEXT` needs the
+cordata-run -c "status --json"        # what `ssh box -- status --json` runs: only status, show, attach, board, answer,
+                                      # pause, stop, pull and receive-bundle pass (`serve-ssh`); `answer RUN ASK TEXT` needs the
                                       # question's ask id; `receive-bundle RUN` reads a goal line and a git bundle on stdin
 cordata-run idle-check --decide-only  # exit 0 when nothing kept the box up for 15 min (the root timer then powers off)
 cordata-run install-box --system-dir … --user-dir …   # first boot: the run, target and idle units
@@ -75,7 +75,10 @@ events, `events.ndjson`, scrubbed and capped at 16 MiB, as NDJSON after a `Hello
 within 10 s, and `ControlCommand` lines it writes to stdin go to the run's control file), and a macOS notification says when it
 finishes, needs you (`paused`, `usage_low`), is ready to review or stops (from a release build; a debug or test build
 stays silent unless `CORDATA_NOTIFY=on`, `harness-notify`). The notification names only the run id and
-state. `cordata resume` picks up a run whose process is gone. Keep Antigravity to attended runs: Google does not support
+state. A phone push (ntfy, R3) also goes out when `CORDATA_NTFY_SERVER` (an `https://` URL) and `CORDATA_NTFY_TOPIC`
+are set and the unit carries the access token as the systemd credential `ntfy-token`; the token is never read from
+the environment. `cordata pause|stop <run_id>` write one control line for a run that exists and has not ended.
+`cordata resume` picks up a run whose process is gone. Keep Antigravity to attended runs: Google does not support
 unattended background use on consumer plans. `--session-id` ties a run
 to the chat thread that started it (`/run` in the chat passes it).
 

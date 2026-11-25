@@ -63,22 +63,28 @@ pub fn announce(run_id: &str, state: &str) {
         let (title, body) = outcome_message(run_id, state);
         notify(&title, &body);
     }
-    // Optional phone push via `harness-notify::ntfy` (R3, R-05: minimal payload, token on stdin).
-    if let (Ok(server), Ok(topic), Ok(token)) = (
-        std::env::var("CORDATA_NTFY_SERVER"),
-        std::env::var("CORDATA_NTFY_TOPIC"),
-        std::env::var("CORDATA_NTFY_TOKEN"),
-    ) {
-        let ntfy_state = match state {
-            "done" => "done",
-            "to_review" => "to_review",
-            "paused" | "usage_low" => "needs_you",
-            _ => "failed",
-        };
-        let target = harness_notify::ntfy::Target { server, topic };
-        if let Ok(pub_req) = harness_notify::ntfy::publish(&target, run_id, ntfy_state, "cordata", true) {
-            let _ = harness_notify::ntfy::send_with("curl", &pub_req, &token);
-        }
+    // Optional phone push via `harness-notify::ntfy` (R3, R-05: minimal payload, token on stdin). The server and topic
+    // are not secret; the access token is (AGENTS.md invariant 2): it comes only from the unit's systemd credentials
+    // (`LoadCredential=ntfy-token`), never from the environment, which every child of this process would inherit.
+    use harness_security::credentials::{CredentialSource as _, CredentialUri, SystemdCredentials};
+    let (Ok(server), Ok(topic)) = (std::env::var("CORDATA_NTFY_SERVER"), std::env::var("CORDATA_NTFY_TOPIC")) else { return };
+    let Some(token) = SystemdCredentials::from_process().and_then(|c| c.get(&CredentialUri::Named(NTFY_TOKEN_CREDENTIAL.into())).ok()) else { return };
+    let target = harness_notify::ntfy::Target { server, topic };
+    if let Ok(pub_req) = harness_notify::ntfy::publish(&target, run_id, ntfy_state(state), "cordata", true) {
+        let _ = harness_notify::ntfy::send_with("curl", &pub_req, token.expose());
+    }
+}
+
+/// The systemd credential name that holds the ntfy access token on a box.
+pub const NTFY_TOKEN_CREDENTIAL: &str = "ntfy-token";
+
+/// The state a phone push names for a run that stopped in `state` (one of `harness_notify::ntfy::STATES`).
+pub fn ntfy_state(state: &str) -> &'static str {
+    match state {
+        "done" => "done",
+        "to_review" => "to_review",
+        "paused" | "usage_low" | "awaiting_secrets" => "needs_you",
+        _ => "failed",
     }
 }
 
@@ -282,6 +288,16 @@ pub async fn attach_json(run_id: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every stopped state maps to a state an ntfy message may name, and a run waiting on secrets needs you.
+    #[test]
+    fn every_stopped_state_has_an_ntfy_state() {
+        for state in TERMINAL.iter().copied().chain(["paused", "to_review", "usage_low", "awaiting_secrets"]) {
+            assert!(stopped(state));
+            assert!(harness_notify::ntfy::STATES.contains(&ntfy_state(state)), "{state}");
+        }
+        assert_eq!(ntfy_state("awaiting_secrets"), "needs_you");
+    }
 
     #[test]
     fn a_detached_reexec_keeps_the_goal_after_the_separator() {

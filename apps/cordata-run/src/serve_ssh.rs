@@ -6,6 +6,7 @@
 //! | `status [--json]`      | `cordata-run status --json`                 |
 //! | `show RUN [--json]`    | `cordata-run show RUN [--json]`             |
 //! | `attach RUN [--json]`  | `cordata-run attach RUN [--json]`           |
+//! | `board RUN [--json]`   | `cordata-run board RUN [--json]`            |
 //! | `answer RUN ASK TEXT…` | an `answer` line for the step waiting on you, if ASK is its single-use ask id |
 //! | `pause RUN`            | a `pause` line in the run's control file    |
 //! | `stop RUN`             | a `cancel` line in the run's control file   |
@@ -58,7 +59,7 @@ pub fn parse(command: &str) -> Result<Allowed, String> {
     if matches!(words.first(), Some(&"cordata-run" | &"cordata")) {
         words.remove(0);
     }
-    let Some((&verb, rest)) = words.split_first() else { return Err("no command: this login runs only status, show, attach, answer, pause, stop, pull and receive-bundle".into()) };
+    let Some((&verb, rest)) = words.split_first() else { return Err("no command: this login runs only status, show, attach, board, answer, pause, stop, pull and receive-bundle".into()) };
     if verb == "answer" {
         let (Some(id), Some(ask), Some(_)) = (rest.first(), rest.get(1), rest.get(2)) else { return Err("answer RUN ASK TEXT".into()) };
         let id = run_id(id)?;
@@ -99,7 +100,7 @@ pub fn parse(command: &str) -> Result<Allowed, String> {
         ("stop", [id]) => Ok(Allowed::Stop(run_id(id)?)),
         ("pull", [id]) => Ok(Allowed::Pull(run_id(id)?)),
         ("receive-bundle", [id]) => Ok(Allowed::Receive(run_id(id)?)),
-        _ => Err(format!("not allowed here: {verb} (this login runs only status, show, attach, answer, pause, stop, pull and receive-bundle)")),
+        _ => Err(format!("not allowed here: {verb} (this login runs only status, show, attach, board, answer, pause, stop, pull and receive-bundle)")),
     }
 }
 
@@ -118,7 +119,7 @@ pub fn serve_ssh_cmd(command: Option<&str>) -> i32 {
             return 126;
         }
         None => {
-            eprintln!("refused: this login has no shell; run status, show, attach, answer, pause, stop, pull or receive-bundle");
+            eprintln!("refused: this login has no shell; run status, show, attach, board, answer, pause, stop, pull or receive-bundle");
             return 126;
         }
     };

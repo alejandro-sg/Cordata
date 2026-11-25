@@ -396,22 +396,8 @@ async fn main() -> ExitCode {
         Command::ServeSsh { command } => cordata_run::serve_ssh::serve_ssh_cmd(command.as_deref()),
         Command::IdleCheck { idle_min, parked_min, decide_only: _ } => cordata_run::idle::idle_check_cmd(cordata_run::idle::IdleConfig { idle_min: f64::from(idle_min), parked_min: f64::from(parked_min) }),
         Command::InstallBox { idle_min, system_dir, user_dir, cordata_run } => cordata_run::idle::install_box_cmd(idle_min, &system_dir, &user_dir, &cordata_run),
-        Command::Pause { run_id } => {
-            let home = cli::cordata_home(&harness_security::env::vars());
-            let dir = cordata_orchestrator::machine::artifacts_dir(&home, &run_id);
-            match cordata_run::controls::request(&dir, "pause", false, false, "cli") {
-                Ok(()) => { println!("pause requested for {run_id}"); 0 }
-                Err(e) => { eprintln!("cordata pause: {e}"); 1 }
-            }
-        }
-        Command::Stop { run_id } => {
-            let home = cli::cordata_home(&harness_security::env::vars());
-            let dir = cordata_orchestrator::machine::artifacts_dir(&home, &run_id);
-            match cordata_run::controls::request(&dir, "cancel", false, false, "cli") {
-                Ok(()) => { println!("stop requested for {run_id}"); 0 }
-                Err(e) => { eprintln!("cordata stop: {e}"); 1 }
-            }
-        }
+        Command::Pause { run_id } => control_cmd(&run_id, "pause"),
+        Command::Stop { run_id } => control_cmd(&run_id, "cancel"),
         Command::Answer { run_id, text } => cli::resume(&run_id, None, false, None, false, Some(text), None, false, false).await,
         Command::Evolve { target, threshold, dry_run, mutate, propose, propose_usd, propose_workers, cwd, json } => show::evolve_cmd(&target, threshold, dry_run, json, cwd, mutate, propose, propose_usd, propose_workers),
     };
@@ -422,6 +408,30 @@ async fn main() -> ExitCode {
 /// point anywhere else.
 fn run_id_arg(id: &str) -> Result<String, String> {
     if cordata_run::serve_ssh::valid_run_id(id) { Ok(id.to_owned()) } else { Err("a run id uses only letters, digits, '-' and '_'".into()) }
+}
+
+/// `cordata pause|stop RUN`: one control line for a run that exists and has not ended. A typo writes nothing (no new
+/// run folder), and a finished run says so instead of reporting a request nobody will read.
+fn control_cmd(run_id: &str, kind: &str) -> i32 {
+    let verb = if kind == "pause" { "pause" } else { "stop" };
+    let ledger = match cordata_quota::Ledger::open_default(Vec::new()) {
+        Ok(l) => l,
+        Err(e) => { eprintln!("cordata {verb}: cannot open the ledger: {e}"); return 2; }
+    };
+    let Some(record) = cordata_orchestrator::machine::load(ledger.store(), run_id) else {
+        eprintln!("cordata {verb}: no run {run_id}");
+        return 2;
+    };
+    if cordata_orchestrator::machine::TERMINAL.contains(&record.state.as_str()) {
+        eprintln!("cordata {verb}: {run_id} has already ended ({})", record.state);
+        return 1;
+    }
+    let home = cli::cordata_home(&harness_security::env::vars());
+    let dir = cordata_orchestrator::machine::artifacts_dir(&home, run_id);
+    match cordata_run::controls::request(&dir, kind, false, false, "cli") {
+        Ok(()) => { println!("{verb} requested for {run_id}"); 0 }
+        Err(e) => { eprintln!("cordata {verb}: {e}"); 1 }
+    }
 }
 
 #[cfg(test)]
