@@ -270,7 +270,7 @@ composition are `crates/sandbox-seatbelt`, shared with the chat engine. `crates/
 waves and `crates/harness-checkpoints` the checkpoint store. The `ollama` worker is `crates/worker-native`
 (`apps/cordata-run/src/native_worker.rs` re-exports it): it drives `harness-core` and answers the engine's approvals for
 the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
-`apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `routing.rs` (the execute phase's route hook), `show.rs` (show, export, evolve), `direction.rs`,
+`apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `routing.rs` (the execute phase's route hook), `learn.rs` (`cordata learn`: the adoption log and its revert), `show.rs` (show, export, evolve), `direction.rs`,
 `display.rs` (`events.ndjson`) and `detach.rs` (the detached run's log, `caffeinate`, the notification, `attach` and
 `attach --json`), `idle.rs` (the box's idle rule and the runner lock), `serve_ssh.rs` (the box's login-shell allowlist)
 and `remote.rs` (`cordata remote`: the laptop's side of an EC2 box). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and

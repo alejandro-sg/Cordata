@@ -9,6 +9,7 @@ pub mod detach;
 pub mod direction;
 pub mod display;
 pub mod idle;
+pub mod learn;
 pub mod native_worker;
 pub mod receipt;
 pub mod remote;

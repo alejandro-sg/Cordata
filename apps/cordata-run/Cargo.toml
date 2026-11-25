@@ -35,6 +35,8 @@ cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
 cordata-quota = { path = "../cordata-quota" }
 harness-orchestra = { path = "../../crates/harness-orchestra" }
 harness-routing = { path = "../../crates/harness-routing" }
+# The learning gate (adoption log, revert); only L4 hosts may depend on it.
+harness-learn = { path = "../../crates/harness-learn" }
 harness-protocol = { path = "../../crates/harness-protocol" }
 harness-store = { path = "../../crates/harness-store" }
 store-sqlite = { path = "../../crates/store-sqlite" }

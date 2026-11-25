@@ -169,6 +169,11 @@ enum Command {
         #[command(subcommand)]
         command: cordata_run::remote::RemoteCommand,
     },
+    /// what the learning gate adopted (newest first), or `learn revert <id>` to restore its parent byte for byte
+    Learn {
+        #[command(subcommand)]
+        command: Option<LearnCommand>,
+    },
     /// export a run as OpenTelemetry GenAI spans
     Export {
         #[arg(value_parser = run_id_arg)]
@@ -204,6 +209,14 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum LearnCommand {
+    /// every adoption, newest first (the default)
+    List,
+    /// put an adoption's files back as they were before it
+    Revert { id: String },
 }
 
 // The machine's futures borrow the SQLite-backed ledger, so they are not `Send`: a current-thread runtime.
@@ -279,6 +292,10 @@ async fn main() -> ExitCode {
                 detach::attach(&run_id)
             }
         }
+        Command::Learn { command } => cordata_run::learn::learn_cmd(match &command {
+            Some(LearnCommand::Revert { id }) => Some(id.as_str()),
+            Some(LearnCommand::List) | None => None,
+        }),
         Command::Remote { command } => cordata_run::remote::remote_cmd(command).await,
         Command::Export { run_id, otlp } => show::export_cmd(&run_id, otlp),
         Command::Board { run_id, upto, json } => cordata_run::board::board_cmd(&run_id, upto, json),

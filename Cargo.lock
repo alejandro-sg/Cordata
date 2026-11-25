@@ -1792,6 +1792,7 @@ dependencies = [
  "futures",
  "harness",
  "harness-checkpoints",
+ "harness-learn",
  "harness-notify",
  "harness-orchestra",
  "harness-protocol",
