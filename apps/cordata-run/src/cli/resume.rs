@@ -19,6 +19,8 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         return 2;
     };
     drop(probe);
+    // What this resume read, to check once it holds the lock: a runner that saved meanwhile makes this copy stale.
+    let read_at = record.updated;
     if let Some(step_id) = redo_step.as_deref() && !reopen_step(&mut record, step_id) {
         eprintln!("cordata-run: {run_id} has no step {step_id} to run again (or it was cancelled)");
         return 2;
@@ -89,12 +91,21 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
     // The lock is taken before anything is touched, so two resumes started together cannot both drive the run.
     let runner = match crate::idle::RunnerMarker::acquire(&home, run_id) {
         Ok(runner) => runner,
-        Err(crate::idle::AlreadyRunning) => {
+        Err(crate::idle::NotRunner::AlreadyRunning) => {
             eprintln!("cordata-run: {run_id} already has a running process");
             // Under its unit, another live runner is not a failure to restart (that would burn the start limit).
             return if foreground { 0 } else { 1 };
         }
+        Err(crate::idle::NotRunner::Unusable(why)) => {
+            eprintln!("cordata-run: cannot lock {run_id} ({why}); not resuming it unlocked");
+            return 1;
+        }
     };
+    if machine::load(ledger.store(), run_id).map(|r| r.updated) != Some(read_at) {
+        // Another runner saved it between the read and the lock. Exit 1 so a unit restarts and reads it afresh.
+        eprintln!("cordata-run: {run_id} changed while this resume started; resume it again");
+        return 1;
+    }
     let (specs, _) = config::live_specs(config::only_models(config::specs(&families), &settings), &environ);
     let checkpoints = Arc::new(GitCheckpoints::new(Store::new(&home)));
     let control_file = machine::artifacts_dir(&home, run_id).join("control.ndjson");
@@ -141,7 +152,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         let mut machine = Machine::with_record(record, run_config, world);
         tokio::select! {
             _ = machine.run() => {}
-            _ = interrupt_rx => machine.interrupted(),
+            stop = interrupt_rx => stopped(&mut machine, stop),
         }
         let _ = record_tx.send(machine.record.clone());
     });

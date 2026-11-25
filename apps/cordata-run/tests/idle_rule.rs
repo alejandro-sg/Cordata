@@ -153,10 +153,10 @@ fn an_idle_attach_stops_keeping_the_box_up() {
 /// recycled pid never counts as a runner.
 #[test]
 fn a_run_has_one_runner_and_its_lock_dies_with_it() {
-    use cordata_run::idle::{AlreadyRunning, RunnerMarker, runner_alive};
+    use cordata_run::idle::{NotRunner, RunnerMarker, runner_alive};
     let dir = tempfile::tempdir().unwrap();
     let first = RunnerMarker::acquire(dir.path(), "r-1").expect("first runner");
-    assert_eq!(RunnerMarker::acquire(dir.path(), "r-1").err(), Some(AlreadyRunning), "a second resume is refused");
+    assert_eq!(RunnerMarker::acquire(dir.path(), "r-1").err(), Some(NotRunner::AlreadyRunning), "a second resume is refused");
     assert_eq!(runner_alive(dir.path(), "r-1"), Some(true));
     assert_eq!(runner_alive(dir.path(), "r-1"), Some(true), "a probe does not take the lock away");
     drop(first);
@@ -165,6 +165,17 @@ fn a_run_has_one_runner_and_its_lock_dies_with_it() {
     again.finish("paused");
     drop(again);
     assert_eq!(runner_alive(dir.path(), "r-1"), None, "settled: no record");
+}
+
+/// A lock that cannot be used (here a planted symlink) refuses the runner instead of letting it run unlocked.
+#[test]
+fn an_unusable_lock_refuses_rather_than_running_unlocked() {
+    use cordata_run::idle::{NotRunner, RunnerMarker};
+    let dir = tempfile::tempdir().unwrap();
+    let run_dir = cordata_orchestrator::machine::artifacts_dir(dir.path(), "r-2");
+    std::fs::create_dir_all(&run_dir).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("elsewhere"), run_dir.join("runner.lock")).unwrap();
+    assert!(matches!(RunnerMarker::acquire(dir.path(), "r-2"), Err(NotRunner::Unusable(_))));
 }
 
 /// Progress is the newest of the record's update and a step's last event.

@@ -118,8 +118,10 @@ credential-shaped token, and `--history` scans every blob.
   (a `remote ip` host must be `*` or `localhost`), so a rule set compiles to the offline profile plus one route to the
   egress proxy, and the proxy decides each host with the same matcher. The offline profile's open loopback is taken
   away (with a TCP proxy only its port stays), and the route may not name a socket every profile shuts (DNS, Docker,
-  launchd). A rule set that ties or does not parse loads nothing, on macOS and on the box. Not yet wired: `cordata run`
-  still uses the Vault switch above;
+  launchd). A rule set that ties or does not parse loads nothing, on macOS and on the box. `cordata run` uses it when
+  `orchestrator.egress` lists rules: the run's proxy holds its port on `127.0.0.1` and `[::1]` (the route matches
+  both), and the worker's Unix sockets under the temporary folders shut too (a tmux server or IDE there would run
+  commands outside the sandbox), leaving the project's and the run's bus;
 - **checkpoints** before each step in a shadow git repository, and copy-on-write sandboxes for parallel waves, harvested
   only after the step's output is checked.
 

@@ -30,14 +30,38 @@ pub fn start(rules: &[String]) -> Result<RunProxy, String> {
     let config = serde_json::json!({"allow": rules}).to_string();
     // No swaps: the CLIs keep their own logins; the proxy only decides where they may go.
     let proxy = harness_egress::Egress::from_json(&config, Arc::new(ProcessCredentials)).map_err(|e| format!("orchestrator.egress: {e:?}"))?;
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("egress proxy: {e}"))?;
-    let port = listener.local_addr().map_err(|e| format!("egress proxy: {e}"))?.port();
-    listener.set_nonblocking(true).map_err(|e| format!("egress proxy: {e}"))?;
-    let listener = tokio::net::TcpListener::from_std(listener).map_err(|e| format!("egress proxy: {e}"))?;
+    let (v4, v6) = bind_loopback()?;
+    let port = v4.local_addr().map_err(|e| format!("egress proxy: {e}"))?.port();
+    let tokio_listener = |l: std::net::TcpListener| {
+        l.set_nonblocking(true).and_then(|()| tokio::net::TcpListener::from_std(l)).map_err(|e| format!("egress proxy: {e}"))
+    };
+    let v4 = tokio_listener(v4)?;
+    let v6 = v6.map(tokio_listener).transpose()?;
     let loaded = EgressRules::load(rules, ProxyEndpoint::Tcp(port)).map_err(|e| format!("orchestrator.egress: {e}"))?;
     let egress: Arc<dyn Egress> = Arc::new(RulesEgress::new(&loaded)?);
+    let proxy = Arc::new(proxy);
     let task = tokio::spawn(async move {
-        let _ = Arc::new(proxy).serve_tcp(listener).await;
+        match v6 {
+            Some(v6) => drop(tokio::join!(proxy.clone().serve_tcp(v4), proxy.serve_tcp(v6))),
+            None => drop(proxy.serve_tcp(v4).await),
+        }
     });
     Ok(RunProxy { port, egress, task })
+}
+
+/// A loopback port free on `127.0.0.1` and on `[::1]`, bound on both. The sandbox's route (`localhost:PORT`) matches
+/// either family, so the proxy holds both: no other local process can listen on the IPv6 side of its port. `None` for
+/// the IPv6 side only where the host has no IPv6 loopback, so nothing can listen there either.
+fn bind_loopback() -> Result<(std::net::TcpListener, Option<std::net::TcpListener>), String> {
+    let mut last = String::new();
+    for _ in 0..16 {
+        let v4 = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("egress proxy: {e}"))?;
+        let port = v4.local_addr().map_err(|e| format!("egress proxy: {e}"))?.port();
+        match std::net::TcpListener::bind(("::1", port)) {
+            Ok(v6) => return Ok((v4, Some(v6))),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable => return Ok((v4, None)),
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(format!("egress proxy: no loopback port free on both 127.0.0.1 and [::1] ({last})"))
 }

@@ -48,6 +48,19 @@ pub fn egress_lines(rules: &crate::egress::EgressRules) -> Vec<String> {
     lines
 }
 
+/// Under egress rules, the temporary folders' sockets shut too (appended after [`egress_lines`]): a daemon listening
+/// there (tmux's default server, an IDE's IPC) would run what the worker asks outside its sandbox, a route out the
+/// proxy never sees. The project's own sockets and this run's bus stay reachable.
+pub fn egress_socket_lines(root: &str, bus_socket: Option<&str>) -> Vec<String> {
+    let real = std::fs::canonicalize(root).map_or_else(|_| root.to_owned(), |p| p.to_string_lossy().into_owned());
+    let mut lines: Vec<String> = ["/private/tmp", "/private/var/folders"].iter().map(|d| format!("(deny network-outbound (remote unix-socket (subpath {})))", quote(d))).collect();
+    lines.push(format!("(allow network-outbound (remote unix-socket (subpath {})))", quote(&real)));
+    if let Some(socket) = bus_socket {
+        lines.push(format!("(allow network-outbound (remote unix-socket (path-literal {})))", quote(socket)));
+    }
+    lines
+}
+
 /// A worker's whole profile: the base, with `scope_rules` (what the worker may write in `root`) right after
 /// `(allow default)`, then the socket rules and a connect allowance for this run's bus socket. The bus socket lives
 /// under `~/.cordata`, which stays unreadable and unwritable: the worker can talk to its own bus but not replace it.

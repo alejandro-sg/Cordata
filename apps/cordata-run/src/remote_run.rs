@@ -34,6 +34,18 @@ pub struct Header {
 pub struct RemoteRun {
     pub came_in: String,
     pub worktree: PathBuf,
+    /// The worktree's git folder in the mirror, read when it was made. Publishing uses it, never the worktree's `.git`
+    /// file, which the run's workers can rewrite.
+    pub git_dir: PathBuf,
+}
+
+/// Git in a remote run's worktree, held to the recorded git folder and with nothing of the worktree's own to run: no
+/// hooks, no fsmonitor. A worker that rewrote `.git` to point at a folder of its own (with a `core.fsmonitor` or a hook)
+/// cannot make the runner execute it.
+fn tree_git(remote: &RemoteRun, args: &[&str]) -> Result<String, String> {
+    let (git_dir, work_tree) = (remote.git_dir.to_string_lossy(), remote.worktree.to_string_lossy());
+    let fenced = ["--git-dir", &git_dir, "--work-tree", &work_tree, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+    git(&remote.worktree, &fenced.iter().copied().chain(args.iter().copied()).collect::<Vec<_>>())
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -72,15 +84,41 @@ pub fn receive(home: &Path, store: &dyn harness_store::RunStore, run: &str, inpu
     let mirror = crate::serve_ssh::mirror(home);
     let commit = remote_ssh::bundle::receive(&mirror, bundle, run).map_err(|e| e.to_string())?;
     let tree = worktree(home, run);
-    std::fs::create_dir_all(tree.parent().expect("has a parent")).map_err(|e| e.to_string())?;
-    git(&mirror, &["worktree", "add", "-q", "--detach", &tree.to_string_lossy(), &commit])?;
-    let record = cordata_orchestrator::machine::RunRecord::new(run, &header.goal, &tree.to_string_lossy(), "code", None);
-    harness_orchestra::record::save_run(store, &record, None).map_err(|e| format!("cannot save the run: {e}"))?;
-    let file = remote_file(home, run);
-    std::fs::create_dir_all(file.parent().expect("has a parent")).map_err(|e| e.to_string())?;
-    std::fs::write(&file, serde_json::to_vec(&RemoteRun { came_in: commit.clone(), worktree: tree }).expect("serializes")).map_err(|e| e.to_string())?;
-    start(run)?;
+    let mut saved = None;
+    let taken = (|| {
+        std::fs::create_dir_all(tree.parent().expect("has a parent")).map_err(|e| e.to_string())?;
+        git(&mirror, &["worktree", "add", "-q", "--detach", &tree.to_string_lossy(), &commit])?;
+        let git_dir = PathBuf::from(git(&tree, &["rev-parse", "--absolute-git-dir"])?);
+        let record = cordata_orchestrator::machine::RunRecord::new(run, &header.goal, &tree.to_string_lossy(), "code", None);
+        saved = Some((harness_orchestra::record::save_run(store, &record, None).map_err(|e| format!("cannot save the run: {e}"))?, record));
+        let file = remote_file(home, run);
+        std::fs::create_dir_all(file.parent().expect("has a parent")).map_err(|e| e.to_string())?;
+        std::fs::write(&file, serde_json::to_vec(&RemoteRun { came_in: commit.clone(), worktree: tree.clone(), git_dir }).expect("serializes")).map_err(|e| e.to_string())?;
+        start(run)
+    })();
+    if let Err(why) = taken {
+        undo_receive(home, store, run, saved, &why);
+        return Err(why);
+    }
     Ok(commit)
+}
+
+/// A receive that failed part way leaves nothing open: no worktree, no `refs/cordata/in/RUN`, no `remote.json`, and a
+/// saved record settles `failed` (the store keeps records; a failed one is not an open run, so `remote destroy` is not
+/// held up by it).
+fn undo_receive(home: &Path, store: &dyn harness_store::RunStore, run: &str, saved: Option<(u64, cordata_orchestrator::machine::RunRecord)>, why: &str) {
+    let mirror = crate::serve_ssh::mirror(home);
+    let tree = worktree(home, run);
+    let _ = git(&mirror, &["worktree", "remove", "--force", &tree.to_string_lossy()]);
+    let _ = std::fs::remove_dir_all(&tree);
+    let _ = git(&mirror, &["worktree", "prune"]);
+    let _ = git(&mirror, &["update-ref", "-d", &format!("refs/cordata/in/{run}")]);
+    let _ = std::fs::remove_file(remote_file(home, run));
+    if let Some((version, mut record)) = saved {
+        record.state = "failed".into();
+        record.reason = format!("the box could not start it: {why}");
+        let _ = harness_orchestra::record::save_run(store, &record, Some(version));
+    }
 }
 
 /// The box's way to start a run: its systemd user unit, enabled so a reboot brings it back.
@@ -94,16 +132,15 @@ pub fn start_unit(run: &str) -> Result<(), String> {
 pub fn publish_result(home: &Path, run: &str, goal: &str) -> Result<Option<String>, String> {
     let Ok(text) = std::fs::read(remote_file(home, run)) else { return Ok(None) };
     let remote: RemoteRun = serde_json::from_slice(&text).map_err(|e| format!("remote.json: {e}"))?;
-    let tree = &remote.worktree;
-    git(tree, &["add", "-A"])?;
-    if git(tree, &["status", "--porcelain"])?.is_empty() {
+    tree_git(&remote, &["add", "-A"])?;
+    if tree_git(&remote, &["status", "--porcelain"])?.is_empty() {
         // Nothing changed: the result is what came in.
     } else {
         let subject: String = goal.lines().next().unwrap_or("").chars().take(72).collect();
         let message = format!("cordata run {run}: {subject}");
-        git(tree, &["-c", "user.name=Cordata", "-c", "user.email=cordata@box.invalid", "commit", "-q", "--no-verify", "-m", &message])?;
+        tree_git(&remote, &["-c", "user.name=Cordata", "-c", "user.email=cordata@box.invalid", "commit", "-q", "--no-verify", "-m", &message])?;
     }
-    let head = git(tree, &["rev-parse", "HEAD"])?;
+    let head = tree_git(&remote, &["rev-parse", "HEAD"])?;
     remote_ssh::bundle::publish(&crate::serve_ssh::mirror(home), run, &head).map_err(|e| e.to_string())?;
     Ok(Some(head))
 }

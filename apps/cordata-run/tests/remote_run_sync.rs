@@ -64,10 +64,18 @@ fn a_run_goes_over_as_a_bundle_and_its_result_comes_back_as_a_branch() {
     assert!(remote_run::receive(&home, &store, "run-x", &input, &start).unwrap_err().contains("exists"), "a run id is taken once");
     assert!(remote_run::receive(&home, &store, "run-y", b"no header", &start).is_err());
 
+    // A worker rewrote the worktree's `.git` to a folder of its own whose config runs a command: publishing ignores it.
+    let evil = dir.path().join("evil");
+    git(dir.path(), &["init", "-q", evil.to_str().unwrap()]);
+    git(&evil, &["config", "core.fsmonitor", &format!("touch '{}'", dir.path().join("PWNED").display())]);
+    let real_gitfile = std::fs::read_to_string(tree.join(".git")).unwrap();
+    std::fs::write(tree.join(".git"), format!("gitdir: {}\n", evil.join(".git").display())).unwrap();
     // The run's work, then what the box does when it settles done.
     std::fs::write(tree.join("a.txt"), "one\ntwo (not committed yet)\nthree\n").unwrap();
     let published = remote_run::publish_result(&home, "run-x", "add a third line").unwrap().expect("a remote run publishes");
     assert_ne!(published, came_in);
+    assert!(!dir.path().join("PWNED").exists(), "the worker's git config never ran");
+    std::fs::write(tree.join(".git"), real_gitfile).unwrap();
     assert_eq!(remote_run::publish_result(&home, "not-remote", "g").unwrap(), None);
 
     // Pull through the real allowlist: the fake ssh drops its options and host and runs the login shell's `-c`.
@@ -88,4 +96,29 @@ fn the_header_and_the_size_are_checked() {
     assert!(remote_run::split(b"no newline at all").is_err());
     let big = vec![b'x'; remote_run::MAX_BUNDLE + 20 * 1024];
     assert!(remote_run::read_input(big.as_slice()).unwrap_err().contains("at most 100 MB"));
+}
+
+#[test]
+fn a_run_whose_unit_will_not_start_leaves_nothing_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let laptop = dir.path().join("laptop");
+    std::fs::create_dir_all(&laptop).unwrap();
+    git(&laptop, &["init", "-q", "-b", "main"]);
+    std::fs::write(laptop.join("a.txt"), "one\n").unwrap();
+    git(&laptop, &["add", "a.txt"]);
+    git(&laptop, &["commit", "-q", "-m", "first"]);
+    let bundle = remote_ssh::bundle::create(&laptop, None).unwrap();
+    let mut input = b"{\"goal\":\"g\"}\n".to_vec();
+    input.extend_from_slice(&bundle.bytes);
+
+    let home = dir.path().join("box");
+    let store = SqliteStore::open(&home.join("state.db")).unwrap();
+    let refuse = |_: &str| -> Result<(), String> { Err("systemctl could not start it".into()) };
+    assert!(remote_run::receive(&home, &store, "run-z", &input, &refuse).unwrap_err().contains("systemctl"));
+    assert!(!remote_run::worktree(&home, "run-z").exists(), "no worktree left");
+    let refs = Command::new("git").arg("--git-dir").arg(cordata_run::serve_ssh::mirror(&home)).args(["for-each-ref", "refs/cordata/"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&refs.stdout).trim().is_empty(), "no ref left: {}", String::from_utf8_lossy(&refs.stdout));
+    let record = store.load_run("run-z").unwrap().record;
+    assert_eq!(record["state"], "failed", "settled, so it is not an open run");
+    assert_eq!(remote_run::publish_result(&home, "run-z", "g").unwrap(), None);
 }

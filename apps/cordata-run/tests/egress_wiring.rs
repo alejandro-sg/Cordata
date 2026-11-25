@@ -20,6 +20,8 @@ async fn the_proxy_serves_the_rules_and_the_clis_are_pointed_at_it() {
     assert_eq!(lines[0], r#"(deny network-outbound (remote ip "*:*"))"#);
     assert!(lines.iter().any(|l| l.contains("mDNSResponder") && l.starts_with("(deny")), "DNS is shut: {lines:?}");
     assert_eq!(lines.last().unwrap(), &format!(r#"(allow network-outbound (remote ip "localhost:{}"))"#, proxy.port));
+    // `localhost:PORT` in the profile matches `[::1]:PORT` too, so the proxy holds that side: nobody else can listen there.
+    assert!(std::net::TcpListener::bind(("::1", proxy.port)).is_err(), "the IPv6 side of the proxy's port is taken by the proxy");
 
     // A host the rules do not allow is refused by the proxy, before any lookup.
     let port = proxy.port;
@@ -56,7 +58,7 @@ async fn the_sandbox_leaves_the_proxy_as_the_only_route() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_string_lossy().into_owned();
     let mut profile = sandbox_seatbelt::worker::profile("/nonexistent-home", &root, &[], None);
-    for line in proxy.egress.profile_lines() {
+    for line in proxy.egress.profile_lines().into_iter().chain(sandbox_seatbelt::worker::egress_socket_lines(&root, None)) {
         profile.push_str(&line);
         profile.push('\n');
     }
@@ -67,4 +69,18 @@ async fn the_sandbox_leaves_the_proxy_as_the_only_route() {
     assert!(tokio::task::spawn_blocking(reach(proxy.port)).await.unwrap(), "the proxy is reachable");
     assert!(!tokio::task::spawn_blocking(reach(other_port)).await.unwrap(), "nothing else is");
     drop(other);
+
+    // A daemon's socket in the temporary folders (tmux's default server lives there) is shut; the project's is not.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = elsewhere.path().join("daemon.sock");
+    let inside = dir.path().join("project.sock");
+    let _listeners = (std::os::unix::net::UnixListener::bind(&outside).unwrap(), std::os::unix::net::UnixListener::bind(&inside).unwrap());
+    let reach_socket = |path: std::path::PathBuf| {
+        let profile = profile.clone();
+        // macOS `nc` cannot probe a Unix socket; curl's exit 7 is "could not connect" (a listener that never answers
+        // times out instead, 28).
+        move || std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &profile, "/usr/bin/curl", "-s", "--max-time", "1", "--unix-socket"]).arg(&path).arg("http://x/").status().is_ok_and(|s| s.code() != Some(7))
+    };
+    assert!(!tokio::task::spawn_blocking(reach_socket(outside)).await.unwrap(), "a temp-folder daemon socket is shut");
+    assert!(tokio::task::spawn_blocking(reach_socket(inside)).await.unwrap(), "the project's own socket is reachable");
 }

@@ -418,7 +418,9 @@ impl CliWorker {
             let home = self.environ.get("HOME").map(|h| std::fs::canonicalize(h).map_or_else(|_| h.clone(), |p| p.to_string_lossy().into_owned())).unwrap_or_default();
             let bus = task.extensions.get::<peer_bus::BusGrant>().map(|b| b.socket.display().to_string());
             let mut profile = seatbelt_scope::scoped_profile_with_bus(root_str, writable, &home, bus.as_deref());
-            for rule in self.dialect.home_rules(&home).into_iter().chain(self.egress.profile_lines()) {
+            let egress = self.egress.profile_lines();
+            let sockets = if egress.is_empty() { Vec::new() } else { sandbox_seatbelt::worker::egress_socket_lines(root_str, bus.as_deref()) };
+            for rule in self.dialect.home_rules(&home).into_iter().chain(egress).chain(sockets) {
                 profile.push_str(&rule);
                 profile.push('\n');
             }

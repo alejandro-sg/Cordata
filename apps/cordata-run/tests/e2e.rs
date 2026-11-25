@@ -224,6 +224,36 @@ fn ctrl_c_stops_the_run_where_it_is_and_records_it() {
     assert!(record["reason"].as_str().unwrap().starts_with("cancelled — the run stopped where it was"));
 }
 
+/// SIGTERM (a box powering off, `systemctl stop`) is not the person cancelling: the run stays as last saved, not
+/// terminal, so its unit or `cordata resume` picks it back up.
+#[test]
+fn sigterm_leaves_the_run_resumable_not_cancelled() {
+    if !seatbelt_works() {
+        return eprintln!("skipped: sandbox-exec cannot be applied here");
+    }
+    let e = env();
+    std::fs::write(e.dir.path().join("slow"), "").unwrap();
+    let mut child = e
+        .command()
+        .args(["run", "slow goal", "--cwd", e.project.to_str().unwrap(), "--allow-direct", "--workers", "claude_code", "--run-id", "run-term"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while !e.dir.path().join("fake.log").exists() && started.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    // SAFETY: signalling our own child process.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    child.wait().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(25), "stopped, not waited for the 30s sleep");
+    let record: Value = serde_json::from_slice(&e.run(&["show", "run-term", "--json"]).stdout).unwrap();
+    let state = record["state"].as_str().unwrap();
+    assert!(!["done", "failed", "budget_exhausted", "cancelled"].contains(&state), "left resumable, not settled: {state}");
+}
+
 #[test]
 fn an_empty_ledger_reports_zero_not_negative_zero() {
     let e = env();

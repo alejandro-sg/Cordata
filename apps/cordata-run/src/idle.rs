@@ -190,9 +190,14 @@ pub struct RunnerMarker {
     _lock: Option<std::fs::File>,
 }
 
-/// Another process holds the run's lock.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AlreadyRunning;
+/// Why [`RunnerMarker::acquire`] refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotRunner {
+    /// Another process holds the run's lock.
+    AlreadyRunning,
+    /// The lock file cannot be opened or locked (a symlink, no permission): refused rather than run unlocked.
+    Unusable(String),
+}
 
 fn open_lock(path: &Path, create: bool) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt as _;
@@ -218,31 +223,29 @@ fn try_lock(file: &std::fs::File) -> std::io::Result<bool> {
 impl RunnerMarker {
     /// Become `run_id`'s runner, or refuse when another live process is. A probe ([`runner_alive`]) holds the lock for
     /// an instant, so a few short retries ride over it.
-    pub fn acquire(home: &Path, run_id: &str) -> Result<Self, AlreadyRunning> {
+    pub fn acquire(home: &Path, run_id: &str) -> Result<Self, NotRunner> {
         let dir = cordata_orchestrator::machine::artifacts_dir(home, run_id);
         let _ = std::fs::create_dir_all(&dir);
-        let lock = match open_lock(&dir.join("runner.lock"), true) {
-            Ok(file) => {
-                let mut held = None;
-                for attempt in 0..5 {
-                    match try_lock(&file) {
-                        Ok(true) => {
-                            held = Some(true);
-                            break;
-                        }
-                        Ok(false) if attempt < 4 => std::thread::sleep(std::time::Duration::from_millis(50)),
-                        Ok(false) => held = Some(false),
-                        // A filesystem without locks: fall back to the pid record alone.
-                        Err(_) => break,
-                    }
+        let unusable = |e: std::io::Error| NotRunner::Unusable(format!("{}: {e}", dir.join("runner.lock").display()));
+        let file = open_lock(&dir.join("runner.lock"), true).map_err(unusable)?;
+        let mut held = None;
+        for attempt in 0..5 {
+            match try_lock(&file) {
+                Ok(true) => {
+                    held = Some(true);
+                    break;
                 }
-                match held {
-                    Some(false) => return Err(AlreadyRunning),
-                    Some(true) => Some(file),
-                    None => None,
-                }
+                Ok(false) if attempt < 4 => std::thread::sleep(std::time::Duration::from_millis(50)),
+                Ok(false) => held = Some(false),
+                // A filesystem without locks: fall back to the pid record alone.
+                Err(e) if matches!(e.raw_os_error(), Some(libc::ENOLCK | libc::EOPNOTSUPP)) => break,
+                Err(e) => return Err(unusable(e)),
             }
-            Err(_) => None,
+        }
+        let lock = match held {
+            Some(false) => return Err(NotRunner::AlreadyRunning),
+            Some(true) => Some(file),
+            None => None,
         };
         let path = dir.join("runner.pid");
         let made = write_atomic_0600(&path, std::process::id().to_string().as_bytes());
@@ -252,7 +255,7 @@ impl RunnerMarker {
     /// Like [`Self::acquire`] for a new run (its id is fresh, so nobody else holds it); a marker that could not take
     /// the lock still writes the pid record.
     pub fn new(home: &Path, run_id: &str) -> Self {
-        Self::acquire(home, run_id).unwrap_or_else(|AlreadyRunning| Self { pid: None, _lock: None })
+        Self::acquire(home, run_id).unwrap_or_else(|_| Self { pid: None, _lock: None })
     }
 
     /// Remove `runner.pid` only when the run settled into a terminal or idle state.

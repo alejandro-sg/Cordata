@@ -58,13 +58,30 @@ pub const NO_NATIVE_WORKER: i32 = 78;
 /// Exit status of `run`/`resume` when the coding CLIs have no egress (no vault, no `--allow-direct`): also `EX_CONFIG`.
 pub const NO_EGRESS: i32 = 78;
 
+/// How a run is stopped from outside while it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// Ctrl+C: the person cancels the run where it is (its work is kept).
+    Cancel,
+    /// SIGTERM (a box powering off, `systemctl stop`): the run stays as last saved, not terminal, so its unit (still
+    /// enabled) or `cordata resume` picks it back up.
+    Leave,
+}
+
+/// What the run task does when told to stop: only a cancel moves the record.
+pub(crate) fn stopped(machine: &mut Machine, stop: Result<Stop, tokio::sync::oneshot::error::RecvError>) {
+    if stop != Ok(Stop::Leave) {
+        machine.interrupted();
+    }
+}
+
 /// An active run started via [`harness_orchestra::start`].
 pub struct StartedRun {
     pub run_id: String,
     pub handle: RunHandle,
     pub events_file: PathBuf,
     record_rx: tokio::sync::oneshot::Receiver<RunRecord>,
-    interrupt_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    interrupt_tx: Option<tokio::sync::oneshot::Sender<Stop>>,
     ledger: Arc<Ledger>,
     checkpoints: Arc<GitCheckpoints>,
     home: PathBuf,
@@ -83,7 +100,7 @@ impl StartedRun {
     pub(crate) async fn finish_stream_state(mut self, as_json: bool, write_receipt: bool) -> (i32, Option<String>) {
         let mut last_usage = String::new();
         let mut ctrl_c = std::pin::pin!(tokio::signal::ctrl_c());
-        // SIGTERM (a box powering off, `systemctl stop`) saves the run where it is, as Ctrl+C does.
+        // SIGTERM (a box powering off, `systemctl stop`) leaves the run as saved, to be resumed; Ctrl+C cancels it.
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
         let mut interrupted = false;
         loop {
@@ -98,13 +115,13 @@ impl StartedRun {
                 _ = &mut ctrl_c, if !interrupted => {
                     interrupted = true;
                     if let Some(tx) = self.interrupt_tx.take() {
-                        let _ = tx.send(());
+                        let _ = tx.send(Stop::Cancel);
                     }
                 }
                 Some(()) = async { match term.as_mut() { Some(t) => t.recv().await, None => std::future::pending().await } }, if !interrupted => {
                     interrupted = true;
                     if let Some(tx) = self.interrupt_tx.take() {
-                        let _ = tx.send(());
+                        let _ = tx.send(Stop::Leave);
                     }
                 }
             }
@@ -300,7 +317,7 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
         machine.record.warnings.extend(notes);
         tokio::select! {
             _ = machine.run() => {}
-            _ = interrupt_rx => machine.interrupted(),
+            stop = interrupt_rx => stopped(&mut machine, stop),
         }
         let _ = record_tx.send(machine.record.clone());
     });
