@@ -3,7 +3,7 @@
 <!-- covers: crates/harness/src, examples/sql-reviewer @ 46825ce -->
 
 `harness` is the one crate an outside project depends on. It wraps the built-in agent (`harness-core` with its
-providers, tools, MCP, hooks and the Seatbelt sandbox) and lets a project add its own tools and an agent file. A
+providers, tools, MCP, hooks and the platform sandbox) and lets a project add its own tools and an agent file. A
 project inherits the guard, the person's policy, approvals, the sandbox, the context economy and checkpoints; it does
 not fork anything.
 
@@ -26,8 +26,9 @@ Rust (29 not blank) and an agent file, tested without a database or a model.
 
 **Bundles** (cargo features) are re-exports under `harness::bundles` today: `coding` (the built-in tools, always in),
 `mac` (the Seatbelt sandbox, default), `linux` (the bubblewrap, seccomp and Landlock pipeline), `remote` (SSH stdio
-transport and code sync for a box). The engine itself always runs commands under Seatbelt: on Linux it refuses them
-(fails closed) until it can be given the `linux` sandbox, which is the next step.
+transport and code sync for a box). The engine picks `SeatbeltSandbox` on macOS (`mac`), `LinuxSandbox` on Linux
+(`linux`), or fails closed when no platform sandbox is enabled. `Harness::sandbox` replaces that pick with a
+configured backend (`SessionOptions::sandbox`).
 
 ## Extension points
 
@@ -35,7 +36,7 @@ transport and code sync for a box). The engine itself always runs commands under
 |---|---|---|---|
 | Add a tool | `Tool` (`spec`, `kind`, `plan`) | `Harness::tool` | `harness-core` |
 | Add a model provider | `Provider` | the engine's provider switch | `harness-core`, `harness-providers` |
-| Run commands on another OS | `Sandbox` | the engine's setup | `harness-sandbox` (`sandbox-seatbelt`, `sandbox-linux`) |
+| Run commands on another OS | `Sandbox` | `Harness::sandbox` (else the platform default) | `harness-sandbox` (`sandbox-seatbelt`, `sandbox-linux`) |
 | Copy trees cheaply | `CowCopy` | `isolation-cow` | `harness-sandbox` |
 | Authenticate a local socket peer | `PeerAuth` | the bus, the app's control socket | `harness-sandbox` |
 | Fetch a secret | `CredentialSource` | the host | `harness-security` |

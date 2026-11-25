@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 
 use crate::error::{Error, Result};
 use crate::events::AppEvent;
-use crate::session::{ExtraTools, SessionHandle, SessionOptions};
+use crate::session::{ExtraTools, SandboxOverride, SessionHandle, SessionOptions};
 
 /// An agent file: which model, and where the agent works (relative to the file). Unknown keys are refused.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -41,12 +41,13 @@ pub struct Harness {
     model: Option<String>,
     history: bool,
     tools: Vec<Arc<dyn Tool>>,
+    sandbox: Option<Arc<dyn harness_sandbox::Sandbox>>,
 }
 
 impl Harness {
     /// An agent working in `cwd`.
     pub fn new(cwd: impl Into<PathBuf>) -> Self {
-        Self { cwd: cwd.into(), model: None, history: false, tools: Vec::new() }
+        Self { cwd: cwd.into(), model: None, history: false, tools: Vec::new(), sandbox: None }
     }
 
     /// From an agent file (TOML).
@@ -56,11 +57,17 @@ impl Harness {
         let file: AgentFile = toml::from_str(&text).map_err(|e| Error::Setup(format!("{}: {e}", path.display())))?;
         let base = path.parent().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         let cwd = file.cwd.map_or(base.clone(), |c| if c.is_absolute() { c } else { base.join(c) });
-        Ok(Self { cwd, model: file.model, history: file.history, tools: Vec::new() })
+        Ok(Self { cwd, model: file.model, history: file.history, tools: Vec::new(), sandbox: None })
     }
 
     pub fn model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
+        self
+    }
+
+    /// Override the platform default sandbox (e.g. a configured [`sandbox_linux::LinuxSandbox`]).
+    pub fn sandbox(mut self, sandbox: impl harness_sandbox::Sandbox + 'static) -> Self {
+        self.sandbox = Some(Arc::new(sandbox));
         self
     }
 
@@ -86,7 +93,16 @@ impl Harness {
             }
             names.push(name);
         }
-        Ok(Agent { options: SessionOptions { cwd: self.cwd, debug_log: None, model: self.model, history: self.history, extra_tools: ExtraTools(self.tools) } })
+        Ok(Agent {
+            options: SessionOptions {
+                cwd: self.cwd,
+                debug_log: None,
+                model: self.model,
+                history: self.history,
+                extra_tools: ExtraTools(self.tools),
+                sandbox: SandboxOverride(self.sandbox),
+            },
+        })
     }
 }
 

@@ -28,6 +28,18 @@ pub struct SessionOptions {
     /// Domain tools a project adds (`Harness::tool`, harness RFC M11), beside the built-in ones. They get the same
     /// guard, approvals and sandbox: a tool returns a plan, and the engine runs it.
     pub extra_tools: ExtraTools,
+    /// Optional explicit sandbox backend overriding platform auto-selection (`default_sandbox()`).
+    pub sandbox: SandboxOverride,
+}
+
+/// Optional explicit [`harness_sandbox::Sandbox`] override on [`SessionOptions`].
+#[derive(Clone, Default)]
+pub struct SandboxOverride(pub Option<std::sync::Arc<dyn harness_sandbox::Sandbox>>);
+
+impl std::fmt::Debug for SandboxOverride {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SandboxOverride").field(&self.0.is_some()).finish()
+    }
 }
 
 /// Tools added through the facade.

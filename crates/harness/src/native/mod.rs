@@ -1,5 +1,5 @@
 //! L3 wiring for the in-process agent: connects [`harness_core::drive`] to `harness-providers`, `harness-tools`,
-//! `harness-mcp`, `sandbox-seatbelt`, and `HooksRegistry` (harness RFC M4c).
+//! `harness-mcp`, platform sandboxes (`sandbox-seatbelt` / `sandbox-linux`), and `HooksRegistry` (harness RFC M4c).
 
 pub mod mcp;
 
@@ -8,13 +8,47 @@ use std::time::Duration;
 
 use harness_core::{Commands, Events, Provider, ProviderError, Setup};
 use harness_providers::GenaiProvider;
-use harness_sandbox::Confinement;
+use harness_sandbox::{BoxFuture, Capabilities, ConfinedChild, Confinement, ExecPlan, Exit, Sandbox, SandboxError, Unavailable};
 use harness_security::HarnessEnv;
-use sandbox_seatbelt::SeatbeltSandbox;
 
 use crate::hooks::HooksRegistry;
 use crate::policy::{self, Policy};
 use crate::session::SessionOptions;
+
+/// Fail-closed sandbox used when no platform backend is compiled in.
+#[allow(dead_code)]
+struct UnavailableSandbox;
+
+impl Sandbox for UnavailableSandbox {
+    fn probe(&self) -> Result<Capabilities, Unavailable> {
+        Err(Unavailable("no sandbox backend is enabled for this platform".into()))
+    }
+
+    fn run<'a>(&'a self, _plan: ExecPlan, _confinement: &'a Confinement) -> BoxFuture<'a, Result<Exit, SandboxError>> {
+        Box::pin(async { Err(SandboxError::Unavailable("no sandbox backend is enabled for this platform".into())) })
+    }
+
+    fn spawn_stdio<'a>(&'a self, _plan: ExecPlan, _confinement: &'a Confinement) -> BoxFuture<'a, Result<ConfinedChild, SandboxError>> {
+        Box::pin(async { Err(SandboxError::Unavailable("no sandbox backend is enabled for this platform".into())) })
+    }
+}
+
+/// Selects the compiled platform sandbox (`sandbox-seatbelt` on macOS, `sandbox-linux` on Linux), failing closed when
+/// none applies.
+pub(crate) fn default_sandbox() -> Arc<dyn Sandbox> {
+    #[cfg(all(target_os = "macos", feature = "mac"))]
+    {
+        Arc::new(sandbox_seatbelt::SeatbeltSandbox)
+    }
+    #[cfg(all(target_os = "linux", feature = "linux"))]
+    {
+        Arc::new(sandbox_linux::LinuxSandbox::default())
+    }
+    #[cfg(not(any(all(target_os = "macos", feature = "mac"), all(target_os = "linux", feature = "linux"))))]
+    {
+        Arc::new(UnavailableSandbox)
+    }
+}
 
 const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 /// The default when there is an Ollama key but no Anthropic one. The `ollama_cloud::` prefix is required: genai sends a
@@ -63,7 +97,8 @@ pub(crate) async fn run(options: SessionOptions, commands: Commands, events: Eve
                 network: false,
                 timeout: Duration::from_secs(10),
             };
-            let (mcp_mgr, mut startup) = mcp::McpManager::start(servers, &SeatbeltSandbox, &mcp_confinement).await;
+            let sandbox = options.sandbox.0.clone().unwrap_or_else(default_sandbox);
+            let (mcp_mgr, mut startup) = mcp::McpManager::start(servers, &*sandbox, &mcp_confinement).await;
             startup.held = held;
             let (hooks, held_hooks) = HooksRegistry::load_for_workspace(&options.cwd, &approvals);
             let startup_notices: Vec<String> = startup.notices().into_iter().chain(held_hooks).collect();
@@ -74,7 +109,7 @@ pub(crate) async fn run(options: SessionOptions, commands: Commands, events: Eve
                 env,
                 switch: genai_provider,
                 tools,
-                sandbox: Arc::new(SeatbeltSandbox),
+                sandbox,
                 hooks: Box::new(hooks),
                 system_prompt: None,
                 extra_project_instructions: vec!["AGENTS.md".into(), "CLAUDE.md".into()],
@@ -187,7 +222,7 @@ mod tests {
             env: HarnessEnv::resolve(None, None, dir.path()),
             switch: genai_provider,
             tools: harness_tools::default_registry(),
-            sandbox: Arc::new(SeatbeltSandbox),
+            sandbox: default_sandbox(),
             hooks: Box::new(hooks),
             system_prompt: None,
             extra_project_instructions: vec!["AGENTS.md".into(), "CLAUDE.md".into()],
@@ -229,5 +264,16 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, AppEvent::Notice(n) if n.contains("is not approved"))));
         let seen = fake.seen.lock().unwrap();
         assert!(!matches!(&seen[1][2], Msg::ToolResult { output, .. } if output.contains("blocked by c8 lifecycle hook")));
+    }
+
+    #[tokio::test]
+    async fn unavailable_sandbox_fails_closed() {
+        let s = UnavailableSandbox;
+        assert!(s.probe().is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let conf = Confinement { project: dir.path().to_path_buf(), write_roots: Vec::new(), network: false, timeout: Duration::from_secs(1) };
+        let plan = ExecPlan::new(dir.path(), ["true"]);
+        assert!(matches!(s.run(plan.clone(), &conf).await, Err(SandboxError::Unavailable(_))));
+        assert!(matches!(s.spawn_stdio(plan, &conf).await, Err(SandboxError::Unavailable(_))));
     }
 }

@@ -23,7 +23,7 @@ pub use events::{
 pub use permission::{ApprovalDecision, PermissionInfo};
 pub use policy::Mode;
 pub use builder::{Agent, Harness, Run};
-pub use session::{Attachment, ExtraTools, SessionHandle, SessionOptions};
+pub use session::{Attachment, ExtraTools, SandboxOverride, SessionHandle, SessionOptions};
 
 /// The bundles (M11): `coding` is the built-in tool set and is always in; `mac` exposes the Seatbelt sandbox, `linux`
 /// the bubblewrap pipeline, `remote` the SSH transport and code sync for a box.

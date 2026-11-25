@@ -86,6 +86,7 @@ impl Session {
                 model,
                 history: true,
                 extra_tools: Default::default(),
+                sandbox: Default::default(),
             })
         };
         session.handle = Some(handle);

@@ -9,7 +9,7 @@ publish = false
 [features]
 default = ["coding", "mac"]
 coding = []
-mac = []
+mac = ["dep:sandbox-seatbelt"]
 linux = ["dep:sandbox-linux"]
 remote = ["dep:remote-ssh"]
 
@@ -22,7 +22,7 @@ harness-providers = { path = "../harness-providers" }
 harness-sandbox = { path = "../harness-sandbox" }
 harness-security = { path = "../harness-security" }
 harness-tools = { path = "../harness-tools" }
-sandbox-seatbelt = { path = "../sandbox-seatbelt" }
+sandbox-seatbelt = { path = "../sandbox-seatbelt", optional = true }
 sandbox-linux = { path = "../sandbox-linux", optional = true }
 remote-ssh = { path = "../remote-ssh", optional = true }
 serde.workspace = true

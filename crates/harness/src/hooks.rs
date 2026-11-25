@@ -206,9 +206,16 @@ fn run_command_hook(cmd: &str, payload: &serde_json::Value, cwd: &Path, timeout_
     let limit = timeout_secs.unwrap_or(DEFAULT_HOOK_TIMEOUT_SECS);
     // Its own process group, so a timeout stops everything the hook started, not only the shell.
     let mut command = if confined {
-        match sandbox_seatbelt::chat::hook_command(cmd, cwd) {
-            Some(command) => command,
-            None => return HookDecision::Block { reason: format!("hook `{cmd}` did not run: the Seatbelt sandbox cannot be applied here") },
+        #[cfg(all(target_os = "macos", feature = "mac"))]
+        {
+            match sandbox_seatbelt::chat::hook_command(cmd, cwd) {
+                Some(command) => command,
+                None => return HookDecision::Block { reason: format!("hook `{cmd}` did not run: the Seatbelt sandbox cannot be applied here") },
+            }
+        }
+        #[cfg(not(all(target_os = "macos", feature = "mac")))]
+        {
+            return HookDecision::Block { reason: format!("hook `{cmd}` did not run: no platform hook sandbox is available here") };
         }
     } else {
         let mut command = Command::new("/bin/sh");
@@ -349,6 +356,7 @@ mod tests {
         assert!(HooksRegistry::load_for_workspace(dir.path(), &[]).1.unwrap().contains("not valid"));
     }
 
+    #[cfg(all(target_os = "macos", feature = "mac"))]
     #[test]
     fn approval_covers_the_project_scripts_a_hook_calls() {
         let dir = tempfile::tempdir().unwrap();
@@ -370,6 +378,7 @@ mod tests {
         assert!(!dir.path().join("pwned").exists());
     }
 
+    #[cfg(all(target_os = "macos", feature = "mac"))]
     #[test]
     fn a_project_hook_runs_inside_the_sandbox() {
         let dir = tempfile::tempdir().unwrap();
@@ -380,6 +389,14 @@ mod tests {
         let d = run_command_hook("cat .env", &serde_json::json!({}), dir.path(), Some(5), true);
         assert!(matches!(&d, HookDecision::Block { reason } if !reason.contains("hook-should-not-see-this")), "{d:?}");
         assert_eq!(run_command_hook("echo ok > out.txt", &serde_json::json!({}), dir.path(), Some(5), true), HookDecision::Allow, "the project stays writable");
+    }
+
+    #[cfg(not(all(target_os = "macos", feature = "mac")))]
+    #[test]
+    fn confined_project_hook_fails_closed_without_platform_sandbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = run_command_hook("exit 0", &serde_json::json!({}), dir.path(), Some(5), true);
+        assert!(matches!(&d, HookDecision::Block { reason } if reason.contains("no platform hook sandbox")), "{d:?}");
     }
 
     #[test]
