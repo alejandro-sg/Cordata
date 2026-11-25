@@ -6,7 +6,7 @@
 //! | `status [--json]`      | `cordata-run status --json`                 |
 //! | `show RUN [--json]`    | `cordata-run show RUN [--json]`             |
 //! | `attach RUN [--json]`  | `cordata-run attach RUN [--json]`           |
-//! | `answer RUN TEXT…`     | an `answer` line for the step waiting on you |
+//! | `answer RUN ASK TEXT…` | an `answer` line for the step waiting on you, if ASK is its single-use ask id |
 //! | `pause RUN`            | a `pause` line in the run's control file    |
 //! | `stop RUN`             | a `cancel` line in the run's control file   |
 //! | `pull RUN`             | the run's published ref, as a git bundle    |
@@ -28,7 +28,7 @@ pub enum Allowed {
     Stop(String),
     Pull(String),
     /// The person's answer, as typed, for the step the run is waiting on.
-    Answer { run: String, text: String },
+    Answer { run: String, ask: String, text: String },
 }
 
 const MAX_COMMAND: usize = 4096;
@@ -53,12 +53,18 @@ pub fn parse(command: &str) -> Result<Allowed, String> {
     }
     let Some((&verb, rest)) = words.split_first() else { return Err("no command: this login runs only status, show, attach, answer, pause, stop and pull".into()) };
     if verb == "answer" {
-        let (Some(id), Some(_)) = (rest.first(), rest.get(1)) else { return Err("answer RUN TEXT".into()) };
+        let (Some(id), Some(ask), Some(_)) = (rest.first(), rest.get(1), rest.get(2)) else { return Err("answer RUN ASK TEXT".into()) };
         let id = run_id(id)?;
-        // The text is everything after the run id, as typed: one argument, never parsed.
-        let after_verb = command.trim_start().splitn(2, "answer").nth(1).unwrap_or_default().trim_start();
-        let text = after_verb.splitn(2, ' ').nth(1).unwrap_or_default().trim();
-        return Ok(Allowed::Answer { run: id, text: text.to_owned() });
+        let ask_ok = ask.strip_prefix("ask-").is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        if !ask_ok {
+            return Err(format!("not an ask id: {ask:?}"));
+        }
+        // The text is everything after the ask id, as typed: one value, never parsed.
+        // From the byte just after the ask word, whatever spacing came before it.
+        let after_verb = &command[command.find("answer").map_or(command.len(), |i| i + "answer".len())..];
+        let after_id = &after_verb[after_verb.find(id.as_str()).map_or(after_verb.len(), |i| i + id.len())..];
+        let text = after_id[after_id.find(*ask).map_or(after_id.len(), |i| i + ask.len())..].trim();
+        return Ok(Allowed::Answer { run: id, ask: (*ask).to_owned(), text: text.to_owned() });
     }
     if let Some(bad) = rest.iter().find(|w| !plain(w)) {
         return Err(format!("not a plain word: {bad:?}"));
@@ -126,8 +132,13 @@ pub fn serve_ssh_cmd(command: Option<&str>) -> i32 {
         Allowed::Pause(id) | Allowed::Stop(id) | Allowed::Answer { run: id, .. } if !run_dir(&id).is_dir() => Err(std::io::Error::other(format!("no run {id}"))),
         Allowed::Pause(id) => crate::controls::request(&run_dir(&id), "pause", false, false, &sender()).map(|()| Vec::new()),
         Allowed::Stop(id) => crate::controls::request(&run_dir(&id), "cancel", false, false, &sender()).map(|()| Vec::new()),
-        Allowed::Answer { run, text } => match waiting_step(&crate::display::events_path(&home, &run)) {
-            Some(step) => crate::controls::answer(&run_dir(&run), &step, &text, &sender()).map(|()| Vec::new()),
+        Allowed::Answer { run, ask, text } => match waiting_step(&crate::display::events_path(&home, &run)) {
+            // Spend first, atomically: of two answers sent at once, one gets the id; a failed write gives it back.
+            Some((step, waiting)) if waiting == ask => match spend(&run_dir(&run), &ask) {
+                Ok(()) => crate::controls::answer(&run_dir(&run), &step, &text, &sender()).map(|()| Vec::new()).inspect_err(|_| unspend(&run_dir(&run), &ask)),
+                Err(_) => Err(std::io::Error::other(format!("{ask} was answered already"))),
+            },
+            Some(_) => Err(std::io::Error::other(format!("{ask} is not the question {run} is waiting on, or it was answered already"))),
             None => Err(std::io::Error::other(format!("{run} is not waiting on an answer"))),
         },
         Allowed::Pull(id) => remote_ssh::bundle::pull(&mirror(&home), &id).map_err(|e| std::io::Error::other(e.to_string())),
@@ -151,18 +162,43 @@ pub fn mirror(home: &Path) -> std::path::PathBuf {
     home.join("remote").join("mirror.git")
 }
 
-/// The step the run is waiting on: the newest `needs_you` in its events with no `answered` after it.
-fn waiting_step(events: &Path) -> Option<String> {
+/// The step the run is waiting on and its ask id: the newest `needs_you` in its events with no `answered` after it,
+/// and whose wait has not run out (a timed-out question is closed: its answer would land on the next one).
+fn waiting_step(events: &Path) -> Option<(String, String)> {
+    let (waiting, until) = waiting_with_until(events)?;
+    let now = harness_checkpoints::now();
+    until.is_none_or(|u| u > now).then_some(waiting)
+}
+
+fn waiting_with_until(events: &Path) -> Option<((String, String), Option<f64>)> {
+    let mut until: Option<f64> = None;
     let text = std::fs::read_to_string(events).ok()?;
-    let mut waiting: Option<String> = None;
+    let mut waiting: Option<(String, String)> = None;
     for line in text.lines() {
         let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else { continue };
         let step = event.get("step_id").and_then(serde_json::Value::as_str).map(str::to_owned);
         match event.get("kind").and_then(serde_json::Value::as_str) {
-            Some("needs_you") => waiting = step,
-            Some("answered") if step == waiting => waiting = None,
+            Some("needs_you") => {
+                let ask = event.get("ask_id").and_then(serde_json::Value::as_str).map(str::to_owned);
+                waiting = step.zip(ask);
+                until = event.get("until").and_then(serde_json::Value::as_f64);
+            }
+            Some("answered") if step.is_some() && step == waiting.as_ref().map(|w| w.0.clone()) => waiting = None,
             _ => {}
         }
     }
-    waiting
+    waiting.map(|w| (w, until))
+}
+
+/// Spend an ask id: one file per id in the run's folder, created only if it does not exist (`O_EXCL`), so an id
+/// answers once even when two answers arrive together.
+fn spend(run_dir: &Path, ask: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let dir = run_dir.join("asks");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(dir.join(ask)).map(drop)
+}
+
+fn unspend(run_dir: &Path, ask: &str) {
+    let _ = std::fs::remove_file(run_dir.join("asks").join(ask));
 }

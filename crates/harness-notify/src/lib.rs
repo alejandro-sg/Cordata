@@ -7,6 +7,8 @@
 //! Notification Center. `CORDATA_NOTIFY=off` silences every backend here (the packaged app's own Notification Center
 //! path is the app's, and follows its Settings).
 
+pub mod ntfy;
+
 use harness_ui_model::Notification;
 
 /// What a backend did.

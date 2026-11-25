@@ -369,6 +369,8 @@ impl<'a> StepExecutor<'a> {
             "question": shown,
             "wait_s": wait,
             "until": until,
+            // R3: the one id an answer from the phone must quote, once (R-08).
+            "ask_id": ask_id(&self.run_id, &step.step_id, until),
             "answer": format!("cordata resume {} --direction \"…\"", self.run_id)
         });
         self.emit(harness_protocol::RunEventKind::NeedsYou, event.clone());
@@ -724,4 +726,14 @@ pub(crate) fn usage_low_note(step_id: &str, short: &[Headroom]) -> String {
         })
         .collect();
     format!("stopped at a safe point before step {step_id}: usage is running low ({}). Nothing was cut off; resume when a pool frees up", pools.join("; "))
+}
+
+/// The single-use id of one question (R3, R-08): the run, the step and when the wait ends, hashed. An answer over SSH
+/// must quote it, and it is spent once used.
+pub fn ask_id(run_id: &str, step_id: &str, until: f64) -> String {
+    use std::hash::{Hash, Hasher};
+    // `DefaultHasher::new` has fixed keys: the same question always gets the same id, in any process.
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (run_id, step_id, until.to_bits()).hash(&mut h);
+    format!("ask-{:016x}", h.finish())
 }

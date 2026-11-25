@@ -8,6 +8,7 @@
 
 pub mod attention;
 pub mod board;
+pub mod merged;
 pub mod replay;
 pub mod stall;
 
