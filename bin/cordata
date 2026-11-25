@@ -80,6 +80,13 @@ case "${1:-}" in
     fi
     exit 0
     ;;
-  tui) shift; exec "$(built acp-tui)" "$@" ;;
-  *) exec "$(built acp-tui)" "$@" ;;
+  tui|chat) shift; exec "$(built acp-tui)" "$@" ;;
+  ""|-*) exec "$(built acp-tui)" "$@" ;;
+  *)
+    if [[ "$1" == *[[:space:]]* ]]; then
+      exec "$(built acp-tui)" "$@"
+    fi
+    echo "cordata: unknown command '$1'. Run 'cordata --help' (or 'cordata chat \"$1\"' to send a prompt)." >&2
+    exit 2
+    ;;
 esac

@@ -162,3 +162,11 @@ async fn review_is_off_by_default() {
     assert_eq!(record.state, "done");
     assert!(of(&calls, "review").is_empty() && of(&calls, "review-fix").is_empty());
 }
+
+#[tokio::test]
+async fn an_already_clean_first_review_converges_without_double_spend() {
+    let (record, calls) = run(true, vec![clean()]).await;
+    assert_eq!(record.state, "done", "{}", record.reason);
+    assert_eq!(of(&calls, "review").len(), 1, "already clean on round 1: do not re-send unchanged diff");
+    assert!(of(&calls, "review-fix").is_empty());
+}

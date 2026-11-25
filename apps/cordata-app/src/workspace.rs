@@ -2346,8 +2346,8 @@ impl Render for Workspace {
         let pending_info = self.session.read(cx).view.pending.front().map(|p| p.info.clone());
         let pending = (self.desk_mode == DeskMode::Transcript).then(|| pending_info.as_ref().map(|info| self.approval_card(info, cx))).flatten();
         let actions_row = (self.desk_mode == DeskMode::Transcript).then(|| self.receipt(cx)).flatten();
-        let brief = (self.desk_mode != DeskMode::Rack).then(|| self.brief_block(cx)).flatten();
-        let places = (has_conversation && self.desk_mode != DeskMode::Rack && column_w >= desk::PLACES_MIN_COLUMN).then(|| self.places_margin(cx));
+        let brief = (!matches!(self.desk_mode, DeskMode::Rack | DeskMode::Board)).then(|| self.brief_block(cx)).flatten();
+        let places = (has_conversation && !matches!(self.desk_mode, DeskMode::Rack | DeskMode::Board) && column_w >= desk::PLACES_MIN_COLUMN).then(|| self.places_margin(cx));
         // The field takes the whole window: no thread list, no side panel, no header, no bottom composer.
         let field_window = self.desk_mode == DeskMode::Rack && self.rack_view_mode == cordata_view::flight::RackViewMode::Field;
         let sidebar_drawer = (self.sidebar_open && !field_window).then(|| {
@@ -2392,7 +2392,7 @@ impl Render for Workspace {
                 div().flex_1().min_h_0().child(self.change_sheet(cx)).into_any_element(),
                 Some(self.composer(cx)),
             ),
-            DeskMode::Board => (div().flex_1().min_h_0().child(self.board_sheet(cx)).into_any_element(), Some(self.composer(cx))),
+            DeskMode::Board => (div().flex_1().min_h_0().child(self.board_sheet(cx)).into_any_element(), None),
             _ if has_conversation => (
                 div().id("transcript").role(gpui::Role::Log).aria_label("Transcript").flex_1().min_h_0().child(transcript_list).into_any_element(),
                 Some(self.composer(cx)),

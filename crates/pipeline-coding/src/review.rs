@@ -79,6 +79,7 @@ impl CodingPipeline<'_> {
         let schema = findings_schema();
         let timeout = kernel.config.step_timeout_s;
         let mut rounds = ReviewLoop::new();
+        let mut had_fix = false;
         loop {
             let (diff, _) = kernel.record.start_checkpoint.as_deref().map_or((String::new(), String::new()), |id| kernel.checkpoints.diff_since(Path::new(&kernel.project), id, None));
             let diff = redact::scrub(&diff.chars().take(audit::MAX_DIFF_FOR_MODEL).collect::<String>()).0;
@@ -98,6 +99,7 @@ impl CodingPipeline<'_> {
                     break;
                 }
             }
+            let ran = matches!(result, ReviewerResult::Ran(_));
             match rounds.record(&[result]) {
                 LoopState::Converged { .. } => return,
                 LoopState::AskPerson(ask) => {
@@ -106,6 +108,10 @@ impl CodingPipeline<'_> {
                 }
                 LoopState::Continue { round, open } => {
                     if open.is_empty() {
+                        // Don't double-spend by sending an unchanged already-clean diff to the same reviewer twice.
+                        if ran && !had_fix {
+                            return;
+                        }
                         continue;
                     }
                     let ranked = kernel.rank("execute");
@@ -122,6 +128,7 @@ impl CodingPipeline<'_> {
                         kernel.record.warnings.push(format!("review round {round}: the fix by {} was discarded", fixer.key()));
                         return;
                     }
+                    had_fix = true;
                     // The drafter's fix settles them; a reviewer that reports one as worse reopens it.
                     for f in &open {
                         rounds.applied_fix(&f.scope);

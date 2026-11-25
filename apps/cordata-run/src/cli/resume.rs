@@ -116,6 +116,8 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
     let workers_map = config::workers(&settings, &environ, proxy.as_ref().map(|p| p.egress.clone()));
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);
+    let mut dispatch_notes = Vec::new();
+    let mode = resolve_dispatch_mode(None, &settings, &ledger, &specs, &mut dispatch_notes);
 
     let (record_tx, record_rx) = tokio::sync::oneshot::channel();
     let (interrupt_tx, interrupt_rx) = tokio::sync::oneshot::channel();
@@ -124,7 +126,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
     let handle = harness_orchestra::start(move |on_event, channel_controls| async move {
         let env_for_avail = environ.clone();
         let mut roster = LearnedRoster::new(
-            specs, Bandit::open(&bandit_path(&home_run, &cwd)), &ledger_run, workers_map, Mode::Shadow, lam, mu,
+            specs, Bandit::open(&bandit_path(&home_run, &cwd)), &ledger_run, workers_map, mode, lam, mu,
             move |spec| config::family_available(&spec.candidate.family, &env_for_avail),
         );
         roster.route = route;

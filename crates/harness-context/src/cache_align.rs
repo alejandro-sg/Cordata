@@ -7,6 +7,7 @@
 //! 4. ephemeral tail (clock, uncommitted changes, running tasks, repo-map slice)
 
 use ahash::RandomState;
+use harness_protocol::Msg;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
@@ -32,13 +33,14 @@ pub fn layout(static_prefix: &str, skills: &[String], volatile: &[String]) -> La
 pub struct PrefixTracker {
     hasher: RandomState,
     last: Option<u64>,
+    last_history: Vec<u64>,
     pub requests: usize,
     pub breaks: usize,
 }
 
 impl Default for PrefixTracker {
     fn default() -> Self {
-        Self { hasher: RandomState::with_seeds(1, 2, 3, 4), last: None, requests: 0, breaks: 0 }
+        Self { hasher: RandomState::with_seeds(1, 2, 3, 4), last: None, last_history: Vec::new(), requests: 0, breaks: 0 }
     }
 }
 
@@ -53,6 +55,35 @@ impl PrefixTracker {
         }
         self.last = Some(digest);
         stable
+    }
+
+    /// Records the full cacheable prefix: system prompt, serialized tools, and append-only message history.
+    /// Any mutation or truncation of previously sent messages counts as a prefix break.
+    pub fn observe_messages(&mut self, system: &str, tools: &str, history: &[Msg]) -> bool {
+        let digest = self.hasher.hash_one((system, tools));
+        let msg_hashes: Vec<u64> = history.iter().map(|m| self.hash_msg(m)).collect();
+        self.requests += 1;
+        let sys_stable = self.last.is_none_or(|last| last == digest);
+        let hist_stable = self.last.is_none()
+            || (self.last_history.len() <= msg_hashes.len() && self.last_history.iter().zip(&msg_hashes).all(|(a, b)| a == b));
+        let stable = sys_stable && hist_stable;
+        if !stable {
+            self.breaks += 1;
+        }
+        self.last = Some(digest);
+        self.last_history = msg_hashes;
+        stable
+    }
+
+    fn hash_msg(&self, msg: &Msg) -> u64 {
+        match msg {
+            Msg::User { text } => self.hasher.hash_one((0u8, text)),
+            Msg::Assistant { text, calls } => {
+                let call_sig: Vec<(&str, &str, String)> = calls.iter().map(|c| (c.id.as_str(), c.name.as_str(), c.args.to_string())).collect();
+                self.hasher.hash_one((1u8, text, call_sig))
+            }
+            Msg::ToolResult { id, output } => self.hasher.hash_one((2u8, id, output)),
+        }
     }
 
     /// Share of requests after the first that broke the prefix (`breaks / requests`).
@@ -95,6 +126,23 @@ mod tests {
         let mut tracker = PrefixTracker::default();
         assert!(tracker.observe("s", "t1"));
         assert!(!tracker.observe("s", "t2"));
+        assert_eq!(tracker.breaks, 1);
+    }
+
+    #[test]
+    fn observe_messages_allows_append_only_and_catches_in_place_mutation() {
+        let mut tracker = PrefixTracker::default();
+        let mut history = vec![
+            Msg::User { text: "turn 1".into() },
+            Msg::ToolResult { id: "c1".into(), output: "full output".into() },
+        ];
+        assert!(tracker.observe_messages("s", "t", &history));
+        history.push(Msg::User { text: "turn 2".into() });
+        assert!(tracker.observe_messages("s", "t", &history));
+        assert_eq!(tracker.breaks, 0);
+        // Mutating an earlier message busts the prompt cache and must register as a break.
+        history[1] = Msg::ToolResult { id: "c1".into(), output: "aged".into() };
+        assert!(!tracker.observe_messages("s", "t", &history));
         assert_eq!(tracker.breaks, 1);
     }
 }

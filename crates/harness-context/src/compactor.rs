@@ -43,7 +43,14 @@ pub fn age(tool: &str, output: &str, turns_old: usize, profile: &Profile) -> Opt
 }
 
 /// Ages older tool results in-place across `history` according to `profile`.
+///
+/// Only runs on uncached local small models (`ProviderKind::Ollama`). On hosted providers with prompt caching
+/// (`Anthropic`, `Gemini`, OpenAI), mutating earlier history messages invalidates the cached prefix on every turn;
+/// hosted models keep history append-only and rely on threshold compaction instead.
 pub fn age_history(history: &mut [Msg], profile: &Profile) {
+    if profile.kind != crate::profile::ProviderKind::Ollama {
+        return;
+    }
     let total_user_turns = history.iter().filter(|m| matches!(m, Msg::User { .. })).count();
     let mut current_turn = 0;
     let mut tool_names: HashMap<String, String> = HashMap::new();
@@ -346,5 +353,27 @@ mod tests {
         history.push(Msg::User { text: "step 4".into() });
         let second = force_compact_history(&mut history).unwrap();
         assert!(second.summary.contains("Goal: fix cache eviction"), "{}", second.summary);
+    }
+
+    #[test]
+    fn age_history_preserves_hosted_prompt_caches_and_ages_small_local_models() {
+        let big = "line\n".repeat(100);
+        let base = vec![
+            Msg::User { text: "t1".into() },
+            Msg::Assistant { text: String::new(), calls: vec![call("c1", "read_file")] },
+            Msg::ToolResult { id: "c1".into(), output: big.clone() },
+            Msg::User { text: "t2".into() },
+            Msg::User { text: "t3".into() },
+            Msg::User { text: "t4".into() },
+            Msg::User { text: "t5".into() },
+        ];
+        for model in ["claude-sonnet-5-5", "gemini-3-pro", "gpt-5"] {
+            let mut h = base.clone();
+            age_history(&mut h, &Profile::for_model(model));
+            assert!(matches!(&h[2], Msg::ToolResult { output, .. } if output == &big), "{model} should stay append-only");
+        }
+        let mut local = base;
+        age_history(&mut local, &Profile::for_model("llama3.1:8b"));
+        assert!(matches!(&local[2], Msg::ToolResult { output, .. } if output.contains("…[aged:")), "small local ollama should age");
     }
 }

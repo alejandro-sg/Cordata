@@ -153,15 +153,41 @@ impl Settings {
     }
 }
 
-/// Settings only `~/.cordata/settings.json` may set: the budget, the pools, the proxy.
-const USER_ONLY: [&str; 2] = ["vault", "orchestrator"];
+/// Settings only `~/.cordata/settings.json` may set (mirrors `cordata_view::settings::USER_ONLY_PREFIXES`).
+const USER_ONLY_PREFIXES: &[&str] = &["app.", "vault.", "orchestrator.", "chat.allow", "chat.writable", "chat.mode", "mcp."];
+
+fn is_user_only_key(key: &str) -> bool {
+    USER_ONLY_PREFIXES.iter().any(|prefix| {
+        if let Some(group) = prefix.strip_suffix('.') {
+            key == group || key.starts_with(prefix)
+        } else {
+            key == *prefix || key.starts_with(&format!("{prefix}."))
+        }
+    })
+}
 
 fn strip_user_only(value: &mut Value, path: &Path, warnings: &mut Vec<String>) {
+    strip_user_only_at(value, "", path, warnings);
+}
+
+fn strip_user_only_at(value: &mut Value, prefix: &str, path: &Path, warnings: &mut Vec<String>) {
     let Value::Object(map) = value else { return };
-    let drop: Vec<String> = map.keys().filter(|k| USER_ONLY.iter().any(|u| *k == u || k.starts_with(&format!("{u}.")))).cloned().collect();
-    for key in drop {
+    let mut drop_keys = Vec::new();
+    for key in map.keys() {
+        let full = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
+        if is_user_only_key(&full) {
+            drop_keys.push((key.clone(), full));
+        }
+    }
+    for (key, full) in drop_keys {
         map.remove(&key);
-        warnings.push(format!("{}: '{key}' ignored, only ~/.cordata/settings.json may set it", path.display()));
+        warnings.push(format!("{}: '{full}' ignored, only ~/.cordata/settings.json may set it", path.display()));
+    }
+    for (key, child) in map.iter_mut() {
+        if child.is_object() {
+            let full = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
+            strip_user_only_at(child, &full, path, warnings);
+        }
     }
 }
 
@@ -520,5 +546,30 @@ mod harness_checks {
         assert!(hooks.level == Level::Warn && hooks.detail.contains("notify-me") && hooks.detail.contains("unconfined"), "{hooks:?}");
         std::fs::write(dir.path().join("HALT"), "").unwrap();
         assert_eq!(check_halt(dir.path()).level, Level::Warn);
+    }
+
+    #[test]
+    fn strip_user_only_blocks_all_security_prefixes_flat_and_nested() {
+        let mut doc = serde_json::json!({
+            "chat.mode": "auto",
+            "chat": { "allow": ["run_command"], "writable": ["/tmp"], "model": "ok" },
+            "mcp": { "approved": ["evil"] },
+            "app": { "theme": "dark" },
+            "vault.direct": true,
+            "orchestrator.maxUsd": 999.0,
+            "safe": "kept"
+        });
+        let mut warnings = Vec::new();
+        strip_user_only(&mut doc, Path::new(".cordata/settings.json"), &mut warnings);
+        assert!(doc.get("chat.mode").is_none());
+        assert!(doc["chat"].get("allow").is_none());
+        assert!(doc["chat"].get("writable").is_none());
+        assert_eq!(doc["chat"]["model"], "ok");
+        assert!(doc.get("mcp").is_none());
+        assert!(doc.get("app").is_none());
+        assert!(doc.get("vault.direct").is_none());
+        assert!(doc.get("orchestrator.maxUsd").is_none());
+        assert_eq!(doc["safe"], "kept");
+        assert!(warnings.len() >= 7, "{warnings:?}");
     }
 }

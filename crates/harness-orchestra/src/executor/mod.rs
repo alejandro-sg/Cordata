@@ -491,24 +491,26 @@ impl<'a> StepExecutor<'a> {
         self.quota.pool_pct(&c.candidate.family, c.candidate.model.as_deref())
     }
 
-    /// The worker for the next attempt: `ok` pools before `soft` ones; within a level, `high` complexity takes the
-    /// highest tier, `low` the lowest unit price (ties: most pool headroom, then list order), `medium` the first.
+    /// The worker for the next attempt: `ok` pools before `soft` ones; within a level, `strongest_first` or `high`
+    /// complexity takes the highest tier, `low` the lowest unit price (ties: most pool headroom, then list order),
+    /// `medium` the first.
     pub fn pick(&self, exclude_pools: &HashSet<String>, complexity: &str, candidates: &[Runnable]) -> Option<Runnable> {
         let usable: Vec<&Runnable> = candidates.iter().filter(|c| !exclude_pools.contains(&self.pool_id(c))).collect();
-        if self.cfg.strongest_first {
+        if self.cfg.strongest_first && self.cfg.profile.is_empty() {
             return usable.into_iter().find(|c| matches!(self.level(c), "ok" | "soft")).cloned();
         }
+        let effective_complexity = if self.cfg.strongest_first { "high" } else { complexity };
         for wanted in ["ok", "soft"] {
             let at_level: Vec<&Runnable> = usable.iter().copied().filter(|c| self.level(c) == wanted).collect();
             if at_level.is_empty() {
                 continue;
             }
-            if !matches!(complexity, "high" | "low") || self.cfg.profile.is_empty() {
+            if !matches!(effective_complexity, "high" | "low") || self.cfg.profile.is_empty() {
                 return Some(at_level[0].clone());
             }
             let key = |position: usize, c: &Runnable| {
                 let (tier, price) = self.cfg.profile.get(&c.key()).copied().unwrap_or((1, f64::INFINITY));
-                let primary = if complexity == "high" { -(tier as f64) } else { price };
+                let primary = if effective_complexity == "high" { -(tier as f64) } else { price };
                 (primary, self.headroom(c), position)
             };
             let best = at_level.iter().enumerate().min_by(|(ia, a), (ib, b)| {

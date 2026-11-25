@@ -216,7 +216,7 @@ impl Workspace {
 
     pub(super) fn board_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         let tk = tk(cx);
-        let mut sheet = div().flex().flex_col().gap(px(14.)).p(px(24.)).size_full();
+        let mut sheet = div().id("board-sheet").overflow_y_scroll().flex().flex_col().gap(px(14.)).p(px(24.)).size_full();
         let board = match &self.board.state {
             BoardState::Idle | BoardState::Loading => return sheet.child(div().font_family(mono(cx)).text_color(c(tk.text_muted)).child("reading the run…")).into_any_element(),
             BoardState::Failed(why) => return sheet.child(div().font_family(mono(cx)).text_color(c(tk.danger)).child(SharedString::from(format!("no board: {why}")))).into_any_element(),
@@ -267,6 +267,49 @@ impl Workspace {
         for item in attention.iter().filter(|a| s(a, "attention") == "blocked") {
             // The question in Charter, as the gate shows one; answering stays where it is (the thread's gate or `cordata resume`).
             sheet = sheet.child(div().font_family(voice(cx)).text_size(px(17.)).text_color(c(tk.text_body)).child(SharedString::from(s(item, "text").to_owned())));
+        }
+        let stalls: Vec<&Value> = board["stalls"].as_array().into_iter().flatten().collect();
+        if !stalls.is_empty() {
+            let mut stall_box = div().flex().flex_col().gap(px(4.)).pt(px(4.)).border_t_1().border_color(line(cx, 0.12));
+            stall_box = stall_box.child(div().font_family(mono(cx)).text_size(px(t::TEXT_META)).text_color(c(tk.danger)).child("STALLS"));
+            for st in stalls {
+                let kind = s(st, "kind");
+                let who = s(st, "step_id");
+                let reason = s(st, "reason");
+                let seq = st["evidence_seq"].as_u64().or_else(|| st["seq"].as_u64()).map(|n| format!(" #{n}")).unwrap_or_default();
+                let line_text = if who.is_empty() { format!("{kind}{seq}: {reason}") } else { format!("{who} · {kind}{seq}: {reason}") };
+                stall_box = stall_box.child(div().font_family(mono(cx)).text_size(px(t::TEXT_STATUS)).text_color(c(tk.danger)).child(SharedString::from(line_text)));
+            }
+            sheet = sheet.child(stall_box);
+        }
+        let members: Vec<&Value> = board["members"].as_array().into_iter().flatten().collect();
+        if !members.is_empty() {
+            let mut mem_box = div().flex().flex_col().gap(px(3.)).pt(px(4.)).border_t_1().border_color(line(cx, 0.12));
+            mem_box = mem_box.child(div().font_family(mono(cx)).text_size(px(t::TEXT_META)).text_color(c(tk.text_muted)).child("MEMBERS"));
+            for m in members {
+                let id = s(m, "id");
+                let role = s(m, "role");
+                let cost = m["cost_usd"].as_f64().map(|v| format!(" · ${v:.3}")).unwrap_or_default();
+                let tokens = m["tokens"].as_u64().filter(|&n| n > 0).map(|n| format!(" · {n} tok")).unwrap_or_default();
+                mem_box = mem_box.child(
+                    div().font_family(mono(cx)).text_size(px(t::TEXT_STATUS)).text_color(c(tk.text_secondary)).child(SharedString::from(format!("{id} ({role}){tokens}{cost}"))),
+                );
+            }
+            sheet = sheet.child(mem_box);
+        }
+        let posts: Vec<&Value> = board["posts"].as_array().into_iter().flatten().collect();
+        if !posts.is_empty() {
+            let mut post_box = div().flex().flex_col().gap(px(3.)).pt(px(4.)).border_t_1().border_color(line(cx, 0.12));
+            post_box = post_box.child(div().font_family(mono(cx)).text_size(px(t::TEXT_META)).text_color(c(tk.text_muted)).child("POSTS"));
+            for p in posts.iter().rev().take(6).rev() {
+                let seq = p["seq"].as_u64().unwrap_or(0);
+                let kind = s(p, "kind");
+                let text = s(p, "text");
+                post_box = post_box.child(
+                    div().truncate().font_family(mono(cx)).text_size(px(t::TEXT_STATUS)).text_color(c(tk.text_faint)).child(SharedString::from(format!("#{seq} {kind} {text}"))),
+                );
+            }
+            sheet = sheet.child(post_box);
         }
         let head = total_seq(board).max(1);
         let at = self.board.upto.unwrap_or(head);

@@ -156,11 +156,16 @@ fn narrow_models(specs: Vec<Spec>, named: &[&str]) -> Vec<Spec> {
 
 /// The ready workers by family id, sharing one egress policy built from the settings.
 pub fn workers(settings: &Settings, environ: &HashMap<String, String>, egress: Option<Arc<dyn Egress>>) -> HashMap<String, Arc<dyn Worker>> {
+    let has_egress_rules = egress.is_some();
     let egress: Arc<dyn Egress> = egress.unwrap_or_else(|| Arc::new(VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone())));
     let mut out: HashMap<String, Arc<dyn Worker>> = HashMap::new();
     out.insert("claude_code".into(), Arc::new(claude::worker(egress.clone()).environ(environ.clone())));
     out.insert("antigravity".into(), Arc::new(agy::worker(egress).environ(environ.clone())));
-    out.insert("ollama".into(), Arc::new(crate::native_worker::NativeWorker::ollama_cloud()));
+    let mut ollama = crate::native_worker::NativeWorker::ollama_cloud();
+    if has_egress_rules {
+        ollama = ollama.with_egress_refusal("worker-native (ollama) cannot enforce orchestrator.egress rules yet");
+    }
+    out.insert("ollama".into(), Arc::new(ollama));
     out
 }
 

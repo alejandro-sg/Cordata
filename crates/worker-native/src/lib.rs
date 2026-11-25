@@ -19,7 +19,7 @@ use harness_orchestra::worker::{EventSink, GAVE_UP, TaskPacket, Worker, WorkerEv
 use harness_providers::GenaiProvider;
 use harness_sandbox::Sandbox;
 use harness_security::HarnessEnv;
-use harness_security::policy::Policy;
+use harness_security::policy::{Network, Policy};
 use sandbox_seatbelt::SeatbeltSandbox;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
@@ -42,6 +42,9 @@ pub struct NativeWorker {
     state_dir: Option<Option<PathBuf>>,
     offload_dir: Option<PathBuf>,
     policy: Option<Policy>,
+    /// If set, refuse to run before touching any provider (e.g. when `orchestrator.egress` rules are active and this
+    /// in-process worker cannot route through the egress proxy).
+    egress_refusal: Option<String>,
     running: Mutex<HashMap<String, Arc<Notify>>>,
 }
 
@@ -57,6 +60,7 @@ impl NativeWorker {
             state_dir: None,
             offload_dir: None,
             policy: None,
+            egress_refusal: None,
             running: Mutex::new(HashMap::new()),
         }
     }
@@ -72,8 +76,15 @@ impl NativeWorker {
             state_dir: None,
             offload_dir: None,
             policy: None,
+            egress_refusal: None,
             running: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Fail closed before starting a provider when an egress policy cannot be enforced on this worker.
+    pub fn with_egress_refusal(mut self, reason: impl Into<String>) -> Self {
+        self.egress_refusal = Some(reason.into());
+        self
     }
 
     pub fn with_provider_prefix(mut self, prefix: impl Into<String>) -> Self {
@@ -188,6 +199,12 @@ impl Worker for NativeWorker {
             let mut r = WorkerResult::new(&self.id, "failed");
             r.model = Some(model.clone());
             r.epoch = task.epoch;
+            if let Some(reason) = &self.egress_refusal {
+                r.error_message = Some(reason.clone());
+                r.duration_s = started.elapsed().as_secs_f64();
+                self.running.lock().unwrap().remove(&task.task_id);
+                return r;
+            }
             let (mut text, mut requests, mut denied) = (String::new(), 0i64, Vec::<String>::new());
 
             let outcome: Result<(), String> = match (self.factory)(&model_spec) {
@@ -202,7 +219,12 @@ impl Worker for NativeWorker {
                         }
                     };
                     let offload = self.offload_dir.clone().unwrap_or_else(harness_tools::offload_dir);
-                    let policy = self.policy.clone().unwrap_or_else(|| Policy::load(&root));
+                    // Never inherit user `chat.mode = "auto"` or `chat.allow` rules: every mutating tool must ask `decide()`.
+                    let policy = self.policy.clone().unwrap_or_else(|| {
+                        let mut p = Policy::default();
+                        p.network = Network::Off;
+                        p
+                    });
                     let setup = Setup {
                         env,
                         switch: genai_factory,

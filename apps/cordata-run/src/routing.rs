@@ -20,9 +20,9 @@ fn strength(tier: i64) -> u8 {
     (tier.clamp(0, 254) + 1) as u8
 }
 
-/// `local` for a family Cordata runs itself, `cloud` for a coding CLI.
+/// `local` for a local model family (`ollama_local`), `cloud` for hosted APIs and coding CLIs (including Ollama Cloud).
 pub fn category(family: &str) -> &'static str {
-    if family == "ollama" { "local" } else { "cloud" }
+    if family == "ollama_local" { "local" } else { "cloud" }
 }
 
 /// The route hook for a ceiling tier name and fallback rules, or `None` when routing is off (no ceiling, or `off`).

@@ -222,6 +222,19 @@ fn finish(record: &RunRecord, as_json: bool, receipt: &str) -> i32 {
 }
 
 /// Starts a new orchestrated run and returns its live [`RunHandle`] wrapper.
+pub(crate) fn resolve_dispatch_mode(override_mode: Option<&str>, settings: &Settings, ledger: &Ledger, specs: &[cordata_orchestrator::dispatch::Spec], notes: &mut Vec<String>) -> Mode {
+    let wanted = override_mode
+        .map(str::to_owned)
+        .unwrap_or_else(|| config::setting(settings, "orchestrator.dispatch").and_then(Value::as_str).unwrap_or("auto").to_owned());
+    if wanted == "auto" {
+        let (mode, note) = cordata_orchestrator::dispatch::graduate(&logged_outcomes(ledger), specs, config::setting_f64(settings, "orchestrator.lambda", 0.3));
+        notes.push(note);
+        mode
+    } else {
+        mode_of(&wanted, notes)
+    }
+}
+
 pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<StartedRun, i32> {
     let started = std::time::Instant::now();
     cordata_orchestrator::synthesizer::sweep(std::time::Duration::from_secs(24 * 3600), None);
@@ -266,14 +279,7 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
     let home = cordata_home(&environ);
     let (specs, dropped) = config::live_specs(config::only_models(config::specs(&requested), &settings), &environ);
     notes.extend(dropped);
-    let wanted = args.dispatch.clone().unwrap_or_else(|| config::setting(&settings, "orchestrator.dispatch").and_then(Value::as_str).unwrap_or("auto").to_owned());
-    let mode = if wanted == "auto" {
-        let (mode, note) = cordata_orchestrator::dispatch::graduate(&logged_outcomes(&ledger), &specs, config::setting_f64(&settings, "orchestrator.lambda", 0.3));
-        notes.push(note);
-        mode
-    } else {
-        mode_of(&wanted, &mut notes)
-    };
+    let mode = resolve_dispatch_mode(args.dispatch.as_deref(), &settings, &ledger, &specs, &mut notes);
     let checkpoints = Arc::new(GitCheckpoints::new(Store::new(&home)));
     let run_id = args.run_id.clone().unwrap_or_else(|| format!("run-{}", machine::short_id()));
     let events_file = events_path(&home, &run_id);

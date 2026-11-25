@@ -430,21 +430,21 @@ impl Agent<'_> {
         let system = self.system_prompt(&prompt).to_owned();
         let tools_json = specs.iter().map(|s| format!("{}{}", s.name, s.schema)).collect::<String>();
 
-        // G4: age older tool results in history
+        // G4: age older tool results in history (only on uncached local small models; hosted providers keep history append-only for prompt caching)
         age_history(history, &self.economizer.profile);
 
-        // G4 / T2: window-aware, pair-safe compaction at 0.8 * Provider::window()
         let window_tokens = self.llm().window();
-        if let Some((before, after, summary)) = compact_history_if_needed(history, window_tokens) {
-            self.economizer.metrics.record_compaction();
-            let _ = events.send(AppEvent::Compacted { before, after, summary });
-        }
-
         let total_tools = self.tools.len();
         let pruned_count = total_tools.saturating_sub(specs.len());
 
         for _ in 0..MAX_ROUNDS {
-            self.economizer.prefix.observe(&system, &tools_json);
+            // G4 / T2: window-aware, pair-safe compaction at 0.8 * Provider::window() before every model round
+            if let Some((before, after, summary)) = compact_history_if_needed(history, window_tokens) {
+                self.economizer.metrics.record_compaction();
+                let _ = events.send(AppEvent::Compacted { before, after, summary });
+            }
+
+            self.economizer.prefix.observe_messages(&system, &tools_json, history);
             self.economizer.metrics.record_prefix(&self.economizer.prefix);
             let breakdown = estimate_context_breakdown(&system, history, &specs, pruned_count, self.economizer.metrics);
             let _ = events.send(AppEvent::Context(breakdown));
@@ -480,6 +480,13 @@ impl Agent<'_> {
                                 Some(Ok(Delta::Usage(usage))) => {
                                     round_usage.push(usage);
                                     let _ = events.send(AppEvent::Usage(usage));
+                                }
+                                Some(Err(error)) if attempt == 0 && error.is_context_overflow() => {
+                                    text.clear();
+                                    calls.clear();
+                                    round_usage.clear();
+                                    out = StreamOutcome::Overflow(error);
+                                    break;
                                 }
                                 Some(Err(error)) => {
                                     out = StreamOutcome::Failed(error);
