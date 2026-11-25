@@ -1,6 +1,6 @@
 # The harness facade
 
-<!-- covers: crates/harness/src, examples/sql-reviewer -->
+<!-- covers: crates/harness/src, examples/sql-reviewer @ 398a2a9 -->
 
 `harness` is the one crate an outside project depends on. It wraps the built-in agent (`harness-core` with its
 providers, tools, MCP, hooks and the Seatbelt sandbox) and lets a project add its own tools and an agent file. A
