@@ -220,6 +220,9 @@ pub struct Sent {
 
 /// Laptop side of `cordata run --remote`.
 pub fn send(ssh: &Ssh, host: &str, repo: &Path, goal: &str, run: &str) -> Result<Sent, String> {
+    if !crate::serve_ssh::valid_run_id(run) {
+        return Err(format!("not a valid run id: {run:?}"));
+    }
     let bundle = remote_ssh::bundle::create(repo, None).map_err(|e| e.to_string())?;
     if bundle.bytes.len() > MAX_BUNDLE {
         return Err(format!("the bundle is {} MB; at most {} MB goes to a box", bundle.bytes.len() / (1024 * 1024), MAX_BUNDLE / (1024 * 1024)));
@@ -237,6 +240,9 @@ pub fn send(ssh: &Ssh, host: &str, repo: &Path, goal: &str, run: &str) -> Result
 
 /// Laptop side of `cordata remote pull RUN`: the box's published result into the branch `cordata/RUN`.
 pub fn pull(ssh: &Ssh, host: &str, repo: &Path, run: &str) -> Result<String, String> {
+    if !crate::serve_ssh::valid_run_id(run) {
+        return Err(format!("not a valid run id: {run:?}"));
+    }
     let bytes = ssh.call(host, &["pull", run], None)?;
     remote_ssh::bundle::fetch(repo, &bytes, run).map_err(|e| e.to_string())
 }

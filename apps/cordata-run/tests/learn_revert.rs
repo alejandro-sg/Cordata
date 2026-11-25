@@ -61,4 +61,7 @@ fn an_adoption_is_listed_and_reverts_byte_for_byte() {
     assert!(list(&learned).unwrap()[0].ends_with("reverted"));
     assert!(revert(&learned, &adoption.id, 4).unwrap_err().contains("already reverted"));
     assert!(revert(&learned, "nope", 4).unwrap_err().contains("no adoption"));
+    for bad in ["", ".", ".."] {
+        assert_eq!(dest(&learned, bad).parent(), Some(learned.join("repos").as_path()), "dest({bad:?}) stays under repos/");
+    }
 }

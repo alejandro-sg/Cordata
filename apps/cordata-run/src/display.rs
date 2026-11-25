@@ -47,32 +47,6 @@ pub fn append_event(path: &Path, event: &RunEvent) {
     }
 }
 
-#[cfg(test)]
-mod events_file {
-    use super::*;
-    use harness_protocol::RunEventKind;
-
-    fn event(kind: RunEventKind, fields: serde_json::Value) -> RunEvent {
-        serde_json::from_value(serde_json::to_value(RunEvent::to_value(kind, "run-1", fields)).unwrap()).unwrap()
-    }
-
-    /// A worker's raw output never reaches the file, and what does is scrubbed (review finding on M7).
-    #[test]
-    fn only_durable_scrubbed_events_are_recorded() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("events.ndjson");
-        let key = format!("sk-ant-api03-{}", "Q".repeat(40));
-        append_event(&path, &event(RunEventKind::Worker, serde_json::json!({"payload": {"text": key}})));
-        assert!(!path.exists(), "worker events stay live-only");
-        append_event(&path, &event(RunEventKind::StepResult, serde_json::json!({"reason": format!("failed: {key}")})));
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains(&key) && text.contains("[REDACTED]"), "{text}");
-        std::fs::write(&path, vec![b'x'; EVENTS_MAX_BYTES as usize]).unwrap();
-        append_event(&path, &event(RunEventKind::StepResult, serde_json::json!({})));
-        assert_eq!(std::fs::metadata(&path).unwrap().len(), EVENTS_MAX_BYTES, "capped");
-    }
-}
-
 /// Python's `str()` of a JSON value, for the `k=v` event lines.
 pub fn py_str(v: &Value) -> String {
     match v {
@@ -174,4 +148,30 @@ pub fn usage_table(rows: &[Value]) -> Vec<String> {
         format!("  {}", cells.join("  "))
     };
     std::iter::once(fmt(&header)).chain(body.iter().map(fmt)).collect()
+}
+
+#[cfg(test)]
+mod events_file {
+    use super::*;
+    use harness_protocol::RunEventKind;
+
+    fn event(kind: RunEventKind, fields: serde_json::Value) -> RunEvent {
+        serde_json::from_value(serde_json::to_value(RunEvent::to_value(kind, "run-1", fields)).unwrap()).unwrap()
+    }
+
+    /// A worker's raw output never reaches the file, and what does is scrubbed (review finding on M7).
+    #[test]
+    fn only_durable_scrubbed_events_are_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.ndjson");
+        let key = format!("sk-ant-api03-{}", "Q".repeat(40));
+        append_event(&path, &event(RunEventKind::Worker, serde_json::json!({"payload": {"text": key}})));
+        assert!(!path.exists(), "worker events stay live-only");
+        append_event(&path, &event(RunEventKind::StepResult, serde_json::json!({"reason": format!("failed: {key}")})));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains(&key) && text.contains("[REDACTED]"), "{text}");
+        std::fs::write(&path, vec![b'x'; EVENTS_MAX_BYTES as usize]).unwrap();
+        append_event(&path, &event(RunEventKind::StepResult, serde_json::json!({})));
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), EVENTS_MAX_BYTES, "capped");
+    }
 }

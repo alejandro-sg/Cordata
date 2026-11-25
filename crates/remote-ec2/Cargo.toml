@@ -10,10 +10,10 @@ publish = false
 # Everything that decides what is launched, and what it costs, is pure; the AWS SDK adapter is behind `aws`.
 [features]
 # The real EC2 adapter (`Ec2Sdk`). Off by default: hosts that provision turn it on; the gates use a fake.
-aws = ["dep:aws-config", "dep:aws-credential-types", "dep:aws-sdk-ec2"]
+aws = ["dep:aws-config", "dep:aws-credential-types", "dep:aws-sdk-ec2", "dep:harness-security"]
 
 [dependencies]
-harness-security = { path = "../harness-security" }
+harness-security = { path = "../harness-security", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 # Only for the default wait between status checks.

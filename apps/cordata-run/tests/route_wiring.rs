@@ -96,5 +96,7 @@ fn routing_is_off_unless_a_ceiling_is_set_and_bad_rules_are_refused() {
     assert!(cordata_run::routing::route(Some("off"), &[]).unwrap().is_none());
     assert!(cordata_run::routing::route(Some("huge"), &[]).is_err());
     assert!(cordata_run::routing::route(Some("fast"), &["local>anywhere".into()]).is_err());
+    assert!(cordata_run::routing::route(Some("fast"), &["local>local".into()]).is_err());
+    assert!(cordata_run::routing::route(Some("fast"), &["cloud>cloud".into()]).is_err());
     assert!(cordata_run::routing::route(Some("fast"), &["local>cloud".into()]).unwrap().is_some());
 }

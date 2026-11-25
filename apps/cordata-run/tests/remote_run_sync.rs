@@ -121,4 +121,7 @@ fn a_run_whose_unit_will_not_start_leaves_nothing_open() {
     let record = store.load_run("run-z").unwrap().record;
     assert_eq!(record["state"], "failed", "settled, so it is not an open run");
     assert_eq!(remote_run::publish_result(&home, "run-z", "g").unwrap(), None);
+    assert!(remote_run::receive(&home, &store, "../escape", &input, &refuse).unwrap_err().contains("valid run id"));
+    assert!(remote_run::send(&remote_run::Ssh::default(), "box", &laptop, "g", "../escape").unwrap_err().contains("valid run id"));
+    assert!(remote_run::pull(&remote_run::Ssh::default(), "box", &laptop, "../escape").unwrap_err().contains("valid run id"));
 }

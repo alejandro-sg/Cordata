@@ -191,6 +191,8 @@ fn hours_today_count_only_a_running_box_from_its_last_start_or_midnight() {
     assert_eq!(running_hours_today(&log, false, 9000.0, 0.0), 0.0);
     assert_eq!(running_hours_today(&log, true, 1000.0 + 3600.0, 0.0), 1.0);
     assert_eq!(running_hours_today(&log, true, 7200.0 + 3600.0, 7200.0), 1.0, "midnight bounds it");
+    let recreated = [e("init", 2000.0), e("destroy", 1500.0), e("start", 5000.0)];
+    assert_eq!(running_hours_today(&recreated, true, 2000.0 + 3600.0, 0.0), 1.0, "prior destroyed box events are ignored");
 }
 
 #[test]
