@@ -12,7 +12,7 @@ family reviews, and the planner checks the result against its own plan.
 ```
 
 ## Using it
-<!-- covers: apps/cordata-run/src/main.rs, apps/cordata-run/src/cli.rs, apps/cordata-run/src/cli/resume.rs, apps/cordata-run/src/show.rs, apps/cordata-run/src/detach.rs, apps/cordata-run/src/receipt.rs, crates/worker-cli/src/claude.rs @ 8c8464f -->
+<!-- covers: apps/cordata-run/src/main.rs, apps/cordata-run/src/cli.rs, apps/cordata-run/src/cli/resume.rs, apps/cordata-run/src/show.rs, apps/cordata-run/src/detach.rs, apps/cordata-run/src/receipt.rs, crates/worker-cli/src/claude.rs @ 61fc936 -->
 
 ```bash
 cordata run "Add retries to the HTTP client and test them" --cwd ~/proj --allow-direct
@@ -93,7 +93,7 @@ would make the estimate low until it is updated. Antigravity and Ollama Cloud st
 Other `orchestrator.*` settings are in [`settings.md`](settings.md).
 
 ## How a run goes
-<!-- covers: crates/harness-orchestra/src/kernel.rs, crates/harness-orchestra/src/plan.rs, crates/harness-orchestra/src/executor, crates/pipeline-coding/src @ 8c8464f -->
+<!-- covers: crates/harness-orchestra/src/kernel.rs, crates/harness-orchestra/src/plan.rs, crates/harness-orchestra/src/executor, crates/pipeline-coding/src @ 61fc936 -->
 
 1. **Research** (on by default). The planner, read-only, writes a brief of findings with evidence (`path:line` plus a
    quote). A deterministic check, no model, verifies each file reference; unverifiable findings are dropped, and the
@@ -129,7 +129,7 @@ rolled back, a handoff packet (step, checkpoint, partial diff, failed attempts, 
 untrusted data) is saved, and the same step continues on another pool.
 
 ## Dispatch
-<!-- covers: crates/cordata-orchestrator/src/dispatch.rs, crates/cordata-orchestrator/src/bandit.rs, crates/harness-orchestra/src/roster.rs @ 8c8464f -->
+<!-- covers: crates/cordata-orchestrator/src/dispatch.rs, crates/cordata-orchestrator/src/bandit.rs, crates/harness-orchestra/src/roster.rs @ 61fc936 -->
 
 Hard gates come first and are never learned: the role, the CLI being installed, the pool being under its hard line, and
 the reviewer coming from a family that wrote none of the change. Then the order: the cheapest competent worker per role.
@@ -162,7 +162,7 @@ left.
   criterion; prefer `command` or `file_exists` criteria for such suites.
 
 ## The run bus (workers talking to each other)
-<!-- covers: crates/peer-bus @ 8c8464f -->
+<!-- covers: crates/peer-bus @ 61fc936 -->
 
 Parallel steps coordinate through one message bus per run (`crates/peer-bus`, binary `cordata-bus`), modelled on herdr's socket API
 but built for untrusted workers:
@@ -223,7 +223,7 @@ and only the orchestrator takes them (`Bus::take_return`, once each).
   worker's account, not proof. The step is still judged by its checks and the audit.
 
 ## Code
-<!-- covers: crates/cordata-orchestrator, crates/harness-orchestra, crates/pipeline-coding, crates/worker-cli, crates/worker-native, crates/isolation-cow, crates/harness-checkpoints, apps/cordata-run, apps/cordata-quota, crates/store-sqlite @ 8c8464f -->
+<!-- covers: crates/cordata-orchestrator, crates/harness-orchestra, crates/pipeline-coding, crates/worker-cli, crates/worker-native, crates/isolation-cow, crates/harness-checkpoints, apps/cordata-run, apps/cordata-quota, crates/store-sqlite @ 61fc936 -->
 
 `crates/harness-orchestra` (L2): `kernel.rs` (the durable state machine), `plan.rs`, `executor/`, `handoff.rs`,
 `tape.rs`, `scope.rs`, `recovery.rs`, `epoch.rs` and `ensure.rs`. `crates/pipeline-coding` (L3): `phases.rs` (the
