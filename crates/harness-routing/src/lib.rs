@@ -144,7 +144,8 @@ impl Router {
             return RouteStep::AskPerson(why);
         };
         let mut fit: Vec<Candidate> = allowed.into_iter().filter(|c| c.strength == strength).cloned().collect();
-        fit.sort_by(|a, b| (a.category != obs.category).cmp(&(b.category != obs.category)).then(a.id.cmp(&b.id)));
+        // Stable sort: home category first, preserving the caller's bandit/dispatcher ranking within each group.
+        fit.sort_by_key(|c| c.category != obs.category);
         RouteStep::RunWorker { candidates: fit, escalated: escalate }
     }
 }

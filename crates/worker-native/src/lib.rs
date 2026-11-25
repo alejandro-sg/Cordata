@@ -65,6 +65,22 @@ impl NativeWorker {
         }
     }
 
+    /// Builds a worker using local `$0` Ollama models (`ollama::<name>`) on `127.0.0.1:11434`.
+    pub fn ollama_local() -> Self {
+        Self {
+            id: "ollama_local".into(),
+            provider: Some("ollama".into()),
+            factory: Arc::new(genai_factory),
+            sandbox: Arc::new(SeatbeltSandbox),
+            env: None,
+            state_dir: None,
+            offload_dir: None,
+            policy: None,
+            egress_refusal: None,
+            running: Mutex::new(HashMap::new()),
+        }
+    }
+
     /// Builds a worker with a custom [`ProviderFactory`] (for tests or alternate providers).
     pub fn with_factory(id: impl Into<String>, factory: ProviderFactory) -> Self {
         Self {

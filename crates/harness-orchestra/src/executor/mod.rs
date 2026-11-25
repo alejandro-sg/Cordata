@@ -131,6 +131,8 @@ pub struct RouteQuery {
     pub current: Option<RouteCandidate>,
     /// Attempts of this step that failed so far; each is fresh evidence.
     pub failed_attempts: usize,
+    /// True once the step has finished, so the router can release its per-step escalation state.
+    pub done: bool,
 }
 
 /// Per-attempt routing: the keys of the workers this attempt may use, or why none may (the step then parks for the

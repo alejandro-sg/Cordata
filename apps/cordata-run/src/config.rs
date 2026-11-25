@@ -166,6 +166,11 @@ pub fn workers(settings: &Settings, environ: &HashMap<String, String>, egress: O
         ollama = ollama.with_egress_refusal("worker-native (ollama) cannot enforce orchestrator.egress rules yet");
     }
     out.insert("ollama".into(), Arc::new(ollama));
+    let mut ollama_local = crate::native_worker::NativeWorker::ollama_local();
+    if has_egress_rules {
+        ollama_local = ollama_local.with_egress_refusal("worker-native (ollama_local) cannot enforce orchestrator.egress rules yet");
+    }
+    out.insert("ollama_local".into(), Arc::new(ollama_local));
     out
 }
 

@@ -63,9 +63,9 @@ fn decide(router: &mut Router, query: &RouteQuery) -> Result<Vec<String>, String
         stage: Stage::Execute,
         category: home.to_owned(),
         current: query.current.as_ref().map(|c| strength(c.tier)),
-        score: (query.failed_attempts > 0).then_some(1.0),
-        evidence: (query.failed_attempts > 0).then(|| format!("{}:attempt-{}", query.step_id, query.failed_attempts)),
-        done: false,
+        score: (!query.done && query.failed_attempts > 0).then_some(1.0),
+        evidence: (!query.done && query.failed_attempts > 0).then(|| format!("{}:attempt-{}", query.step_id, query.failed_attempts)),
+        done: query.done,
         available: query.candidates.iter().map(as_candidate).collect(),
     };
     match router.next(&observation) {

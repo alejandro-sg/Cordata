@@ -141,6 +141,7 @@ impl<'a> StepExecutor<'a> {
                     candidates: roomy.iter().map(as_route).collect(),
                     current: ctx.current.as_ref().map(as_route),
                     failed_attempts: failures.len(),
+                    done: false,
                 };
                 match route(&query) {
                     Ok(keys) => roomy.retain(|c| keys.contains(&c.key())),
@@ -535,6 +536,15 @@ impl<'a> StepExecutor<'a> {
                     }
                 }
                 self.update_step(index, |s| s.status = "completed".into());
+                if let Some(route) = &self.cfg.route {
+                    let _ = route(&RouteQuery {
+                        step_id: self.step(index).step_id,
+                        candidates: Vec::new(),
+                        current: None,
+                        failed_attempts: 0,
+                        done: true,
+                    });
+                }
                 ctx.packet = None;
                 return "completed";
             }
