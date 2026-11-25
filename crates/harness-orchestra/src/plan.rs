@@ -96,6 +96,9 @@ pub struct Step {
     /// Why the step is wanted: the problem it removes. Empty for a plan that did not say.
     #[serde(default)]
     pub because: String,
+    /// Optional label naming this step's lane on the run board (M8c); never regroups `depends_on` lanes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -336,6 +339,9 @@ fn schema_problems(draft: &Value) -> Vec<String> {
                         out.push(format!("{path}/{key}: {v} is not of type 'string'"));
                     }
                 }
+                if let Some(v) = s.get("lane").filter(|v| !(v.is_string() || v.is_null())) {
+                    out.push(format!("{path}/lane: {v} is not of type 'string'"));
+                }
                 match s.get("file_scope") {
                     None => out.push(format!("{path}: 'file_scope' is a required property")),
                     Some(v) => str_list(v, &format!("{path}/file_scope"), &mut out),
@@ -540,6 +546,7 @@ pub fn from_draft(draft: &Value, root: &str, options: Options, findings: Option<
                 blocked_until: None,
                 behavior: text(s.get("behavior")),
                 because: text(s.get("because")),
+                lane: s.get("lane").and_then(Value::as_str).map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned),
             }
         })
         .collect();
@@ -681,6 +688,22 @@ mod tests {
         let mut d = draft();
         d["steps"][0]["risk"] = json!("yolo");
         assert!(problems_of(&d)[0].starts_with("steps/0/risk"));
+        let mut d = draft();
+        d["steps"][0]["lane"] = json!(42);
+        assert!(problems_of(&d).iter().any(|m| m.starts_with("steps/0/lane:")));
+    }
+
+    #[test]
+    fn lane_label_round_trips_and_omits_when_absent() {
+        let mut d = draft();
+        d["steps"][0]["lane"] = json!("  core  ");
+        d["steps"][1]["lane"] = json!("   ");
+        let plan = from_draft(&d, "/x", Options::default(), None).unwrap();
+        assert_eq!(plan.steps[0].lane.as_deref(), Some("core"));
+        assert_eq!(plan.steps[1].lane, None);
+        let json = serde_json::to_value(&plan).unwrap();
+        assert_eq!(json["steps"][0]["lane"], "core");
+        assert!(json["steps"][1].get("lane").is_none());
     }
 
     #[test]

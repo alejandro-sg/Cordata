@@ -38,7 +38,7 @@ pub fn draft_schema() -> Value {
             "step_id": {"type": "string"}, "name": {"type": "string"}, "description": {"type": "string"}, "file_scope": {"type": "array", "items": {"type": "string"}},
             "risk": {"enum": plan::RISKS}, "rollback_policy": {"enum": plan::ROLLBACK}, "grounded_in": {"type": "array", "items": {"type": "string"}},
             "complexity": {"enum": plan::COMPLEXITIES}, "depends_on": {"type": "array", "items": {"type": "string"}},
-            "behavior": {"type": "string"}, "because": {"type": "string"}}}},
+            "behavior": {"type": "string"}, "because": {"type": "string"}, "lane": {"type": "string"}}}},
         "verifier_commands": {"type": "array", "items": {"type": "string"}}, "assumptions": {"type": "array", "items": {"type": "string"}}}})
 }
 
@@ -1070,6 +1070,7 @@ fn synthetic_step() -> Step {
         blocked_until: None,
         behavior: String::new(),
         because: String::new(),
+        lane: None,
     }
 }
 
