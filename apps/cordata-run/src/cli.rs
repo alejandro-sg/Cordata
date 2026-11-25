@@ -81,6 +81,8 @@ impl StartedRun {
     pub(crate) async fn finish_stream_state(mut self, as_json: bool, write_receipt: bool) -> (i32, Option<String>) {
         let mut last_usage = String::new();
         let mut ctrl_c = std::pin::pin!(tokio::signal::ctrl_c());
+        // SIGTERM (a box powering off, `systemctl stop`) saves the run where it is, as Ctrl+C does.
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
         let mut interrupted = false;
         loop {
             tokio::select! {
@@ -92,6 +94,12 @@ impl StartedRun {
                     None => break,
                 },
                 _ = &mut ctrl_c, if !interrupted => {
+                    interrupted = true;
+                    if let Some(tx) = self.interrupt_tx.take() {
+                        let _ = tx.send(());
+                    }
+                }
+                Some(()) = async { match term.as_mut() { Some(t) => t.recv().await, None => std::future::pending().await } }, if !interrupted => {
                     interrupted = true;
                     if let Some(tx) = self.interrupt_tx.take() {
                         let _ = tx.send(());

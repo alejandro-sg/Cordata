@@ -78,10 +78,15 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         }
         return code;
     }
-    if crate::idle::runner_alive(&home, run_id) == Some(true) {
-        eprintln!("cordata-run: {run_id} already has a running process");
-        return 1;
-    }
+    // The lock is taken before anything is touched, so two resumes started together cannot both drive the run.
+    let runner = match crate::idle::RunnerMarker::acquire(&home, run_id) {
+        Ok(runner) => runner,
+        Err(crate::idle::AlreadyRunning) => {
+            eprintln!("cordata-run: {run_id} already has a running process");
+            // Under its unit, another live runner is not a failure to restart (that would burn the start limit).
+            return if foreground { 0 } else { 1 };
+        }
+    };
     let (specs, _) = config::live_specs(config::only_models(config::specs(&families), &settings), &environ);
     let checkpoints = Arc::new(GitCheckpoints::new(Store::new(&home)));
     let control_file = machine::artifacts_dir(&home, run_id).join("control.ndjson");
@@ -89,7 +94,6 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         let _ = std::fs::write(&control_file, "");
     }
     let events_file = events_path(&home, run_id);
-    let runner = crate::idle::RunnerMarker::new(&home, run_id);
     let workers_map = config::workers(&settings, &environ);
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);

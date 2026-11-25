@@ -34,7 +34,7 @@ cordata-run idle-check --decide-only  # exit 0 when nothing kept the box up for 
 cordata-run install-box --system-dir … --user-dir …   # first boot: the run, target and idle units
 ```
 
-`idle-check` caps every box-keeping condition: a run's `runner.pid` is cleared only when it settles cleanly (leaving crashed runners visible), runs with no runner record expire after 4 h without updates, `attach --json` clients age out 30 min after their last control command, and `cordata-run@.service` caps each invocation at 4 h (`RuntimeMaxSec=14400`) and exits 0 once settled or parked so only unexpected crashes restart.
+`idle-check` caps every box-keeping condition. A run's runner holds an exclusive `flock` on `runner.lock` for as long as its process lives (the kernel drops it on any death, so a recycled pid never looks alive, and a second `resume` is refused); `runner.pid` is cleared only when the run settles cleanly, so a crashed runner stays visible and counts as idle. A run with no recorded progress (record update or step event) for 4 h stops keeping the box up even behind a live runner. `attach --json` clients age out 30 min after their last control command. `cordata-run@.service` has no `RuntimeMaxSec` (systemd counts it as a failure and `Restart=on-failure` would loop); `resume --foreground` exits 0 once settled or parked, or when another runner already drives the run, so only unexpected crashes restart, and SIGTERM (power-off, `systemctl stop`) saves the run where it is.
 
 `--allow-direct` is needed unless an Agent Vault proxy is configured (`vault.enabled`, see
 [`settings.md`](settings.md)). Cordata does not ship that proxy; without it the coding CLIs reach the network directly,

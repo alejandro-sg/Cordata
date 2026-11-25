@@ -1,13 +1,15 @@
 //! The systemd user units a box runs (uid `cordata`, linger on): one templated unit per run, under one target that
 //! `default.target` wants, so every run that had not ended comes back at boot as a resume.
 
-/// `~/.config/systemd/user/cordata-run@.service`.
+/// `~/.config/systemd/user/cordata-run@.service`. No `RuntimeMaxSec`: systemd counts hitting it as a failure, so
+/// `Restart=on-failure` would bring the run back every time and it would never be a cap. The cost cap is the idle
+/// rule's (a run with no progress for 4 h stops keeping the box up, and the box powers off).
 pub fn run_unit(cordata_run: &str) -> String {
     format!(
         "[Unit]\nDescription=Cordata run %i\nPartOf=cordata-remote.target\nStartLimitIntervalSec=300\nStartLimitBurst=5\n\n\
          [Service]\nType=notify\nNotifyAccess=main\n\
          ExecStart={cordata_run} resume %i --foreground\nRestart=on-failure\nRestartSec=10\nRestartPreventExitStatus=78\n\
-         WatchdogSec=60\nRuntimeMaxSec=14400\nTimeoutStopSec=120\nStandardOutput=journal\n\n\
+         WatchdogSec=60\nTimeoutStopSec=120\nStandardOutput=journal\n\n\
          [Install]\nWantedBy=cordata-remote.target\n"
     )
 }

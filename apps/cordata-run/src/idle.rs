@@ -7,6 +7,8 @@
 //!   open on a finished run does not keep the box billing);
 //! * a run whose runner process is gone (it crashed and systemd gave up) is idle: it resumes on the next wake. A run
 //!   with no runner record at all stays busy (fail closed);
+//! * a run that recorded no progress for [`MAX_UNREPORTED_BUSY_S`] stops keeping the box up, whatever its runner (a
+//!   hung worker behind a live runner must not bill forever); it resumes on the next wake;
 //! * a run parked on a question counts as executing for its first `parked_min` minutes, then as idle;
 //! * paused runs, runs to review and runs waiting for secrets are idle;
 //! * once nothing keeps it up for `idle_min` minutes, the box stops.
@@ -23,7 +25,8 @@ pub const EXECUTING: [&str; 7] = ["research", "plan", "execute", "synthesize", "
 pub const IDLE_STATES: [&str; 3] = ["paused", "to_review", "awaiting_secrets"];
 /// Step states in which nothing is running.
 const QUIET_STEPS: [&str; 6] = ["completed", "skipped", "failed", "cancelled", "blocked", "pending"];
-/// Standing cost limit: a non-idle run with no runner record and no update for 4 h stops keeping the box up.
+/// Standing cost limit: a non-idle run whose record shows no progress for 4 h (or no time at all) stops keeping the box
+/// up, whether or not its runner is alive.
 pub const MAX_UNREPORTED_BUSY_S: f64 = 4.0 * 3600.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -34,7 +37,7 @@ pub struct RunView {
     pub parked_since: Option<f64>,
     /// Is the run's runner process alive? `None`: no runner record (then the run counts as busy until [`MAX_UNREPORTED_BUSY_S`]).
     pub runner_alive: Option<bool>,
-    /// When the stored run record was last updated (unix seconds), if known.
+    /// Its last recorded progress (unix seconds): the record's update or a step's last event, whichever is newer.
     pub updated_at: Option<f64>,
 }
 
@@ -73,8 +76,8 @@ pub fn decide(runs: &[RunView], attached: usize, last_busy: Option<f64>, now: f6
             // Crashed and not restarted: nothing is working; it resumes on the next wake.
             continue;
         }
-        if run.runner_alive.is_none() && run.updated_at.is_some_and(|u| now - u >= MAX_UNREPORTED_BUSY_S) {
-            // Stale run with no runner record and no recent update: bounded cost cap.
+        if run.updated_at.is_none_or(|u| now - u >= MAX_UNREPORTED_BUSY_S) {
+            // No progress for 4 h (or none recorded): a bounded cost cap, even behind a live runner.
             continue;
         }
         match run.parked_since {
@@ -178,45 +181,122 @@ fn alive_pid(pid: Option<i32>) -> bool {
     pid.is_some_and(|p| p > 0 && unsafe { libc::kill(p, 0) } == 0)
 }
 
-/// A run's runner, for as long as it runs: `<run folder>/runner.pid`. Only [`Self::finish`] removes it once the run
-/// settles into a terminal or idle state; an abnormal exit or panic leaves the pid on disk so crash detection works.
-pub struct RunnerMarker(Option<PathBuf>);
+/// A run's runner, for as long as it runs: an exclusive `flock` on `<run folder>/runner.lock`, held by the open file
+/// for the life of the process (the kernel drops it when the process dies, however it dies, so a recycled pid can never
+/// look like a live runner), and `<run folder>/runner.pid` for people. Only [`Self::finish`] removes `runner.pid`, once
+/// the run settles into a terminal or idle state; a runner that died otherwise leaves it, so the crash stays visible.
+pub struct RunnerMarker {
+    pid: Option<PathBuf>,
+    _lock: Option<std::fs::File>,
+}
+
+/// Another process holds the run's lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlreadyRunning;
+
+fn open_lock(path: &Path, create: bool) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    if create {
+        opts.write(true).create(true).truncate(false).mode(0o600);
+    }
+    opts.open(path)
+}
+
+/// Try the exclusive lock without waiting: `Ok(true)` taken, `Ok(false)` another holder.
+fn try_lock(file: &std::fs::File) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: flock on a descriptor this function borrows; it changes only the lock.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Ok(true);
+    }
+    let e = std::io::Error::last_os_error();
+    if e.raw_os_error() == Some(libc::EWOULDBLOCK) { Ok(false) } else { Err(e) }
+}
 
 impl RunnerMarker {
-    pub fn new(home: &Path, run_id: &str) -> Self {
+    /// Become `run_id`'s runner, or refuse when another live process is. A probe ([`runner_alive`]) holds the lock for
+    /// an instant, so a few short retries ride over it.
+    pub fn acquire(home: &Path, run_id: &str) -> Result<Self, AlreadyRunning> {
         let dir = cordata_orchestrator::machine::artifacts_dir(home, run_id);
+        let _ = std::fs::create_dir_all(&dir);
+        let lock = match open_lock(&dir.join("runner.lock"), true) {
+            Ok(file) => {
+                let mut held = None;
+                for attempt in 0..5 {
+                    match try_lock(&file) {
+                        Ok(true) => {
+                            held = Some(true);
+                            break;
+                        }
+                        Ok(false) if attempt < 4 => std::thread::sleep(std::time::Duration::from_millis(50)),
+                        Ok(false) => held = Some(false),
+                        // A filesystem without locks: fall back to the pid record alone.
+                        Err(_) => break,
+                    }
+                }
+                match held {
+                    Some(false) => return Err(AlreadyRunning),
+                    Some(true) => Some(file),
+                    None => None,
+                }
+            }
+            Err(_) => None,
+        };
         let path = dir.join("runner.pid");
         let made = write_atomic_0600(&path, std::process::id().to_string().as_bytes());
-        Self(made.ok().map(|()| path))
+        Ok(Self { pid: made.ok().map(|()| path), _lock: lock })
+    }
+
+    /// Like [`Self::acquire`] for a new run (its id is fresh, so nobody else holds it); a marker that could not take
+    /// the lock still writes the pid record.
+    pub fn new(home: &Path, run_id: &str) -> Self {
+        Self::acquire(home, run_id).unwrap_or_else(|AlreadyRunning| Self { pid: None, _lock: None })
     }
 
     /// Remove `runner.pid` only when the run settled into a terminal or idle state.
     pub fn finish(&mut self, state: &str) {
         if (RunState::is_terminal_str(state) || IDLE_STATES.contains(&state))
-            && let Some(path) = self.0.take()
+            && let Some(path) = self.pid.take()
         {
             let _ = std::fs::remove_file(path);
         }
     }
 }
 
-/// Is `run_id`'s runner alive? `None` when it left no valid record (an older run, or one started elsewhere).
+/// Is `run_id`'s runner alive? `None` when it left no record (it settled, or an older run, or one started elsewhere).
+/// With a `runner.lock`, the lock decides; only an older run without one falls back to its pid.
 pub fn runner_alive(home: &Path, run_id: &str) -> Option<bool> {
-    let text = std::fs::read_to_string(cordata_orchestrator::machine::artifacts_dir(home, run_id).join("runner.pid")).ok()?;
+    let dir = cordata_orchestrator::machine::artifacts_dir(home, run_id);
+    let has_pid = dir.join("runner.pid").exists();
+    if let Ok(file) = open_lock(&dir.join("runner.lock"), false) {
+        match try_lock(&file) {
+            Ok(false) => return Some(true),
+            // Free: nobody runs it. Dropping `file` releases the probe's lock at once.
+            Ok(true) => return has_pid.then_some(false),
+            Err(_) => {}
+        }
+    }
+    legacy_pid_alive(&dir)
+}
+
+fn legacy_pid_alive(dir: &Path) -> Option<bool> {
+    let text = std::fs::read_to_string(dir.join("runner.pid")).ok()?;
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;
     }
     let pid: i32 = trimmed.parse().ok()?;
-    if pid <= 0 {
+    if pid <= 0 || pid == std::process::id() as i32 {
+        // Our own pid is a record left by an earlier process that had it, never a live runner.
         return Some(false);
     }
     if !alive_pid(Some(pid)) {
         return Some(false);
     }
     #[cfg(target_os = "linux")]
-    if pid != std::process::id() as i32
-        && let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+    if let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm"))
         && !comm.trim().starts_with("cordata")
     {
         return Some(false);
@@ -227,19 +307,21 @@ pub fn runner_alive(home: &Path, run_id: &str) -> Option<bool> {
 /// A run as the check sees it, from its stored record: its state and, when a step is parked on a question, when it
 /// began waiting (the step's last event, else the record's last update).
 pub fn run_view(record: &serde_json::Value) -> RunView {
-    let updated_at = record["updated_at"]
+    let record_at = record["updated_at"]
         .as_f64()
         .or_else(|| record["updated"].as_f64())
         .or_else(|| record["created_at"].as_f64())
         .or_else(|| record["created"].as_f64());
     let steps: Vec<&serde_json::Value> = record.pointer("/plan/steps").and_then(serde_json::Value::as_array).into_iter().flatten().collect();
+    // Progress is the newest of the record's update and any step's last event.
+    let updated_at = steps.iter().filter_map(|s| s["last_event_at"].as_f64()).chain(record_at).reduce(f64::max);
     // Parked only when nothing else runs: a step that asked, beside siblings still working, parks nothing.
     let something_runs = steps.iter().any(|s| !QUIET_STEPS.contains(&s["status"].as_str().unwrap_or("unknown")));
     let parked_since = if something_runs {
         None
     } else {
         // The newest park: the run is idle only once its latest question has waited its grace.
-        steps.iter().filter(|s| s["status"] == "blocked").map(|s| s["last_event_at"].as_f64().or(updated_at).unwrap_or(0.0)).reduce(f64::max)
+        steps.iter().filter(|s| s["status"] == "blocked").map(|s| s["last_event_at"].as_f64().or(record_at).unwrap_or(0.0)).reduce(f64::max)
     };
     RunView {
         run_id: record["run_id"].as_str().unwrap_or_default().to_owned(),
