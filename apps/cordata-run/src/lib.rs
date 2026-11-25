@@ -14,6 +14,7 @@ pub mod learn;
 pub mod native_worker;
 pub mod receipt;
 pub mod remote;
+pub mod remote_run;
 pub mod roster;
 pub mod routing;
 pub mod serve_ssh;

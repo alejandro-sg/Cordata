@@ -10,6 +10,7 @@
 //! | `pause RUN`            | a `pause` line in the run's control file    |
 //! | `stop RUN`             | a `cancel` line in the run's control file   |
 //! | `pull RUN`             | the run's published ref, as a git bundle    |
+//! | `receive-bundle RUN`   | a new run from stdin: one JSON line `{"goal"}`, then a git bundle (at most 100 MB); its unit starts it |
 //!
 //! Anything else is refused (exit 126) with nothing run. The command is split on spaces; every word is a plain word
 //! (letters, digits, `.`, `_`, `:`, `/`, `=`, `@`, `-`) except an answer's text, which is one argument, never parsed.
@@ -27,6 +28,8 @@ pub enum Allowed {
     Pause(String),
     Stop(String),
     Pull(String),
+    /// A new remote run: its goal and bundle come on stdin (`remote_run::receive`).
+    Receive(String),
     /// The person's answer, as typed, for the step the run is waiting on.
     Answer { run: String, ask: String, text: String },
 }
@@ -51,7 +54,7 @@ pub fn parse(command: &str) -> Result<Allowed, String> {
     if matches!(words.first(), Some(&"cordata-run" | &"cordata")) {
         words.remove(0);
     }
-    let Some((&verb, rest)) = words.split_first() else { return Err("no command: this login runs only status, show, attach, answer, pause, stop and pull".into()) };
+    let Some((&verb, rest)) = words.split_first() else { return Err("no command: this login runs only status, show, attach, answer, pause, stop, pull and receive-bundle".into()) };
     if verb == "answer" {
         let (Some(id), Some(ask), Some(_)) = (rest.first(), rest.get(1), rest.get(2)) else { return Err("answer RUN ASK TEXT".into()) };
         let id = run_id(id)?;
@@ -91,7 +94,8 @@ pub fn parse(command: &str) -> Result<Allowed, String> {
         ("pause", [id]) => Ok(Allowed::Pause(run_id(id)?)),
         ("stop", [id]) => Ok(Allowed::Stop(run_id(id)?)),
         ("pull", [id]) => Ok(Allowed::Pull(run_id(id)?)),
-        _ => Err(format!("not allowed here: {verb} (this login runs only status, show, attach, answer, pause, stop and pull)")),
+        ("receive-bundle", [id]) => Ok(Allowed::Receive(run_id(id)?)),
+        _ => Err(format!("not allowed here: {verb} (this login runs only status, show, attach, answer, pause, stop, pull and receive-bundle)")),
     }
 }
 
@@ -110,7 +114,7 @@ pub fn serve_ssh_cmd(command: Option<&str>) -> i32 {
             return 126;
         }
         None => {
-            eprintln!("refused: this login has no shell; run status, show, attach, answer, pause, stop or pull");
+            eprintln!("refused: this login has no shell; run status, show, attach, answer, pause, stop, pull or receive-bundle");
             return 126;
         }
     };
@@ -142,6 +146,7 @@ pub fn serve_ssh_cmd(command: Option<&str>) -> i32 {
             None => Err(std::io::Error::other(format!("{run} is not waiting on an answer"))),
         },
         Allowed::Pull(id) => remote_ssh::bundle::pull(&mirror(&home), &id).map_err(|e| std::io::Error::other(e.to_string())),
+        Allowed::Receive(id) => receive_cmd(&home, &id),
     };
     match result {
         Ok(bytes) => {
@@ -155,6 +160,14 @@ pub fn serve_ssh_cmd(command: Option<&str>) -> i32 {
             1
         }
     }
+}
+
+/// `receive-bundle RUN`: stdin into a new run, started by its unit; prints the commit that came in.
+fn receive_cmd(home: &Path, run: &str) -> std::io::Result<Vec<u8>> {
+    let input = crate::remote_run::read_input(std::io::stdin().lock()).map_err(std::io::Error::other)?;
+    let ledger = cordata_quota::Ledger::open_default(Vec::new()).map_err(|e| std::io::Error::other(format!("cannot open the ledger: {e}")))?;
+    let commit = crate::remote_run::receive(home, ledger.store(), run, &input, &crate::remote_run::start_unit).map_err(std::io::Error::other)?;
+    Ok(format!("{commit}\n").into_bytes())
 }
 
 /// The box's bare mirror of the project (one per box for now).

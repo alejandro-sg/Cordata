@@ -49,6 +49,8 @@ fn the_seven_commands_map_to_fixed_argument_vectors() {
     assert_eq!(parse("pause r-1"), Ok(Allowed::Pause("r-1".into())));
     assert_eq!(parse("stop r-1"), Ok(Allowed::Stop("r-1".into())));
     assert_eq!(parse("pull r-1"), Ok(Allowed::Pull("r-1".into())));
+    assert_eq!(parse("receive-bundle r-1"), Ok(Allowed::Receive("r-1".into())));
+    assert!(parse("receive-bundle r-1 extra").is_err() && parse("receive-bundle ../x").is_err(), "one plain run id, nothing else");
     // The answer's text is one value, as typed: `;`, `$()`, quotes and a leading `--` are words for the step.
     let answer = |text: &str| Ok(Allowed::Answer { run: "r-1".into(), ask: ASK.into(), text: text.into() });
     assert_eq!(parse(&format!("answer r-1 {ASK} keep the old name; $(id) 'yes'")), answer("keep the old name; $(id) 'yes'"));

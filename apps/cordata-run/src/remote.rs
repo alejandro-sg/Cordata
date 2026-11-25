@@ -308,6 +308,12 @@ pub enum RemoteCommand {
         #[arg(long)]
         json: bool,
     },
+    /// fetch a remote run's published result into the local branch cordata/RUN (in the current repository)
+    Pull {
+        run_id: String,
+        #[arg(long, default_value = "box")]
+        name: String,
+    },
     /// terminate the box and its disk (refused while a run on it has not ended, unless --force)
     Destroy {
         #[arg(long, default_value = "box")]
@@ -323,6 +329,7 @@ impl RemoteCommand {
     pub fn sso_profile(&self) -> Option<&str> {
         match self {
             Self::Init { sso_profile, .. } | Self::Start { sso_profile, .. } | Self::Status { sso_profile, .. } | Self::Destroy { sso_profile, .. } => sso_profile.as_deref(),
+            Self::Pull { .. } => None,
         }
     }
 }
@@ -346,6 +353,20 @@ pub fn spec_from(command: &RemoteCommand) -> Option<BoxSpec> {
 
 /// The command, against the real EC2 (feature `aws`).
 pub async fn remote_cmd(command: RemoteCommand) -> i32 {
+    // Pulling needs only SSH, never AWS.
+    if let RemoteCommand::Pull { run_id, name } = &command {
+        let repo = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        return match crate::remote_run::pull(&crate::remote_run::Ssh::default(), name, &repo, run_id) {
+            Ok(commit) => {
+                println!("cordata/{run_id} is {commit} (review it, then merge it yourself)");
+                0
+            }
+            Err(e) => {
+                eprintln!("cordata remote pull: {e}");
+                1
+            }
+        };
+    }
     match run_remote(command).await {
         Ok(()) => 0,
         Err(e) => {
@@ -369,7 +390,7 @@ async fn run_remote(command: RemoteCommand) -> Result<(), String> {
     let now = harness_checkpoints::now();
     let region = match &command {
         RemoteCommand::Init { region, .. } => region.clone(),
-        RemoteCommand::Start { name, .. } | RemoteCommand::Status { name, .. } | RemoteCommand::Destroy { name, .. } => {
+        RemoteCommand::Start { name, .. } | RemoteCommand::Status { name, .. } | RemoteCommand::Destroy { name, .. } | RemoteCommand::Pull { name, .. } => {
             current(&store, name).ok_or_else(|| format!("no box called {name}"))?.region
         }
     };
@@ -401,6 +422,7 @@ async fn run_remote(command: RemoteCommand) -> Result<(), String> {
             println!("{}", render_status(&report, *json));
             Ok(())
         }
+        RemoteCommand::Pull { .. } => unreachable!("handled before AWS"),
         RemoteCommand::Destroy { name, force, .. } => {
             destroy(&provisioner, &store, &SshBox::new(name), name, *force, &mut ask, now).await?;
             println!("{name} destroyed");

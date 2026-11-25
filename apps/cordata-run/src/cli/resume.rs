@@ -42,6 +42,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         return 2;
     }
     let cwd = PathBuf::from(&record.cwd);
+    let goal = record.goal.clone();
     let settings = settings_for(&cwd);
     let mut run_config = config::run_config(&settings);
     if let Some(then) = &record.config {
@@ -145,9 +146,18 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         let _ = record_tx.send(machine.record.clone());
     });
 
+    let box_home = home.clone();
     let (code, settled) = StartedRun { run_id: run_id.to_owned(), handle, events_file, record_rx, interrupt_tx: Some(interrupt_tx), ledger, checkpoints, home, started, runner, _proxy: proxy }
         .finish_stream_state(as_json, true)
         .await;
+    // A run that came in as a bundle (R2) publishes its result for `cordata remote pull`; agents never push.
+    if matches!(settled.as_deref(), Some("done" | "to_review")) {
+        match crate::remote_run::publish_result(&box_home, run_id, &goal) {
+            Ok(Some(commit)) => eprintln!("cordata-run: {run_id} published as refs/cordata/runs/{run_id} ({commit})"),
+            Ok(None) => {}
+            Err(e) => eprintln!("cordata-run: {run_id} finished but its result was not published: {e}"),
+        }
+    }
     if foreground && let Some(state) = settled.as_deref() {
         if machine::TERMINAL.contains(&state) {
             disable_run_unit(run_id);

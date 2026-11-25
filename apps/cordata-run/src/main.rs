@@ -66,6 +66,9 @@ enum Command {
         /// detach run into background session (setsid) so it survives terminal closure
         #[arg(long)]
         detach: bool,
+        /// run on a box instead (default name `box`): the project goes over as a git bundle; `cordata remote pull` brings the result back
+        #[arg(long, value_name = "BOX", num_args = 0..=1, default_missing_value = "box")]
+        remote: Option<String>,
     },
     /// pool headroom, recent runs and handoffs
     Status {
@@ -127,7 +130,7 @@ enum Command {
         #[arg(long)]
         foreground: bool,
     },
-    /// the login shell of a box: runs only status, show, attach, answer, pause, stop and pull (`ssh box -- …`)
+    /// the login shell of a box: runs only status, show, attach, answer, pause, stop, pull and receive-bundle (`ssh box -- …`)
     #[command(name = "serve-ssh")]
     ServeSsh {
         #[arg(short = 'c')]
@@ -233,7 +236,26 @@ async fn main() -> ExitCode {
         return ExitCode::from(u8::try_from(cordata_run::serve_ssh::serve_ssh_cmd(None)).unwrap_or(1));
     }
     let code = match Cli::parse().command {
-        Command::Run { goal, cwd, workers, dispatch, allow_direct, max_usd, max_rounds, max_parallel, no_harden, review_plan, no_research, research, no_conformance, no_tier2, no_step_check, no_screen, json, run_id, session_id, land, detach } => {
+        Command::Run { remote: Some(host), goal, cwd, run_id, .. } => {
+            let cwd = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let id = run_id.unwrap_or_else(|| format!("run-{}", cordata_orchestrator::machine::short_id()));
+            match cordata_run::remote_run::send(&cordata_run::remote_run::Ssh::default(), &host, &cwd, &goal, &id) {
+                Ok(sent) => {
+                    println!("{} started on {host} from {}", sent.run, sent.commit);
+                    if !sent.left_behind.is_empty() {
+                        println!("  Left on this machine: {}", sent.left_behind.join(", "));
+                    }
+                    println!("  ssh {host} -- attach {}   watch it", sent.run);
+                    println!("  cordata remote pull {} --name {host}   its result, as the branch cordata/{}", sent.run, sent.run);
+                    0
+                }
+                Err(e) => {
+                    eprintln!("cordata run --remote: {e} (is the box up? `cordata remote start --name {host}`)");
+                    1
+                }
+            }
+        }
+        Command::Run { goal, cwd, workers, dispatch, allow_direct, max_usd, max_rounds, max_parallel, no_harden, review_plan, no_research, research, no_conformance, no_tier2, no_step_check, no_screen, json, run_id, session_id, land, detach, remote: None } => {
             if detach {
                 #[cfg(unix)]
                 {

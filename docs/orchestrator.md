@@ -29,7 +29,8 @@ shell and the idle check:
 
 ```bash
 cordata-run -c "status --json"        # what `ssh box -- status --json` runs: only status, show, attach, answer, pause,
-                                      # stop and pull pass (`serve-ssh`); `answer RUN ASK TEXT` needs the question's ask id
+                                      # stop, pull and receive-bundle pass (`serve-ssh`); `answer RUN ASK TEXT` needs the
+                                      # question's ask id; `receive-bundle RUN` reads a goal line and a git bundle on stdin
 cordata-run idle-check --decide-only  # exit 0 when nothing kept the box up for 15 min (the root timer then powers off)
 cordata-run install-box --system-dir … --user-dir …   # first boot: the run, target and idle units
 ```
@@ -42,11 +43,16 @@ cordata remote init --security-group sg-… --binaries-url https://… --binarie
 cordata remote start      # starts a stopped box, waits for it on the tailnet; its runs come back from their units
 cordata remote status     # running / stopped and today's cost line (a lower bound: the box's own stops are not reported)
 cordata remote destroy    # asks; refused while `status --json`'s `open_runs` lists any run, unless --force
+cordata run --remote -- "goal"   # the project as a git bundle (HEAD plus a WIP snapshot of tracked edits) to the box
+cordata remote pull RUN   # the box's result into the local branch cordata/RUN; you review and merge it yourself
 ```
 
 The box record is kept as `remote_box` events in `state.db`. The one-time Tailscale key is read from the Keychain
-(`cordata-tailscale-authkey`) only after the yes. Not built yet: pushing secrets into the box (a box whose runs need
-one is refused at `start`) and resuming a run over SSH.
+(`cordata-tailscale-authkey`) only after the yes. On the box, `receive-bundle` takes the bundle into the mirror as `refs/cordata/in/RUN`, checks it out in its own
+worktree, saves a fresh run record and starts `cordata-run@RUN` (which resumes it, and comes back after a reboot). When
+the run settles done or to review, the box commits the worktree and publishes `refs/cordata/runs/RUN` on top of what
+came in; nothing is pushed anywhere, and no git credential is on the box. Not built yet: pushing secrets into the box
+(a box whose runs need one is refused at `start`).
 
 `idle-check` caps every box-keeping condition. A run's runner holds an exclusive `flock` on `runner.lock` for as long as its process lives (the kernel drops it on any death, so a recycled pid never looks alive, and a second `resume` is refused); `runner.pid` is cleared only when the run settles cleanly, so a crashed runner stays visible and counts as idle. A run with no recorded progress (record update or step event) for 4 h stops keeping the box up even behind a live runner. `attach --json` clients age out 30 min after their last control command. `cordata-run@.service` has no `RuntimeMaxSec` (systemd counts it as a failure and `Restart=on-failure` would loop); `resume --foreground` exits 0 once settled or parked, or when another runner already drives the run, so only unexpected crashes restart, and SIGTERM (power-off, `systemctl stop`) saves the run where it is.
 
@@ -270,7 +276,7 @@ composition are `crates/sandbox-seatbelt`, shared with the chat engine. `crates/
 waves and `crates/harness-checkpoints` the checkpoint store. The `ollama` worker is `crates/worker-native`
 (`apps/cordata-run/src/native_worker.rs` re-exports it): it drives `harness-core` and answers the engine's approvals for
 the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
-`apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `routing.rs` (the execute phase's route hook), `learn.rs` (`cordata learn`: the adoption log and its revert), `egress.rs` (the run's allow-only proxy for `orchestrator.egress`), `show.rs` (show, export, evolve), `direction.rs`,
+`apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `routing.rs` (the execute phase's route hook), `learn.rs` (`cordata learn`: the adoption log and its revert), `egress.rs` (the run's allow-only proxy for `orchestrator.egress`), `remote_run.rs` (`run --remote`, `receive-bundle`, the published result and `remote pull`), `show.rs` (show, export, evolve), `direction.rs`,
 `display.rs` (`events.ndjson`) and `detach.rs` (the detached run's log, `caffeinate`, the notification, `attach` and
 `attach --json`), `idle.rs` (the box's idle rule and the runner lock), `serve_ssh.rs` (the box's login-shell allowlist)
 and `remote.rs` (`cordata remote`: the laptop's side of an EC2 box). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and
