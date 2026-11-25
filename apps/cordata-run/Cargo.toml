@@ -22,6 +22,7 @@ harness.workspace = true
 clap.workspace = true
 futures.workspace = true
 harness-checkpoints = { path = "../../crates/harness-checkpoints" }
+remote-ssh = { path = "../../crates/remote-ssh" }
 cordata-doctor = { path = "../cordata-doctor" }
 cordata-evolve = { path = "../cordata-evolve" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }

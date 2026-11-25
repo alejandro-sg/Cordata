@@ -126,13 +126,13 @@ fn ndjson_frames_round_trip_after_hello() {
     assert!(decode_ndjson_line::<AppCommand>(r#"{"cmd":"do","action":"bogus"}"#).is_err());
 }
 
-/// M8c bumped the schema to 2 (`progress`, `PostKind`): a peer still on 1 is refused at `Hello`, both ways.
+/// Each bump refuses the peer before it at `Hello`, both ways: 2 (M8c: `progress`, `PostKind`), 3 (R2: `awaiting_secrets`).
 #[test]
 fn a_peer_on_the_schema_before_the_run_board_is_refused() {
-    assert_eq!(SCHEMA_VERSION, 2);
+    assert_eq!(SCHEMA_VERSION, 3);
     let current = Hello::new(PeerKind::Terminal, "laptop.local", [1; 16]);
-    let old = Hello { schema_version: 1, ..Hello::new(PeerKind::Runner, "box.local", [2; 16]) };
-    assert!(matches!(current.negotiate(&old), Err(HandshakeError::VersionMismatch { expected: 2, got: 1 })));
+    let old = Hello { schema_version: 2, ..Hello::new(PeerKind::Runner, "box.local", [2; 16]) };
+    assert!(matches!(current.negotiate(&old), Err(HandshakeError::VersionMismatch { expected: 3, got: 2 })));
     assert!(old.negotiate(&current).is_err());
     assert!(RunEvent::from_value(json!({"kind": "progress", "run_id": "r", "step_id": "s1", "n": 3})).is_ok());
 }

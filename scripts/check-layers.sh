@@ -45,10 +45,11 @@ layer_of() {
     harness-learn) echo 2 ;;
     harness-learner) echo 1 ;;
     remote-ec2) echo 3 ;;
+    remote-ssh) echo 3 ;;
     *) echo "" ;;
   esac
 }
-PLACED=(harness harness-learn harness-learner remote-ec2 harness-review harness-routing harness-repomap harness-ui-model harness-notify harness-protocol harness-security harness-store harness-sandbox harness-context harness-core harness-orchestra harness-providers harness-tools harness-mcp harness-checkpoints harness-egress isolation-cow peer-bus pipeline-coding sandbox-linux sandbox-seatbelt store-sqlite worker-cli worker-native cordata-evolve cordata-quota harness-bench)
+PLACED=(harness harness-learn harness-learner remote-ec2 remote-ssh harness-review harness-routing harness-repomap harness-ui-model harness-notify harness-protocol harness-security harness-store harness-sandbox harness-context harness-core harness-orchestra harness-providers harness-tools harness-mcp harness-checkpoints harness-egress isolation-cow peer-bus pipeline-coding sandbox-linux sandbox-seatbelt store-sqlite worker-cli worker-native cordata-evolve cordata-quota harness-bench)
 # Files allowed to start a process in an L0-L2 crate, each with its reason:
 #   harness-security credentials.rs: Keychain reads through /usr/bin/security, which created the items (no prompt).
 SPAWN_OK="crates/harness-security/src/credentials.rs"

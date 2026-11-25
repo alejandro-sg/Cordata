@@ -22,4 +22,5 @@ pub use view::{Attention, HandshakeError, Hello, PeerKind, Place, decode_ndjson_
 
 /// The protocol's version. Front ends compare it in [`Hello`]; a breaking change to any type here bumps it.
 /// 2 (M8c): the `progress` event and [`PostKind`], so an older peer is refused at `Hello`.
-pub const SCHEMA_VERSION: u32 = 2;
+/// 3 (R2): the `awaiting_secrets` run state.
+pub const SCHEMA_VERSION: u32 = 3;

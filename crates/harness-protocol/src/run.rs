@@ -22,6 +22,8 @@ pub enum RunState {
     Failed,
     BudgetExhausted,
     Cancelled,
+    /// A remote run restarted after its in-memory secrets were lost; it waits for the laptop to push them (R2).
+    AwaitingSecrets,
 }
 
 /// States a run never leaves. The one list: the orchestrator, the runner and the window all read this (B12).
@@ -43,6 +45,7 @@ impl RunState {
             Self::Failed => "failed",
             Self::BudgetExhausted => "budget_exhausted",
             Self::Cancelled => "cancelled",
+            Self::AwaitingSecrets => "awaiting_secrets",
         }
     }
 

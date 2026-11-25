@@ -123,6 +123,15 @@ enum Command {
         redo_step: Option<String>,
         #[arg(long)]
         json: bool,
+        /// started by its systemd unit: say READY=1 and WATCHDOG=1 to $NOTIFY_SOCKET while resuming (remote box)
+        #[arg(long)]
+        foreground: bool,
+    },
+    /// the login shell of a box: runs only status, show, attach, answer, pause, stop and pull (`ssh box -- …`)
+    #[command(name = "serve-ssh")]
+    ServeSsh {
+        #[arg(short = 'c')]
+        command: Option<String>,
     },
     /// follow a detached run's output until it stops
     Attach {
@@ -173,6 +182,15 @@ enum Command {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     harness::policy::enforce_cordata_home();
+    // As a box's login shell (R2, Q27), sshd and Tailscale SSH start this binary as `cordata-run -c COMMAND`, or as
+    // `-cordata-run` for an interactive login: both go to the allowlist, before anything else is parsed.
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.len() == 3 && argv[1] == "-c" {
+        return ExitCode::from(u8::try_from(cordata_run::serve_ssh::serve_ssh_cmd(Some(&argv[2]))).unwrap_or(1));
+    }
+    if argv.first().is_some_and(|a| a.starts_with('-')) {
+        return ExitCode::from(u8::try_from(cordata_run::serve_ssh::serve_ssh_cmd(None)).unwrap_or(1));
+    }
     let code = match Cli::parse().command {
         Command::Run { goal, cwd, workers, dispatch, allow_direct, max_usd, max_rounds, max_parallel, no_harden, review_plan, no_research, research, no_conformance, no_tier2, no_step_check, no_screen, json, run_id, session_id, land, detach } => {
             if detach {
@@ -235,7 +253,38 @@ async fn main() -> ExitCode {
         }
         Command::Export { run_id, otlp } => show::export_cmd(&run_id, otlp),
         Command::Board { run_id, upto, json } => cordata_run::board::board_cmd(&run_id, upto, json),
-        Command::Resume { run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json } => cli::resume(&run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json).await,
+        Command::Resume { run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json, foreground } => {
+            if foreground && let Some(socket) = remote_ssh::notify::socket_from_env() {
+                // READY means the process is up with valid arguments; a run that fails to load exits non-zero, which
+                // systemd sees and restarts.
+                let _ = remote_ssh::notify::ready(&socket);
+                if let Some(every) = remote_ssh::notify::watchdog_every() {
+                    // The watchdog catches a hung runtime, not a quiet worker: a task on the run's own runtime beats a
+                    // heartbeat, and a separate thread says WATCHDOG=1 only while that heartbeat is fresh.
+                    let beat = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+                    let start = std::time::Instant::now();
+                    let beater = beat.clone();
+                    tokio::spawn(async move {
+                        let mut tick = tokio::time::interval(std::time::Duration::from_secs(5).min(every));
+                        loop {
+                            tick.tick().await;
+                            beater.store(start.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    });
+                    std::thread::spawn(move || {
+                        loop {
+                            std::thread::sleep(every);
+                            let age = start.elapsed().as_millis() as u64 - beat.load(std::sync::atomic::Ordering::Relaxed);
+                            if age < every.as_millis() as u64 + 5_000 {
+                                let _ = remote_ssh::notify::alive(&socket);
+                            }
+                        }
+                    });
+                }
+            }
+            cli::resume(&run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json).await
+        }
+        Command::ServeSsh { command } => cordata_run::serve_ssh::serve_ssh_cmd(command.as_deref()),
         Command::Evolve { target, threshold, dry_run, mutate, propose, propose_usd, propose_workers, cwd, json } => show::evolve_cmd(&target, threshold, dry_run, json, cwd, mutate, propose, propose_usd, propose_workers),
     };
     ExitCode::from(u8::try_from(code).unwrap_or(1))
