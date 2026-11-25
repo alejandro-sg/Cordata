@@ -1,7 +1,7 @@
 # Handoff to Antigravity: harness RFC revision 4, after M11 (2026-11-24)
 
 From Claude Code (worktree `.claude/worktrees/harness-rfc-m0-ab0ed6`). Start your own branch from the tip of
-`claude/harness-rfc-m0-ab0ed6` (`60df55b` when this was written). Do not commit to that branch, and do not touch its
+`claude/harness-rfc-m0-ab0ed6` (`60df55b` plus this handoff and a docs stamp when this was written). Do not commit to that branch, and do not touch its
 worktree.
 
 ```bash
