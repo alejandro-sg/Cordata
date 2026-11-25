@@ -130,14 +130,14 @@ enum Command {
         #[arg(long)]
         foreground: bool,
     },
-    /// the login shell of a box: runs only status, show, attach, answer, pause, stop, pull and receive-bundle (`ssh box -- …`)
-    #[command(name = "serve-ssh")]
+    /// the login shell of a box: runs only status, show, attach, board, answer, pause, stop, pull and receive-bundle (`ssh box -- …`)
+    #[command(name = "serve-ssh", hide = true)]
     ServeSsh {
         #[arg(short = 'c')]
         command: Option<String>,
     },
     /// a box's idle rule: exit 0 when nothing has kept the box up for --idle-min minutes (the root timer then stops it)
-    #[command(name = "idle-check")]
+    #[command(name = "idle-check", hide = true)]
     IdleCheck {
         #[arg(long, default_value_t = 15)]
         idle_min: u32,
@@ -148,7 +148,7 @@ enum Command {
         decide_only: bool,
     },
     /// write a box's systemd units (first boot, as root, into the given folders)
-    #[command(name = "install-box")]
+    #[command(name = "install-box", hide = true)]
     InstallBox {
         #[arg(long, default_value_t = 15)]
         idle_min: u32,
@@ -158,6 +158,23 @@ enum Command {
         user_dir: PathBuf,
         #[arg(long, default_value = "/usr/local/bin/cordata-run")]
         cordata_run: String,
+    },
+    /// pause a running run at its next safe point
+    Pause {
+        #[arg(value_parser = run_id_arg)]
+        run_id: String,
+    },
+    /// stop (cancel) a running run cleanly
+    Stop {
+        #[arg(value_parser = run_id_arg)]
+        run_id: String,
+    },
+    /// answer a question that a blocked step is waiting on
+    Answer {
+        #[arg(value_parser = run_id_arg)]
+        run_id: String,
+        /// your answer text
+        text: String,
     },
     /// follow a detached run's output until it stops
     Attach {
@@ -236,7 +253,31 @@ async fn main() -> ExitCode {
         return ExitCode::from(u8::try_from(cordata_run::serve_ssh::serve_ssh_cmd(None)).unwrap_or(1));
     }
     let code = match Cli::parse().command {
-        Command::Run { remote: Some(host), goal, cwd, run_id, .. } => {
+        Command::Run { remote: Some(host), goal, cwd, run_id, workers, dispatch, allow_direct, max_usd, max_rounds, max_parallel, no_harden, review_plan, no_research, no_conformance, no_tier2, no_step_check, no_screen, json, land, detach, .. } => {
+            let ignored: Vec<&str> = [
+                (workers.is_some(), "--workers"),
+                (dispatch.is_some(), "--dispatch"),
+                (allow_direct, "--allow-direct"),
+                (max_usd.is_some(), "--max-usd"),
+                (max_rounds.is_some(), "--max-rounds"),
+                (max_parallel.is_some(), "--max-parallel"),
+                (no_harden, "--no-harden"),
+                (review_plan, "--review-plan"),
+                (no_research, "--no-research"),
+                (no_conformance, "--no-conformance"),
+                (no_tier2, "--no-tier2"),
+                (no_step_check, "--no-step-check"),
+                (no_screen, "--no-screen"),
+                (json, "--json"),
+                (land.is_some(), "--land"),
+                (detach, "--detach"),
+            ]
+            .into_iter()
+            .filter_map(|(set, flag)| set.then_some(flag))
+            .collect();
+            if !ignored.is_empty() {
+                eprintln!("cordata run --remote: note: {} apply to local runs only and are ignored on the box", ignored.join(", "));
+            }
             let cwd = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             let id = run_id.unwrap_or_else(|| format!("run-{}", cordata_orchestrator::machine::short_id()));
             match cordata_run::remote_run::send(&cordata_run::remote_run::Ssh::default(), &host, &cwd, &goal, &id) {
@@ -355,6 +396,23 @@ async fn main() -> ExitCode {
         Command::ServeSsh { command } => cordata_run::serve_ssh::serve_ssh_cmd(command.as_deref()),
         Command::IdleCheck { idle_min, parked_min, decide_only: _ } => cordata_run::idle::idle_check_cmd(cordata_run::idle::IdleConfig { idle_min: f64::from(idle_min), parked_min: f64::from(parked_min) }),
         Command::InstallBox { idle_min, system_dir, user_dir, cordata_run } => cordata_run::idle::install_box_cmd(idle_min, &system_dir, &user_dir, &cordata_run),
+        Command::Pause { run_id } => {
+            let home = cli::cordata_home(&harness_security::env::vars());
+            let dir = cordata_orchestrator::machine::artifacts_dir(&home, &run_id);
+            match cordata_run::controls::request(&dir, "pause", false, false, "cli") {
+                Ok(()) => { println!("pause requested for {run_id}"); 0 }
+                Err(e) => { eprintln!("cordata pause: {e}"); 1 }
+            }
+        }
+        Command::Stop { run_id } => {
+            let home = cli::cordata_home(&harness_security::env::vars());
+            let dir = cordata_orchestrator::machine::artifacts_dir(&home, &run_id);
+            match cordata_run::controls::request(&dir, "cancel", false, false, "cli") {
+                Ok(()) => { println!("stop requested for {run_id}"); 0 }
+                Err(e) => { eprintln!("cordata stop: {e}"); 1 }
+            }
+        }
+        Command::Answer { run_id, text } => cli::resume(&run_id, None, false, None, false, Some(text), None, false, false).await,
         Command::Evolve { target, threshold, dry_run, mutate, propose, propose_usd, propose_workers, cwd, json } => show::evolve_cmd(&target, threshold, dry_run, json, cwd, mutate, propose, propose_usd, propose_workers),
     };
     ExitCode::from(u8::try_from(code).unwrap_or(1))

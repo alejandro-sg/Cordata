@@ -88,7 +88,7 @@ pub fn parse(command: &str) -> Result<Allowed, String> {
             json(extra)?;
             Ok(Allowed::Run(vec!["status".into(), "--json".into()]))
         }
-        (verb @ ("show" | "attach"), [id, extra @ ..]) => {
+        (verb @ ("show" | "attach" | "board"), [id, extra @ ..]) => {
             let mut argv = vec![verb.to_owned(), run_id(id)?];
             if json(extra)? {
                 argv.push("--json".into());

@@ -91,13 +91,14 @@ pub enum Select {
 const QUICK_ASK_SHORTCUT: &str = "Quick ask, from any app";
 
 /// The read-only shortcut reference.
-pub const SHORTCUTS: [(&str, &str); 19] = [
+pub const SHORTCUTS: [(&str, &str); 20] = [
     ("Command palette", "⌘K"),
     ("Switch project", "⌘O"),
     ("New conversation", "⌘N"),
     ("Switch conversation", "⌘1–9"),
     ("Every thread at once", "⌘0"),
     ("Change sheet / Transcript", "⌘D"),
+    ("Run board", "⇧⌘B"),
     ("Toggle project sidebar", "⌘B"),
     ("Toggle side panel", "⌘\\"),
     ("Terminal", "⌃`"),

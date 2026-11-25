@@ -54,11 +54,31 @@ pub fn notify(title: &str, body: &str) {
     let _ = harness_notify::Osascript.notify(&harness_ui_model::Notification { title: title.to_owned(), body: body.to_owned() });
 }
 
-/// Called when a detached run stops.
+/// Called when a detached or box-hosted run stops.
 pub fn announce(run_id: &str, state: &str) {
-    if std::env::var_os(DETACHED_ENV).is_some() && stopped(state) {
+    if !stopped(state) {
+        return;
+    }
+    if std::env::var_os(DETACHED_ENV).is_some() {
         let (title, body) = outcome_message(run_id, state);
         notify(&title, &body);
+    }
+    // Optional phone push via `harness-notify::ntfy` (R3, R-05: minimal payload, token on stdin).
+    if let (Ok(server), Ok(topic), Ok(token)) = (
+        std::env::var("CORDATA_NTFY_SERVER"),
+        std::env::var("CORDATA_NTFY_TOPIC"),
+        std::env::var("CORDATA_NTFY_TOKEN"),
+    ) {
+        let ntfy_state = match state {
+            "done" => "done",
+            "to_review" => "to_review",
+            "paused" | "usage_low" => "needs_you",
+            _ => "failed",
+        };
+        let target = harness_notify::ntfy::Target { server, topic };
+        if let Ok(pub_req) = harness_notify::ntfy::publish(&target, run_id, ntfy_state, "cordata", true) {
+            let _ = harness_notify::ntfy::send_with("curl", &pub_req, &token);
+        }
     }
 }
 
