@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "cordata-run"
 path = "src/main.rs"
 
+[features]
+# `cordata remote` talks to AWS (credentials from the Keychain or SSO only). Off in tests: they drive fakes.
+aws = ["remote-ec2/aws"]
+
 [dependencies]
 harness-notify = { path = "../../crates/harness-notify" }
 harness-ui-model = { path = "../../crates/harness-ui-model" }
@@ -23,6 +27,8 @@ clap.workspace = true
 futures.workspace = true
 harness-checkpoints = { path = "../../crates/harness-checkpoints" }
 remote-ssh = { path = "../../crates/remote-ssh" }
+# The EC2 provisioner; its AWS SDK adapter only with this crate's `aws` feature (the release build turns it on).
+remote-ec2 = { path = "../../crates/remote-ec2" }
 cordata-doctor = { path = "../cordata-doctor" }
 cordata-evolve = { path = "../cordata-evolve" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }

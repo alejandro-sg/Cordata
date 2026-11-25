@@ -128,5 +128,11 @@
       "to_worker": "antigravity"
     }
   ],
-  "ts": 0
+  "ts": 0,
+  "open_runs": [
+    {
+      "run_id": "run-golden",
+      "state": "paused"
+    }
+  ]
 }

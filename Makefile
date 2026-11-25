@@ -40,7 +40,7 @@ tui:
 	@cargo run -q -p acp-tui -- $(ARGS)
 
 tui-build:
-	@cargo build --release $(TUI_PKGS)
+	@cargo build --release $(TUI_PKGS) --features cordata-run/aws
 
 tui-test:
 	@cargo test $(TUI_PKGS)

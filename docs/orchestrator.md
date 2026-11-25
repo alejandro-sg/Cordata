@@ -34,6 +34,20 @@ cordata-run idle-check --decide-only  # exit 0 when nothing kept the box up for 
 cordata-run install-box --system-dir … --user-dir …   # first boot: the run, target and idle units
 ```
 
+From the laptop, `cordata remote` manages the box (built with the `aws` feature by `make tui-build`; AWS credentials
+from the Keychain pair or `--sso-profile` only):
+
+```bash
+cordata remote init --security-group sg-… --binaries-url https://… --binaries-sha256 …   # shows the cost, asks, launches
+cordata remote start      # starts a stopped box, waits for it on the tailnet; its runs come back from their units
+cordata remote status     # running / stopped and today's cost line (a lower bound: the box's own stops are not reported)
+cordata remote destroy    # asks; refused while `status --json`'s `open_runs` lists any run, unless --force
+```
+
+The box record is kept as `remote_box` events in `state.db`. The one-time Tailscale key is read from the Keychain
+(`cordata-tailscale-authkey`) only after the yes. Not built yet: pushing secrets into the box (a box whose runs need
+one is refused at `start`) and resuming a run over SSH.
+
 `idle-check` caps every box-keeping condition. A run's runner holds an exclusive `flock` on `runner.lock` for as long as its process lives (the kernel drops it on any death, so a recycled pid never looks alive, and a second `resume` is refused); `runner.pid` is cleared only when the run settles cleanly, so a crashed runner stays visible and counts as idle. A run with no recorded progress (record update or step event) for 4 h stops keeping the box up even behind a live runner. `attach --json` clients age out 30 min after their last control command. `cordata-run@.service` has no `RuntimeMaxSec` (systemd counts it as a failure and `Restart=on-failure` would loop); `resume --foreground` exits 0 once settled or parked, or when another runner already drives the run, so only unexpected crashes restart, and SIGTERM (power-off, `systemctl stop`) saves the run where it is.
 
 `--allow-direct` is needed unless an Agent Vault proxy is configured (`vault.enabled`, see
@@ -248,7 +262,8 @@ waves and `crates/harness-checkpoints` the checkpoint store. The `ollama` worker
 the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
 `apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `show.rs` (show, export, evolve), `direction.rs`,
 `display.rs` (`events.ndjson`) and `detach.rs` (the detached run's log, `caffeinate`, the notification, `attach` and
-`attach --json`). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and
+`attach --json`), `idle.rs` (the box's idle rule and the runner lock), `serve_ssh.rs` (the box's login-shell allowlist)
+and `remote.rs` (`cordata remote`: the laptop's side of an EC2 box). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and
 handoffs, and `apps/cordata-evolve` the self-improvement cycle.
 
 ## What a project teaches

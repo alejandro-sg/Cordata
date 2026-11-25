@@ -11,6 +11,7 @@ pub mod display;
 pub mod idle;
 pub mod native_worker;
 pub mod receipt;
+pub mod remote;
 pub mod roster;
 pub mod serve_ssh;
 pub mod show;

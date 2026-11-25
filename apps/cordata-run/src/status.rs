@@ -56,7 +56,23 @@ pub fn status_data(ledger: &Ledger, limit: usize) -> Value {
             pool
         })
         .collect();
-    json!({"pools": pools, "runs": runs, "handoffs": handoffs, "ts": harness_checkpoints::now()})
+    let mut data = json!({"pools": pools, "runs": runs, "handoffs": handoffs, "ts": harness_checkpoints::now()});
+    // Every run that has not ended, not only the recent ones: `remote destroy` reads this over SSH. Left out when the
+    // ledger cannot be read, so a reader can never take a failed read for "none".
+    if let Ok(open) = open_runs(ledger) {
+        data["open_runs"] = json!(open.into_iter().map(|(id, state)| json!({"run_id": id, "state": state})).collect::<Vec<_>>());
+    }
+    data
+}
+
+/// `(run_id, state)` of every run whose state is not terminal, oldest first.
+pub fn open_runs(ledger: &Ledger) -> Result<Vec<(String, String)>, String> {
+    ledger.store().with_conn(|conn| {
+        let mut stmt = conn.prepare("SELECT run_id, state FROM orch_runs ORDER BY created_ts").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
+        let all: Vec<(String, String)> = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+        Ok(all.into_iter().filter(|(_, state)| !harness_protocol::RunState::is_terminal_str(state)).collect())
+    })
 }
 
 /// The steps of a run that wait on the person: a question a worker stopped on, and how to answer it.

@@ -164,6 +164,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// a Cordata box on EC2: init (cost first, then your yes), start, status, destroy
+    Remote {
+        #[command(subcommand)]
+        command: cordata_run::remote::RemoteCommand,
+    },
     /// export a run as OpenTelemetry GenAI spans
     Export {
         #[arg(value_parser = run_id_arg)]
@@ -274,6 +279,7 @@ async fn main() -> ExitCode {
                 detach::attach(&run_id)
             }
         }
+        Command::Remote { command } => cordata_run::remote::remote_cmd(command).await,
         Command::Export { run_id, otlp } => show::export_cmd(&run_id, otlp),
         Command::Board { run_id, upto, json } => cordata_run::board::board_cmd(&run_id, upto, json),
         Command::Resume { run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json, foreground } => {
