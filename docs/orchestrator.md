@@ -24,6 +24,16 @@ cordata resume <run_id>   # continue a paused or interrupted run (refused if you
                           # unless you pass --allow-weaker-guards; other changed settings are recorded as a warning)
 ```
 
+On a Cordata box (remote mode, harness RFC R2-R4; the AWS side is not built yet) the same binary is also the login
+shell and the idle check:
+
+```bash
+cordata-run -c "status --json"        # what `ssh box -- status --json` runs: only status, show, attach, answer, pause,
+                                      # stop and pull pass (`serve-ssh`); `answer RUN ASK TEXT` needs the question's ask id
+cordata-run idle-check --decide-only  # exit 0 when nothing kept the box up for 15 min (the root timer then powers off)
+cordata-run install-box --system-dir … --user-dir …   # first boot: the run, target and idle units
+```
+
 `--allow-direct` is needed unless an Agent Vault proxy is configured (`vault.enabled`, see
 [`settings.md`](settings.md)). Cordata does not ship that proxy; without it the coding CLIs reach the network directly,
 still inside the Seatbelt sandbox described in [`THREAT_MODEL.md`](../THREAT_MODEL.md). `CORDATA_VAULT_DIRECT=1` is the
@@ -209,7 +219,7 @@ and only the orchestrator takes them (`Bus::take_return`, once each).
 - **`blocked{question}`**, or a step that stopped on an action it was refused with no rule to grant it (agy's
   `denied_actions`, Claude's `permission_denials`, surfaced as `the worker made no change and was refused`), **parks the
   step**: the worker is cancelled, its work undone, the step goes `blocked` with `blocked_reason = "asks: <question>"`
-  and the rest of its wave carries on. The run records a `needs_you` event (also in the ledger), the plan in the stored
+  and the rest of its wave carries on. The run records a `needs_you` event (also in the ledger) with a single-use `ask_id`, the plan in the stored
   run shows the step, `cordata status` lists it under *Needs You*, and the window's *Needs you* lane and the menu bar
   show the question as text. They show no Allow button: nothing a worker says grants anything.
 - **Answer** with `cordata resume <run_id> --direction "…"`. On a run that is still going and inside its wait, that
