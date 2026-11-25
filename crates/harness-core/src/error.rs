@@ -9,4 +9,8 @@ pub enum Error {
 
     #[error(transparent)]
     Io(#[from] std::io::Error),
+
+    /// The facade's preflight refused the setup (harness RFC M11).
+    #[error("{0}")]
+    Setup(String),
 }

@@ -85,6 +85,7 @@ impl Session {
                 debug_log: std::env::var_os("CORDATA_APP_DEBUG_LOG").map(PathBuf::from),
                 model,
                 history: true,
+                extra_tools: Default::default(),
             })
         };
         session.handle = Some(handle);

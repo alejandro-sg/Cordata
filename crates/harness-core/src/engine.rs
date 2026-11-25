@@ -721,7 +721,9 @@ impl Agent<'_> {
         let confinement = Confinement {
             project: self.cwd.clone(),
             write_roots: self.policy.writable.clone(),
-            network: policy::wants_network(&call.args),
+            // Only `run_command` may ask for the network (and only when `chat.network` allows, checked above): another
+            // tool's input cannot turn it on, whatever it says (M11 review).
+            network: call.name == "run_command" && policy::wants_network(&call.args),
             timeout: Duration::from_secs(600),
         };
         let cx = ToolCx::new(&self.cwd).with_offload_dir(&self.offload);

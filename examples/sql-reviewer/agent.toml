@@ -1,0 +1,5 @@
+# The SQL migration reviewer's agent file: which model, where it works. Everything else (guard, policy, approvals,
+# sandbox, context economy, checkpoints) comes with the harness.
+model = "claude-sonnet-5-5"
+cwd = "."
+history = false

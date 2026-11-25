@@ -71,6 +71,7 @@ Only read these documents when their specific domain is relevant:
 | Multi-Agent Orchestrator | [docs/orchestrator.md](docs/orchestrator.md) |
 | TUI & Command Deck | [apps/acp-tui/README.md](apps/acp-tui/README.md) |
 | Native App Architecture | [docs/app.md](docs/app.md) |
+| Harness Facade & Extension Points | [docs/harness.md](docs/harness.md) |
 
 ---
 

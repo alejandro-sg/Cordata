@@ -25,6 +25,19 @@ pub struct SessionOptions {
     /// Save the conversation for `/resume` (when `chat.history` allows). Off for orchestrator workers, whose steps are
     /// not conversations anyone resumes.
     pub history: bool,
+    /// Domain tools a project adds (`Harness::tool`, harness RFC M11), beside the built-in ones. They get the same
+    /// guard, approvals and sandbox: a tool returns a plan, and the engine runs it.
+    pub extra_tools: ExtraTools,
+}
+
+/// Tools added through the facade.
+#[derive(Clone, Default)]
+pub struct ExtraTools(pub Vec<std::sync::Arc<dyn harness_core::tool::Tool>>);
+
+impl std::fmt::Debug for ExtraTools {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.iter().map(|t| t.spec().name.clone())).finish()
+    }
 }
 
 pub struct SessionHandle {

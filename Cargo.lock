@@ -3602,10 +3602,14 @@ dependencies = [
  "harness-sandbox",
  "harness-security",
  "harness-tools",
+ "remote-ssh",
+ "sandbox-linux",
  "sandbox-seatbelt",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -8090,6 +8094,14 @@ dependencies = [
  "nom 7.1.3",
  "serde",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "sql-reviewer"
+version = "0.5.0"
+dependencies = [
+ "harness",
+ "tokio",
 ]
 
 [[package]]

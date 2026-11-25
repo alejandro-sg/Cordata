@@ -27,7 +27,7 @@ process.
 
 | crate | what |
 |---|---|
-| `crates/harness` | the facade (`acp-core` until harness RFC M8a; the builder and prelude arrive in M11) over `harness-core`, the session API both front ends use: `SessionHandle`, `AppEvent`, the permission round-trip, the person's rules (`policy`), saved sessions (`history`), and the native engine (`native/`) |
+| `crates/harness`, `examples/sql-reviewer` | the facade (`acp-core` until harness RFC M8a) over `harness-core`: since M11 also the outside entry, with `prelude`, the `Harness` builder that adds a project's tools, an agent file and the `coding`, `mac`, `linux`, `remote` bundles ([docs/harness.md](docs/harness.md); `examples/sql-reviewer` is the proof), the session API both front ends use: `SessionHandle`, `AppEvent`, the permission round-trip, the person's rules (`policy`), saved sessions (`history`), and the native engine (`native/`) |
 | `crates/harness-ui-model` | L1, no I/O: the one attention queue every front end ranks by (rank, then age; each item with its place and link) and the effects it asks hosts to run (harness RFC M8a), and the run board reducer: lanes from the plan DAG, members, typed posts, waits, three stall rules with evidence, replay (M8c) |
 | `crates/harness-notify` | L3: the notification backends (terminal OSC 9/777, `osascript`, silent), and ntfy from a box (R3: run id, state and tag only, at most a `view` action to `cordata://run/<id>`, the token to curl on stdin); system notifications stay silent from debug and test builds |
 | `apps/acp-tui` | the inline terminal client |
