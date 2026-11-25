@@ -1,0 +1,208 @@
+//! The box's idle stop (harness RFC R4). A root timer asks `cordata-run idle-check --decide-only` every minute (as uid
+//! `cordata`) and powers the box off only when it exits 0; an EC2 stop, so the box bills its disk alone.
+//!
+//! The rule, a pure function of run states, attached clients and time ([`decide`]):
+//! * a run that is executing keeps the box up, always;
+//! * so does an attached client (`cordata attach`);
+//! * a run parked on a question counts as executing for its first `parked_min` minutes, then as idle;
+//! * paused runs, runs to review and runs waiting for secrets are idle;
+//! * once nothing keeps it up for `idle_min` minutes, the box stops.
+
+use std::path::{Path, PathBuf};
+
+use harness_protocol::RunState;
+
+/// States in which a run is working.
+pub const EXECUTING: [&str; 7] = ["research", "plan", "execute", "synthesize", "harden", "audit", "conformance"];
+/// The only states that have not ended and are idle. Any other state (an unknown or newer one, or none) keeps the box
+/// up: fail closed.
+pub const IDLE_STATES: [&str; 3] = ["paused", "to_review", "awaiting_secrets"];
+/// Step states in which nothing is running.
+const QUIET_STEPS: [&str; 6] = ["completed", "skipped", "failed", "cancelled", "blocked", "pending"];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunView {
+    pub run_id: String,
+    pub state: String,
+    /// When a step began waiting on the person (unix seconds), if one does.
+    pub parked_since: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IdleConfig {
+    pub idle_min: f64,
+    pub parked_min: f64,
+}
+
+impl Default for IdleConfig {
+    fn default() -> Self {
+        Self { idle_min: 15.0, parked_min: 30.0 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Idle {
+    /// Something keeps the box up; why.
+    Busy(String),
+    /// Idle since `since`; it stops once `idle_min` has passed.
+    Waiting { since: f64, stop_in_s: f64 },
+    Stop,
+}
+
+/// The decision. `last_busy` is when the box was last seen busy (the check records it); `None` the first time.
+pub fn decide(runs: &[RunView], attached: usize, last_busy: Option<f64>, now: f64, cfg: IdleConfig) -> Idle {
+    let mut idle_since = last_busy.unwrap_or(now);
+    for run in runs.iter().filter(|r| !RunState::is_terminal_str(&r.state)) {
+        if IDLE_STATES.contains(&run.state.as_str()) {
+            continue;
+        }
+        match run.parked_since {
+            None => return Idle::Busy(format!("{} is {}", run.run_id, run.state)),
+            Some(since) if now - since < cfg.parked_min * 60.0 => return Idle::Busy(format!("{} is parked on a question for {:.0} min", run.run_id, (now - since) / 60.0)),
+            // Parked long enough: idle from the moment the parked grace ran out.
+            Some(since) => idle_since = idle_since.max(since + cfg.parked_min * 60.0),
+        }
+    }
+    if attached > 0 {
+        return Idle::Busy(format!("{attached} client(s) attached"));
+    }
+    let left = cfg.idle_min * 60.0 - (now - idle_since);
+    if left <= 0.0 { Idle::Stop } else { Idle::Waiting { since: idle_since, stop_in_s: left } }
+}
+
+/// `<home>/remote`: the idle check's own state.
+fn state_dir(home: &Path) -> PathBuf {
+    home.join("remote")
+}
+
+/// An attached client, for as long as it lives: a marker file named by the attaching process's pid.
+pub struct AttachMarker(Option<PathBuf>);
+
+impl AttachMarker {
+    pub fn new(home: &Path) -> Self {
+        let dir = state_dir(home).join("attached");
+        let path = dir.join(std::process::id().to_string());
+        let made = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, b""));
+        Self(made.ok().map(|()| path))
+    }
+}
+
+impl Drop for AttachMarker {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Live attached clients: markers whose process still runs (a crashed client's marker does not keep the box up).
+pub fn attached(home: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(state_dir(home).join("attached")) else { return 0 };
+    entries
+        .flatten()
+        .filter(|e| {
+            let pid: Option<i32> = e.file_name().to_str().and_then(|n| n.parse().ok());
+            // SAFETY: signal 0 checks for the process and sends nothing.
+            let alive = pid.is_some_and(|p| p > 0 && unsafe { libc::kill(p, 0) } == 0);
+            if !alive {
+                let _ = std::fs::remove_file(e.path());
+            }
+            alive
+        })
+        .count()
+}
+
+/// A run as the check sees it, from its stored record: its state and, when a step is parked on a question, when it
+/// began waiting (the step's last event, else the record's last update).
+pub fn run_view(record: &serde_json::Value) -> RunView {
+    let updated = record["updated"].as_f64();
+    let steps: Vec<&serde_json::Value> = record.pointer("/plan/steps").and_then(serde_json::Value::as_array).into_iter().flatten().collect();
+    // Parked only when nothing else runs: a step that asked, beside siblings still working, parks nothing.
+    let something_runs = steps.iter().any(|s| !QUIET_STEPS.contains(&s["status"].as_str().unwrap_or("unknown")));
+    let parked_since = if something_runs {
+        None
+    } else {
+        // The newest park: the run is idle only once its latest question has waited its grace.
+        steps.iter().filter(|s| s["status"] == "blocked").map(|s| s["last_event_at"].as_f64().or(updated).unwrap_or(f64::MAX)).reduce(f64::max)
+    };
+    RunView { run_id: record["run_id"].as_str().unwrap_or_default().to_owned(), state: record["state"].as_str().unwrap_or_default().to_owned(), parked_since }
+}
+
+/// `cordata-run idle-check [--idle-min N] [--parked-min N] [--decide-only]`: exit 0 when the box should stop.
+pub fn idle_check_cmd(cfg: IdleConfig) -> i32 {
+    let environ = harness_security::env::vars();
+    let home = crate::cli::cordata_home(&environ);
+    // Cannot see the runs: never stop on a guess.
+    let Ok(ledger) = cordata_quota::Ledger::open_default(Vec::new()) else {
+        eprintln!("idle: cannot read the runs; staying up");
+        return 1;
+    };
+    // Every run, read strictly: a listing or a record that fails to read means stay up, never "no runs".
+    let runs = match all_runs(ledger.store()) {
+        Ok(runs) => runs,
+        Err(e) => {
+            eprintln!("idle: {e}; staying up");
+            return 1;
+        }
+    };
+    let now = harness_checkpoints::now();
+    let last_file = state_dir(&home).join("last-busy");
+    // A time from before this boot means nothing: the clock starts again at the first check after a wake.
+    let last_busy = fresh_since_boot(std::fs::read_to_string(&last_file).ok().and_then(|t| t.trim().parse::<f64>().ok()), boot_time());
+    let decision = decide(&runs, attached(&home), last_busy, now, cfg);
+    let record = |at: f64| {
+        let _ = std::fs::create_dir_all(state_dir(&home));
+        let _ = std::fs::write(&last_file, format!("{at}\n"));
+    };
+    match &decision {
+        Idle::Busy(why) => {
+            record(now);
+            eprintln!("idle: busy ({why})");
+            1
+        }
+        Idle::Waiting { since, stop_in_s } => {
+            if last_busy.is_none() {
+                record(*since);
+            }
+            eprintln!("idle: idle, stopping in {:.0} min", stop_in_s / 60.0);
+            1
+        }
+        Idle::Stop => {
+            eprintln!("idle: idle for {:.0} min; the box may stop", cfg.idle_min);
+            0
+        }
+    }
+}
+
+/// `cordata-run install-box --idle-min N --system-dir DIR --user-dir DIR`: the units a box runs, written once at first
+/// boot (as root, into the given folders; nothing is read from the environment).
+pub fn install_box_cmd(idle_min: u32, system_dir: &Path, user_dir: &Path, cordata_run: &str) -> i32 {
+    let files = [
+        (user_dir.join("cordata-run@.service"), remote_ssh::units::run_unit(cordata_run)),
+        (user_dir.join("cordata-remote.target"), remote_ssh::units::target()),
+        (system_dir.join("cordata-idle.service"), remote_ssh::units::idle_service(cordata_run, idle_min)),
+        (system_dir.join("cordata-idle.timer"), remote_ssh::units::idle_timer()),
+    ];
+    for (path, text) in files {
+        if let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, text)) {
+            eprintln!("{}: {e}", path.display());
+            return 1;
+        }
+    }
+    0
+}
+
+fn all_runs(store: &dyn harness_store::RunStore) -> Result<Vec<RunView>, String> {
+    let ids = store.list_runs().map_err(|e| format!("cannot list runs: {e}"))?;
+    ids.iter().map(|id| store.load_run(id).map(|v| run_view(&v.record)).map_err(|e| format!("cannot read run {id}: {e}"))).collect()
+}
+
+/// `last_busy`, unless it is from before `boot` (or there is no boot time: then it is kept).
+pub fn fresh_since_boot(last_busy: Option<f64>, boot: Option<f64>) -> Option<f64> {
+    last_busy.filter(|t| boot.is_none_or(|b| *t >= b))
+}
+
+/// When this machine booted (Linux `/proc/stat` `btime`), if known.
+fn boot_time() -> Option<f64> {
+    std::fs::read_to_string("/proc/stat").ok()?.lines().find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())
+}

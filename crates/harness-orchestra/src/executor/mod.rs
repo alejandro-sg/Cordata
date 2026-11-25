@@ -360,6 +360,8 @@ impl<'a> StepExecutor<'a> {
             s.status = "blocked".into();
             s.blocked_reason = Some(format!("{ASKS}{shown}"));
             s.blocked_until = Some(until);
+            // When it began waiting: the box's idle rule counts a parked run from here (R4).
+            s.last_event_at = Some(until - wait);
         });
         self.publish_plan();
         let event = json!({

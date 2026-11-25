@@ -14,6 +14,7 @@
 pub mod iam;
 pub mod launch;
 mod provisioner;
+pub mod wake;
 
 pub use provisioner::{BoxRecord, Ec2Provisioner, ProvisionError};
 

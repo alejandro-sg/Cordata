@@ -133,6 +133,29 @@ enum Command {
         #[arg(short = 'c')]
         command: Option<String>,
     },
+    /// a box's idle rule: exit 0 when nothing has kept the box up for --idle-min minutes (the root timer then stops it)
+    #[command(name = "idle-check")]
+    IdleCheck {
+        #[arg(long, default_value_t = 15)]
+        idle_min: u32,
+        #[arg(long, default_value_t = 30)]
+        parked_min: u32,
+        /// only decide (the timer's form); the check never stops anything itself
+        #[arg(long)]
+        decide_only: bool,
+    },
+    /// write a box's systemd units (first boot, as root, into the given folders)
+    #[command(name = "install-box")]
+    InstallBox {
+        #[arg(long, default_value_t = 15)]
+        idle_min: u32,
+        #[arg(long)]
+        system_dir: PathBuf,
+        #[arg(long)]
+        user_dir: PathBuf,
+        #[arg(long, default_value = "/usr/local/bin/cordata-run")]
+        cordata_run: String,
+    },
     /// follow a detached run's output until it stops
     Attach {
         #[arg(value_parser = run_id_arg)]
@@ -285,6 +308,8 @@ async fn main() -> ExitCode {
             cli::resume(&run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json).await
         }
         Command::ServeSsh { command } => cordata_run::serve_ssh::serve_ssh_cmd(command.as_deref()),
+        Command::IdleCheck { idle_min, parked_min, decide_only: _ } => cordata_run::idle::idle_check_cmd(cordata_run::idle::IdleConfig { idle_min: f64::from(idle_min), parked_min: f64::from(parked_min) }),
+        Command::InstallBox { idle_min, system_dir, user_dir, cordata_run } => cordata_run::idle::install_box_cmd(idle_min, &system_dir, &user_dir, &cordata_run),
         Command::Evolve { target, threshold, dry_run, mutate, propose, propose_usd, propose_workers, cwd, json } => show::evolve_cmd(&target, threshold, dry_run, json, cwd, mutate, propose, propose_usd, propose_workers),
     };
     ExitCode::from(u8::try_from(code).unwrap_or(1))

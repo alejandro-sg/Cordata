@@ -33,7 +33,7 @@ fn the_planned_launch_has_no_aws_identity_and_stops_itself() {
     assert!(l.user_data.contains(launch::TAILSCALE_KEY_PLACEHOLDER), "a plan never holds the real key");
     assert!(l.user_data.contains(&format!("echo '{}''  /tmp/cordata.tar.gz' | sha256sum -c -", "ab".repeat(32))), "the binaries are checked");
     let script = &l.user_data;
-    let (trap, timer, net) = (script.find("trap 'systemctl poweroff' EXIT").unwrap(), script.find("--install-idle-timer").unwrap(), script.find("tailscale up").unwrap());
+    let (trap, timer, net) = (script.find("trap 'systemctl poweroff' EXIT").unwrap(), script.find("cordata-idle.timer").unwrap(), script.find("tailscale up").unwrap());
     assert!(trap < timer && timer < net, "a failure powers the box off, and the idle timer is in before anything reaches out");
     assert!(script.contains("signed-by=/etc/apt/keyrings/claude-code.asc") && script.trim_end().ends_with("trap - EXIT"));
 }

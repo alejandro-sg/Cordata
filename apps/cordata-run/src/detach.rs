@@ -80,6 +80,8 @@ pub fn keep_awake(pid: u32) {
 pub fn attach(run_id: &str) -> i32 {
     let environ: std::collections::HashMap<String, String> = harness_security::env::vars();
     let home = crate::cli::cordata_home(&environ);
+    // An attached client keeps a box up (R4 idle rule) for as long as it is here.
+    let _attached = crate::idle::AttachMarker::new(&home);
     let log = log_path(&home, run_id);
     let mut pos = 0u64;
     let mut idle_after_stop = 0;
@@ -129,6 +131,7 @@ pub async fn attach_json(run_id: &str) -> i32 {
 
     let environ = harness_security::env::vars();
     let home = crate::cli::cordata_home(&environ);
+    let _attached = crate::idle::AttachMarker::new(&home);
     let art_dir = machine::artifacts_dir(&home, run_id);
     let events_file = crate::display::events_path(&home, run_id);
 

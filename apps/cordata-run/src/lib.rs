@@ -8,6 +8,7 @@ pub mod controls;
 pub mod detach;
 pub mod direction;
 pub mod display;
+pub mod idle;
 pub mod native_worker;
 pub mod receipt;
 pub mod roster;

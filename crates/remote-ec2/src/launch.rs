@@ -34,8 +34,14 @@ pub fn script(spec: &BoxSpec, tailscale_key: &str) -> String {
          echo {sha}'  /tmp/cordata.tar.gz' | sha256sum -c -\n\
          tar -xzf /tmp/cordata.tar.gz -C /usr/local/bin && rm /tmp/cordata.tar.gz\n\n\
          # 3. the idle timer first: {idle} min idle and the box powers off (an EC2 stop)\n\
+         /usr/local/bin/cordata-run install-box --idle-min {idle} --system-dir /etc/systemd/system --user-dir /home/cordata/.config/systemd/user\n\
+         chown -R cordata:cordata /home/cordata/.config\n\
+         systemctl daemon-reload\n\
+         systemctl enable --now cordata-idle.timer\n\
          loginctl enable-linger cordata\n\
-         /usr/local/bin/cordata-doctor --install-idle-timer --idle-min {idle}\n\n\
+         # every run that has not ended comes back at boot\n\
+         systemctl --user -M cordata@ daemon-reload\n\
+         systemctl --user -M cordata@ enable cordata-remote.target\n\n\
          # 4. tailscale, with a one-time, pre-authorised, tagged key\n\
          curl -fsSL https://tailscale.com/install.sh | sh\n\
          tailscale up --auth-key={key} --hostname={host} --advertise-tags=tag:cordata\n\n\

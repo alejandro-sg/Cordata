@@ -14,3 +14,17 @@ pub fn run_unit(cordata_run: &str) -> String {
 pub fn target() -> String {
     "[Unit]\nDescription=Cordata remote runs\nWants=default.target\n\n[Install]\nWantedBy=default.target\n".to_owned()
 }
+
+/// `/etc/systemd/system/cordata-idle.service` (root): ask the idle rule as uid `cordata`; power off only when it says
+/// so (exit 0). The box never needs an AWS credential to stop: shutdown is an EC2 stop.
+pub fn idle_service(cordata_run: &str, idle_min: u32) -> String {
+    format!(
+        "[Unit]\nDescription=Cordata idle stop\n\n[Service]\nType=oneshot\n\
+         ExecStart=/bin/sh -c 'runuser -u cordata -- {cordata_run} idle-check --idle-min {idle_min} --decide-only && systemctl poweroff'\n"
+    )
+}
+
+/// `/etc/systemd/system/cordata-idle.timer` (root): every minute, from five minutes after boot.
+pub fn idle_timer() -> String {
+    "[Unit]\nDescription=Cordata idle check\n\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=1min\n\n[Install]\nWantedBy=timers.target\n".to_owned()
+}
