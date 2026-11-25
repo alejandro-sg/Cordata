@@ -221,6 +221,12 @@ pub const SCHEMA: &[Entry] = &[
         help: "a reviewer model screens the audit's commands before they run (the pattern guard always does)",
     },
     Entry {
+        key: "orchestrator.review",
+        kind: Kind::Bool,
+        applies: Applies::NextSession,
+        help: "after harden, a fresh-context reviewer of another model family reviews the diff until two clean rounds (at most five)",
+    },
+    Entry {
         key: "orchestrator.routeCeiling",
         kind: Kind::Enum(&["off", "fast", "standard", "strong"]),
         applies: Applies::NextSession,

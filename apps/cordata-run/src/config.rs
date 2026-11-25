@@ -102,6 +102,7 @@ pub fn run_config(settings: &Settings) -> RunConfig {
         max_usd: setting_f64(settings, "orchestrator.maxUsd", 2.0),
         max_tokens: (max_tokens > 0.0).then_some(max_tokens as i64),
         harden: setting_bool(settings, "orchestrator.harden", true),
+        review: setting_bool(settings, "orchestrator.review", false),
         tier2: setting_bool(settings, "orchestrator.tier2", true),
         step_check: setting_bool(settings, "orchestrator.stepCheck", true),
         keep_for_review: setting_bool(settings, "orchestrator.keepForReview", true),

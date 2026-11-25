@@ -474,7 +474,7 @@ impl<'a> CodingPipeline<'a> {
         result
     }
 
-    fn executor_families(&mut self, kernel: &mut Kernel<'_>) -> HashSet<String> {
+    pub(crate) fn executor_families(&mut self, kernel: &mut Kernel<'_>) -> HashSet<String> {
         let mut families = kernel.exec_families.clone();
         let used: HashSet<String> = kernel.record.workers_of("execute").iter().cloned().collect();
         for c in kernel.rank("execute") {
@@ -915,6 +915,9 @@ impl PhasePipeline for CodingPipeline<'_> {
                 "synthesize" => self.synthesize_phase(kernel).await,
                 "harden" => {
                     self.harden_phase(kernel).await;
+                    if kernel.config.review {
+                        self.review_phase(kernel).await;
+                    }
                     self.transition(kernel, "audit", json!({}));
                 }
                 "audit" => self.audit_state(kernel, feedback).await,

@@ -11,6 +11,7 @@ publish = false
 harness-repomap = { path = "../harness-repomap", version = "0.5.0", features = ["embed"] }
 futures.workspace = true
 harness-orchestra = { path = "../harness-orchestra" }
+harness-review = { path = "../harness-review" }
 harness-protocol = { path = "../harness-protocol" }
 harness-security = { path = "../harness-security" }
 harness-store = { path = "../harness-store" }

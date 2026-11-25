@@ -133,6 +133,10 @@ Other `orchestrator.*` settings are in [`settings.md`](settings.md).
    worker before the run replans. Before a replan or a failure restores the project, the discarded work is saved as
    `discarded-NNN.patch` beside the plan.
 4. **Harden.** A worker from another model family runs the acceptance commands and fixes real failures inside the scope.
+   With `orchestrator.review` on (off by default), fresh-context review rounds follow (`crates/pipeline-coding/src/review.rs`,
+   `harness-review`): a reviewer from another model family sees only the diff, the criteria and the plan's files, and
+   answers with findings; an executor fixes the blockers and majors in scope; two clean rounds converge, and five rounds or a
+   new finding where a fix was just applied ends the loop with a question for you in the run's warnings.
 5. **Audit.** First a reviewer model (not the planner, when another worker has quota) screens every command the audit is
    about to run and scores its risk; a command at 0.8 or above is refused. Its score is combined with a pattern guard's
    by taking the higher, so the model can refuse more but never less. Commands are screened once per run. Tier 1 is

@@ -68,6 +68,9 @@ pub struct RunConfig {
     pub keep_for_review: bool,
     #[serde(default)]
     pub review_plan: bool,
+    /// M9b: fresh-context review rounds after harden (`orchestrator.review`). Off by default.
+    #[serde(default)]
+    pub review: bool,
     #[serde(default = "d_blocked_wait")]
     pub blocked_wait_s: f64,
     /// M8c: a running step with no sign of life (step event, usage, bus post or status, progress tick) this long is
@@ -99,6 +102,7 @@ impl Default for RunConfig {
             step_check: true,
             keep_for_review: true,
             review_plan: false,
+            review: false,
             blocked_wait_s: 600.0,
             quiet_after_s: 600.0,
         }

@@ -2,12 +2,14 @@
 //!
 //! * [`research`]  Evidence-grounded pre-plan repository exploration (`Research`, `FileResearch`, `verify_brief`).
 //! * [`audit`]     Command screening, Tier 1 deterministic checks, Tier 2 model audit, and conformance verification.
+//! * [`review`]    The fresh-context review loop after harden (`RunConfig::review`, harness RFC M9b).
 //! * [`phases`]    Coding pipeline phases (`research`, `plan`, `execute`, `synthesize`, `harden`, `audit`, `conformance`)
 //!                 driving `harness_orchestra::Kernel`.
 
 pub mod audit;
 pub mod phases;
 pub mod research;
+pub mod review;
 
 pub use audit::{AuditEnv, AuditReport, CheckResult, CommandGuard, ErgonomicsFinding, ErgonomicsLinter, Gap, PatternGuard, Screen, ScreenedGuard};
 pub use phases::{
