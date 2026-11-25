@@ -254,6 +254,7 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
         eprintln!("cordata-run: no worker is available for {} (claude or agy must be installed)", if requested.is_empty() { "an empty roster".to_owned() } else { requested.join(", ") });
         return Err(NO_NATIVE_WORKER);
     }
+    let route = config::route(&settings).map_err(|e| { eprintln!("cordata-run: {e}"); 2 })?;
     let proxy = match config::egress(&settings, &environ) {
         Ok(proxy) => proxy,
         Err(reason) => {
@@ -283,7 +284,6 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
     let workers = config::workers(&settings, &environ, proxy.as_ref().map(|p| p.egress.clone()));
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);
-    let route = config::route(&settings).map_err(|e| { eprintln!("cordata-run: {e}"); 2 })?;
 
     let (record_tx, record_rx) = tokio::sync::oneshot::channel();
     let (interrupt_tx, interrupt_rx) = tokio::sync::oneshot::channel();

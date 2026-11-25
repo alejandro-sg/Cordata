@@ -57,9 +57,13 @@ pub fn current(store: &SqliteStore, name: &str) -> Option<BoxEntry> {
     entries(store, name).into_iter().next().filter(|e| e.op != "destroy")
 }
 
+fn append_entry(store: &SqliteStore, entry: &BoxEntry) -> Result<(), String> {
+    store.append_event(EVENT, &serde_json::to_value(entry).expect("serializes"), None, Some("cordata-remote")).map_err(|e| format!("the ledger: {e}"))
+}
+
 fn note(store: &SqliteStore, base: &BoxEntry, op: &str, ts: f64) -> Result<(), String> {
     let entry = BoxEntry { op: op.to_owned(), ts, ..base.clone() };
-    store.append_event(EVENT, &serde_json::to_value(&entry).expect("serializes"), None, Some("cordata-remote")).map_err(|e| format!("the ledger: {e}"))
+    append_entry(store, &entry)
 }
 
 /// Hours the box ran today, as far as the laptop knows: from its last start (or launch) today, or from midnight, until
@@ -69,7 +73,8 @@ pub fn running_hours_today(entries: &[BoxEntry], running: bool, now: f64, midnig
     if !running {
         return 0.0;
     }
-    let since = entries.iter().filter(|e| e.op == "start" || e.op == "init").map(|e| e.ts).fold(f64::MIN, f64::max).max(midnight);
+    // `entries` is newest-first; stop at any prior `destroy` so an earlier box with the same name cannot bleed in.
+    let since = entries.iter().take_while(|e| e.op != "destroy").filter(|e| e.op == "start" || e.op == "init").map(|e| e.ts).fold(f64::MIN, f64::max).max(midnight);
     ((now - since) / 3600.0).clamp(0.0, 24.0)
 }
 
@@ -103,7 +108,7 @@ pub async fn init<A: Ec2Api>(
         per_stopped_month: cost.per_stopped_month,
         ts: now,
     };
-    note(store, &entry, "init", now)?;
+    append_entry(store, &entry)?;
     let _ = writeln!(out, "  ✓ {} launched and healthy · metadata endpoint disabled", record.instance_id);
     let _ = writeln!(out, "  next  approve {} in your Tailscale admin console if asked, then `ssh {} -- status`", record.name, record.name);
     let _ = writeln!(out, "        log claude in on the box yourself (Cordata never sees the token)");
@@ -134,7 +139,8 @@ pub struct Status {
 
 /// `remote status`: the instance's state, and today's cost.
 pub async fn status<A: Ec2Api>(api: &A, store: &SqliteStore, name: &str, now: f64, midnight: f64) -> Result<Status, String> {
-    let entry = current(store, name).ok_or_else(|| format!("no box called {name}"))?;
+    let history = entries(store, name);
+    let entry = history.first().filter(|e| e.op != "destroy").ok_or_else(|| format!("no box called {name}"))?;
     let instance = api.describe(&entry.instance_id).await.map_err(|e| format!("EC2: {e}"))?;
     let state = match instance.as_ref().map(|i| i.state) {
         Some(InstanceState::Pending) => "pending",
@@ -144,9 +150,9 @@ pub async fn status<A: Ec2Api>(api: &A, store: &SqliteStore, name: &str, now: f6
         Some(InstanceState::Terminated) | None => "gone",
     };
     let running = matches!(state, "running" | "pending" | "stopping");
-    let hours = running_hours_today(&entries(store, name), running, now, midnight);
+    let hours = running_hours_today(&history, running, now, midnight);
     let cost = remote_ec2::Cost { per_running_hour: entry.per_running_hour, per_stopped_month: entry.per_stopped_month, at_100_hours: 0.0 };
-    Ok(Status { name: entry.name, instance_id: entry.instance_id, region: entry.region, state: state.into(), hours_today: hours, cost_line: wake::daily_cost_line(&cost, hours) })
+    Ok(Status { name: entry.name.clone(), instance_id: entry.instance_id.clone(), region: entry.region.clone(), state: state.into(), hours_today: hours, cost_line: wake::daily_cost_line(&cost, hours) })
 }
 
 /// `remote destroy`: refused while a run has not ended (unless `force`), asked about first, then recorded.
@@ -179,7 +185,7 @@ pub struct SshBox {
 
 impl SshBox {
     pub fn new(host: &str) -> Self {
-        let options = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"].map(str::to_owned).to_vec();
+        let options = crate::remote_run::DEFAULT_SSH_OPTS.map(str::to_owned).to_vec();
         Self { host: host.to_owned(), program: "ssh".into(), options, secrets: Vec::new(), timeout: Duration::from_secs(30) }
     }
 
@@ -355,6 +361,10 @@ pub fn spec_from(command: &RemoteCommand) -> Option<BoxSpec> {
 pub async fn remote_cmd(command: RemoteCommand) -> i32 {
     // Pulling needs only SSH, never AWS.
     if let RemoteCommand::Pull { run_id, name } = &command {
+        if !crate::serve_ssh::valid_run_id(run_id) {
+            eprintln!("cordata remote pull: not a valid run id: {run_id:?}");
+            return 2;
+        }
         let repo = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         return match crate::remote_run::pull(&crate::remote_run::Ssh::default(), name, &repo, run_id) {
             Ok(commit) => {

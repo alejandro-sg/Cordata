@@ -4,16 +4,18 @@
 //! denies (H-13). An adopted tree lives under that folder too, at [`dest`] for its repo, so a revert needs only the id.
 //! Adopting goes through [`adopt`], which takes a [`ReplayPassed`]: nothing reaches the files without the replay gate.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use harness_learn::gate::ReplayPassed;
 use harness_learn::log::{Adoption, AdoptionLog, AdoptionPolicy, Approval, Record};
 use harness_learn::spec::canonical_repo;
 
-/// Where a repo's learned files live: `<learned>/repos/<canonical repo, '/' as '__'>`.
+/// Where a repo's learned files live: `<learned>/repos/<canonical repo, non-safe chars as '_'>`.
 pub fn dest(learned: &Path, repo: &str) -> PathBuf {
     let key: String = canonical_repo(repo).chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' }).collect();
-    learned.join("repos").join(key)
+    let safe = if matches!(key.as_str(), "" | "." | "..") { "_".to_owned() } else { key };
+    learned.join("repos").join(safe)
 }
 
 /// Adopt a change that passed replay into its repo's folder, and log it.
@@ -30,9 +32,16 @@ pub fn list(learned: &Path) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     }
     let records = AdoptionLog::open(learned).map_err(|e| e.to_string())?.records().map_err(|e| e.to_string())?;
-    let reverted = |id: &str| records.iter().any(|r| matches!(r, Record::Reverted { id: done, .. } if done == id));
-    let mut lines: Vec<String> = records
+    let reverted: HashSet<&str> = records
         .iter()
+        .filter_map(|r| match r {
+            Record::Reverted { id, .. } => Some(id.as_str()),
+            Record::Adopted(_) => None,
+        })
+        .collect();
+    let lines: Vec<String> = records
+        .iter()
+        .rev()
         .filter_map(|r| match r {
             Record::Adopted(a) => Some(format!(
                 "{}  {:?} for {} · {} · {:.3} over {:.3}{}",
@@ -42,12 +51,11 @@ pub fn list(learned: &Path) -> Result<Vec<String>, String> {
                 if a.automatic { "automatic".to_owned() } else { format!("approved by {}", a.approved_by) },
                 a.score,
                 a.base_score,
-                if reverted(&a.id) { " · reverted" } else { "" }
+                if reverted.contains(a.id.as_str()) { " · reverted" } else { "" }
             )),
             Record::Reverted { .. } => None,
         })
         .collect();
-    lines.reverse();
     Ok(lines)
 }
 

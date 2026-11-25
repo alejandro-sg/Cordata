@@ -70,8 +70,14 @@ pub fn open_runs(ledger: &Ledger) -> Result<Vec<(String, String)>, String> {
     ledger.store().with_conn(|conn| {
         let mut stmt = conn.prepare("SELECT run_id, state FROM orch_runs ORDER BY created_ts").map_err(|e| e.to_string())?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
-        let all: Vec<(String, String)> = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
-        Ok(all.into_iter().filter(|(_, state)| !harness_protocol::RunState::is_terminal_str(state)).collect())
+        let mut open = Vec::new();
+        for row in rows {
+            let pair = row.map_err(|e| e.to_string())?;
+            if !harness_protocol::RunState::is_terminal_str(&pair.1) {
+                open.push(pair);
+            }
+        }
+        Ok(open)
     })
 }
 

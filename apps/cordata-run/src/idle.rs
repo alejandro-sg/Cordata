@@ -209,11 +209,11 @@ fn open_lock(path: &Path, create: bool) -> std::io::Result<std::fs::File> {
     opts.open(path)
 }
 
-/// Try the exclusive lock without waiting: `Ok(true)` taken, `Ok(false)` another holder.
-fn try_lock(file: &std::fs::File) -> std::io::Result<bool> {
+/// Try a non-blocking `flock` (`LOCK_EX` to take ownership, `LOCK_SH` to probe): `Ok(true)` taken, `Ok(false)` held.
+fn try_lock(file: &std::fs::File, op: libc::c_int) -> std::io::Result<bool> {
     use std::os::fd::AsRawFd as _;
     // SAFETY: flock on a descriptor this function borrows; it changes only the lock.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+    if unsafe { libc::flock(file.as_raw_fd(), op | libc::LOCK_NB) } == 0 {
         return Ok(true);
     }
     let e = std::io::Error::last_os_error();
@@ -221,8 +221,8 @@ fn try_lock(file: &std::fs::File) -> std::io::Result<bool> {
 }
 
 impl RunnerMarker {
-    /// Become `run_id`'s runner, or refuse when another live process is. A probe ([`runner_alive`]) holds the lock for
-    /// an instant, so a few short retries ride over it.
+    /// Become `run_id`'s runner, or refuse when another live process is. A probe ([`runner_alive`]) holds a shared lock
+    /// for an instant, so a few short retries ride over it.
     pub fn acquire(home: &Path, run_id: &str) -> Result<Self, NotRunner> {
         let dir = cordata_orchestrator::machine::artifacts_dir(home, run_id);
         let _ = std::fs::create_dir_all(&dir);
@@ -230,7 +230,7 @@ impl RunnerMarker {
         let file = open_lock(&dir.join("runner.lock"), true).map_err(unusable)?;
         let mut held = None;
         for attempt in 0..5 {
-            match try_lock(&file) {
+            match try_lock(&file, libc::LOCK_EX) {
                 Ok(true) => {
                     held = Some(true);
                     break;
@@ -252,8 +252,8 @@ impl RunnerMarker {
         Ok(Self { pid: made.ok().map(|()| path), _lock: lock })
     }
 
-    /// Like [`Self::acquire`] for a new run (its id is fresh, so nobody else holds it); a marker that could not take
-    /// the lock still writes the pid record.
+    /// Like [`Self::acquire`] for a new run (its id is fresh, so nobody else holds it); returns an empty marker if the
+    /// lock file cannot be acquired.
     pub fn new(home: &Path, run_id: &str) -> Self {
         Self::acquire(home, run_id).unwrap_or_else(|_| Self { pid: None, _lock: None })
     }
@@ -269,14 +269,15 @@ impl RunnerMarker {
 }
 
 /// Is `run_id`'s runner alive? `None` when it left no record (it settled, or an older run, or one started elsewhere).
-/// With a `runner.lock`, the lock decides; only an older run without one falls back to its pid.
+/// With a `runner.lock`, a shared probe decides without contending with other probes; only an older run without one
+/// falls back to its pid.
 pub fn runner_alive(home: &Path, run_id: &str) -> Option<bool> {
     let dir = cordata_orchestrator::machine::artifacts_dir(home, run_id);
     let has_pid = dir.join("runner.pid").exists();
     if let Ok(file) = open_lock(&dir.join("runner.lock"), false) {
-        match try_lock(&file) {
+        match try_lock(&file, libc::LOCK_SH) {
             Ok(false) => return Some(true),
-            // Free: nobody runs it. Dropping `file` releases the probe's lock at once.
+            // Free: nobody holds the exclusive lock. Dropping `file` releases the probe's shared lock at once.
             Ok(true) => return has_pid.then_some(false),
             Err(_) => {}
         }
@@ -401,7 +402,15 @@ pub fn install_box_cmd(idle_min: u32, system_dir: &Path, user_dir: &Path, cordat
 fn all_runs(store: &dyn harness_store::RunStore, home: &Path) -> Result<Vec<RunView>, String> {
     let ids = store.list_runs().map_err(|e| format!("cannot list runs: {e}"))?;
     ids.iter()
-        .map(|id| store.load_run(id).map(|v| RunView { runner_alive: runner_alive(home, id), ..run_view(&v.record) }).map_err(|e| format!("cannot read run {id}: {e}")))
+        .map(|id| {
+            let v = store.load_run(id).map_err(|e| format!("cannot read run {id}: {e}"))?;
+            let mut view = run_view(&v.record);
+            // Skip filesystem lock probes for terminal and idle runs that `decide` ignores.
+            if !RunState::is_terminal_str(&view.state) && !IDLE_STATES.contains(&view.state.as_str()) {
+                view.runner_alive = runner_alive(home, id);
+            }
+            Ok(view)
+        })
         .collect()
 }
 

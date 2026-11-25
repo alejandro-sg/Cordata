@@ -43,6 +43,14 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         }
         return 2;
     }
+    if machine::TERMINAL.contains(&record.state.as_str()) {
+        let code = finish(&record, as_json, "");
+        if foreground {
+            disable_run_unit(run_id);
+            return 0;
+        }
+        return code;
+    }
     let cwd = PathBuf::from(&record.cwd);
     let goal = record.goal.clone();
     let settings = settings_for(&cwd);
@@ -52,7 +60,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
     }
     if let Some(v) = max_usd { run_config.max_usd = v; }
     let drift = machine::config_drift(&record, &run_config);
-    if !drift.weakened.is_empty() && !allow_weaker && !machine::TERMINAL.contains(&record.state.as_str()) {
+    if !drift.weakened.is_empty() && !allow_weaker {
         eprintln!("cordata-run: {run_id} was started with {} on and these settings turn it off. Fix the settings, or pass --allow-weaker-guards to continue anyway.", drift.weakened.join(", "));
         return 2;
     }
@@ -65,30 +73,15 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         Some(w) => w.split(',').map(str::trim).filter(|f| config::KNOWN_FAMILIES.contains(f)).map(str::to_owned).collect(),
         None => config::enabled_families(&settings),
     };
-    if !machine::TERMINAL.contains(&record.state.as_str()) && !has_native_worker(&families, &environ) {
+    if !has_native_worker(&families, &environ) {
         eprintln!("cordata-run: no worker is available to resume {run_id}");
         return NO_NATIVE_WORKER;
     }
-    let proxy = if machine::TERMINAL.contains(&record.state.as_str()) {
-        None
-    } else {
-        match config::egress(&settings, &environ) {
-            Ok(proxy) => proxy,
-            Err(reason) => {
-                eprintln!("cordata-run: {reason}");
-                return NO_EGRESS;
-            }
-        }
+    let route = match config::route(&settings) {
+        Ok(route) => route,
+        Err(e) => { eprintln!("cordata-run: {e}"); return 2; }
     };
-    if machine::TERMINAL.contains(&record.state.as_str()) {
-        let code = finish(&record, as_json, "");
-        if foreground {
-            disable_run_unit(run_id);
-            return 0;
-        }
-        return code;
-    }
-    // The lock is taken before anything is touched, so two resumes started together cannot both drive the run.
+    // The lock is taken before anything is touched or bound, so two resumes started together cannot both drive the run.
     let runner = match crate::idle::RunnerMarker::acquire(&home, run_id) {
         Ok(runner) => runner,
         Err(crate::idle::NotRunner::AlreadyRunning) => {
@@ -106,6 +99,13 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         eprintln!("cordata-run: {run_id} changed while this resume started; resume it again");
         return 1;
     }
+    let proxy = match config::egress(&settings, &environ) {
+        Ok(proxy) => proxy,
+        Err(reason) => {
+            eprintln!("cordata-run: {reason}");
+            return NO_EGRESS;
+        }
+    };
     let (specs, _) = config::live_specs(config::only_models(config::specs(&families), &settings), &environ);
     let checkpoints = Arc::new(GitCheckpoints::new(Store::new(&home)));
     let control_file = machine::artifacts_dir(&home, run_id).join("control.ndjson");
@@ -116,10 +116,6 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
     let workers_map = config::workers(&settings, &environ, proxy.as_ref().map(|p| p.egress.clone()));
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);
-    let route = match config::route(&settings) {
-        Ok(route) => route,
-        Err(e) => { eprintln!("cordata-run: {e}"); return 2; }
-    };
 
     let (record_tx, record_rx) = tokio::sync::oneshot::channel();
     let (interrupt_tx, interrupt_rx) = tokio::sync::oneshot::channel();

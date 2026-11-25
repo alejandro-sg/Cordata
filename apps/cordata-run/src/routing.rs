@@ -17,7 +17,7 @@ use harness_routing::{Candidate, EscalationConfig, Observation, RouteStep, Route
 
 /// A tier rank (0 fast, 1 standard, 2 strong) as a router strength (1-3).
 fn strength(tier: i64) -> u8 {
-    u8::try_from(tier.clamp(0, 254) + 1).unwrap_or(u8::MAX)
+    (tier.clamp(0, 254) + 1) as u8
 }
 
 /// `local` for a family Cordata runs itself, `cloud` for a coding CLI.
@@ -37,8 +37,15 @@ pub fn route(ceiling: Option<&str>, fallbacks: &[String]) -> Result<Option<Route
     let fallbacks = fallbacks
         .iter()
         .map(|rule| match rule.split_once('>') {
-            Some((from, to)) if ["local", "cloud"].contains(&from.trim()) && ["local", "cloud"].contains(&to.trim()) => Ok((from.trim().to_owned(), to.trim().to_owned())),
-            _ => Err(format!("orchestrator.routeFallbacks: {rule:?} is not \"local>cloud\" or \"cloud>local\"")),
+            Some((from, to)) => {
+                let (from, to) = (from.trim(), to.trim());
+                if ["local", "cloud"].contains(&from) && ["local", "cloud"].contains(&to) && from != to {
+                    Ok((from.to_owned(), to.to_owned()))
+                } else {
+                    Err(format!("orchestrator.routeFallbacks: {rule:?} is not \"local>cloud\" or \"cloud>local\""))
+                }
+            }
+            None => Err(format!("orchestrator.routeFallbacks: {rule:?} is not \"local>cloud\" or \"cloud>local\"")),
         })
         .collect::<Result<Vec<_>, _>>()?;
     let config = RouterConfig { ceilings: BTreeMap::from([(Stage::Execute, strength(tier))]), fallbacks, fail_open: false, escalation: EscalationConfig::default() };

@@ -59,7 +59,9 @@ fn bind_loopback() -> Result<(std::net::TcpListener, Option<std::net::TcpListene
         let port = v4.local_addr().map_err(|e| format!("egress proxy: {e}"))?.port();
         match std::net::TcpListener::bind(("::1", port)) {
             Ok(v6) => return Ok((v4, Some(v6))),
-            Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable => return Ok((v4, None)),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::AddrNotAvailable | std::io::ErrorKind::Unsupported) || e.raw_os_error() == Some(libc::EAFNOSUPPORT) => {
+                return Ok((v4, None));
+            }
             Err(e) => last = e.to_string(),
         }
     }

@@ -50,7 +50,7 @@ Cordata — AI Coding Assistant & Autonomous Orchestrator
   cordata resume RUN_ID            Continue a paused batch run
   cordata attach RUN_ID            Follow a detached run (cordata run --detach) until it stops
   cordata board RUN_ID [--upto N]  The run as a team: lanes, members, posts, waits, stalls (--json)
-  cordata remote init|start|status|destroy   A Cordata box on EC2: cost first, then your yes
+  cordata remote init|start|status|pull|destroy  A Cordata box on EC2: cost first, then your yes
   cordata learn [revert ID]        What the learning gate adopted; revert one byte for byte
   cordata evolve [TARGET] [OPTS]   Recursive self-improvement cycle across Iron Gates
   cordata floorplan [OPTIONS]      Architectural map & active-work visualizer (--html to open)

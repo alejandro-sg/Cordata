@@ -40,9 +40,13 @@ fn plain(word: &str) -> bool {
     remote_ssh::valid_word(word)
 }
 
+/// Valid run identifier: 1..=128 ASCII alphanumeric, `-`, or `_` bytes (safe for paths, git refs, and systemd units).
+pub fn valid_run_id(word: &str) -> bool {
+    (1..=128).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 fn run_id(word: &str) -> Result<String, String> {
-    let ok = (1..=128).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    if ok { Ok(word.to_owned()) } else { Err(format!("not a run id: {word:?}")) }
+    if valid_run_id(word) { Ok(word.to_owned()) } else { Err(format!("not a run id: {word:?}")) }
 }
 
 /// Check one command against the allowlist. Pure: nothing runs here.

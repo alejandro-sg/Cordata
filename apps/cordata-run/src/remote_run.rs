@@ -77,6 +77,9 @@ pub fn split(input: &[u8]) -> Result<(Header, &[u8]), String> {
 
 /// Box side of `receive-bundle RUN`: mirror, worktree, record, then `start` the run (its unit). Returns the commit.
 pub fn receive(home: &Path, store: &dyn harness_store::RunStore, run: &str, input: &[u8], start: &dyn Fn(&str) -> Result<(), String>) -> Result<String, String> {
+    if !crate::serve_ssh::valid_run_id(run) {
+        return Err(format!("not a valid run id: {run:?}"));
+    }
     let (header, bundle) = split(input)?;
     if store.load_run(run).is_ok() || worktree(home, run).exists() {
         return Err(format!("{run} exists on this box already"));
@@ -156,6 +159,9 @@ pub fn read_input(mut input: impl Read) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
+/// Default non-interactive SSH options shared by `cordata remote` and `cordata run --remote`.
+pub const DEFAULT_SSH_OPTS: [&str; 5] = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"];
+
 /// How the laptop reaches the box: `ssh` and its options, or a stand-in (the tests' local pipe).
 #[derive(Debug, Clone)]
 pub struct Ssh {
@@ -165,12 +171,12 @@ pub struct Ssh {
 
 impl Default for Ssh {
     fn default() -> Self {
-        Self { program: "ssh".into(), options: ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"].map(str::to_owned).to_vec() }
+        Self { program: "ssh".into(), options: DEFAULT_SSH_OPTS.map(str::to_owned).to_vec() }
     }
 }
 
 impl Ssh {
-    fn call(&self, host: &str, words: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    fn call(&self, host: &str, words: &[&str], stdin: Option<Vec<u8>>) -> Result<Vec<u8>, String> {
         if !remote_ssh::valid_host(host) {
             return Err(format!("not a host name: {host:?}"));
         }
@@ -184,14 +190,18 @@ impl Ssh {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("{}: {e}", self.program.display()))?;
-        if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            let bytes = bytes.to_vec();
+        let writer = if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
             // Written from its own thread, so a far side that answers before reading everything cannot stall us.
-            std::thread::spawn(move || {
+            Some(std::thread::spawn(move || {
                 let _ = pipe.write_all(&bytes);
-            });
-        }
+            }))
+        } else {
+            None
+        };
         let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        if let Some(handle) = writer {
+            let _ = handle.join();
+        }
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             return Err(err.lines().last().unwrap_or("the box refused").trim().to_owned());
@@ -214,10 +224,13 @@ pub fn send(ssh: &Ssh, host: &str, repo: &Path, goal: &str, run: &str) -> Result
     if bundle.bytes.len() > MAX_BUNDLE {
         return Err(format!("the bundle is {} MB; at most {} MB goes to a box", bundle.bytes.len() / (1024 * 1024), MAX_BUNDLE / (1024 * 1024)));
     }
-    let mut input = serde_json::to_vec(&Header { goal: goal.to_owned() }).expect("serializes");
+    let header = serde_json::to_vec(&Header { goal: goal.to_owned() }).expect("serializes");
+    let mut input = Vec::with_capacity(header.len() + 1 + bundle.bytes.len());
+    input.extend_from_slice(&header);
     input.push(b'\n');
     input.extend_from_slice(&bundle.bytes);
-    let out = ssh.call(host, &["receive-bundle", run], Some(&input))?;
+    drop(bundle.bytes);
+    let out = ssh.call(host, &["receive-bundle", run], Some(input))?;
     let commit = String::from_utf8_lossy(&out).trim().to_owned();
     Ok(Sent { run: run.to_owned(), commit, left_behind: bundle.left_behind })
 }

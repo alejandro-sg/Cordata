@@ -167,7 +167,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// a Cordata box on EC2: init (cost first, then your yes), start, status, destroy
+    /// a Cordata box on EC2: init (cost first, then your yes), start, status, pull, destroy
     Remote {
         #[command(subcommand)]
         command: cordata_run::remote::RemoteCommand,
@@ -363,8 +363,7 @@ async fn main() -> ExitCode {
 /// A run id names a directory under `~/.cordata/orchestrator`: letters, digits, `-` and `_` only, so it cannot
 /// point anywhere else.
 fn run_id_arg(id: &str) -> Result<String, String> {
-    let ok = !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if ok { Ok(id.to_owned()) } else { Err("a run id uses only letters, digits, '-' and '_'".into()) }
+    if cordata_run::serve_ssh::valid_run_id(id) { Ok(id.to_owned()) } else { Err("a run id uses only letters, digits, '-' and '_'".into()) }
 }
 
 #[cfg(test)]

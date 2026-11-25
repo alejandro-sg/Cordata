@@ -12,7 +12,6 @@
 use std::path::Path;
 
 use harness_orchestra::kernel::Kernel;
-use harness_orchestra::roster::Runnable;
 use harness_orchestra::types::Role;
 use harness_orchestra::worker::WorkerResult;
 use harness_review::goldfish::GoldfishContext;
@@ -74,23 +73,20 @@ impl CodingPipeline<'_> {
             kernel.record.warnings.push("review skipped: no reviewer from a model family other than the executors' is enabled and has quota".into());
             return;
         };
-        let fixer: Option<Runnable> = {
-            let ranked = kernel.rank("execute");
-            kernel.usable(ranked).into_iter().next()
-        };
         let scope: Vec<String> = plan.scope_union().into_iter().map(str::to_owned).collect();
         let criteria: Vec<String> = plan.acceptance_criteria.iter().map(|c| format!("{}: {}", c.id, c.description)).collect();
+        let wanted: Vec<&str> = scope.iter().map(String::as_str).collect();
+        let schema = findings_schema();
         let timeout = kernel.config.step_timeout_s;
         let mut rounds = ReviewLoop::new();
         loop {
             let (diff, _) = kernel.record.start_checkpoint.as_deref().map_or((String::new(), String::new()), |id| kernel.checkpoints.diff_since(Path::new(&kernel.project), id, None));
             let diff = redact::scrub(&diff.chars().take(audit::MAX_DIFF_FOR_MODEL).collect::<String>()).0;
-            let wanted: Vec<&str> = scope.iter().map(String::as_str).collect();
-            let context = GoldfishContext::build(Path::new(&kernel.project), &diff, &criteria, &wanted, &[]);
+            let prompt = GoldfishContext::build(Path::new(&kernel.project), &diff, &criteria, &wanted, &[]).prompt();
             let mut result = ReviewerResult::Failed { attempts: 2 };
             for _ in 0..2 {
                 let snap = kernel.checkpoints.take(Path::new(&kernel.project), &kernel.record.run_id, "review", "review");
-                let answer = kernel.one_shot(Role::Audit, &reviewer, &context.prompt(), Some(findings_schema()), Vec::new(), timeout, "review").await;
+                let answer = kernel.one_shot(Role::Audit, &reviewer, &prompt, Some(schema.clone()), Vec::new(), timeout, "review").await;
                 // A reviewer only reads: anything it wrote is undone.
                 if (!answer.files_changed.is_empty() || !answer.out_of_scope.is_empty())
                     && let (true, Some(id)) = (snap.ok, &snap.id)
@@ -109,16 +105,16 @@ impl CodingPipeline<'_> {
                     return;
                 }
                 LoopState::Continue { round, open } => {
-                    let blocking: Vec<Finding> = open.into_iter().filter(|f| matches!(f.severity, harness_review::Severity::Blocker | harness_review::Severity::Major)).collect();
-                    if blocking.is_empty() {
+                    if open.is_empty() {
                         continue;
                     }
-                    let Some(fixer) = &fixer else {
-                        kernel.record.warnings.push(format!("review round {round}: {} open finding(s) and no executor with quota to fix them", blocking.len()));
+                    let ranked = kernel.rank("execute");
+                    let Some(fixer) = kernel.usable(ranked).into_iter().next() else {
+                        kernel.record.warnings.push(format!("review round {round}: {} open finding(s) and no executor with quota to fix them", open.len()));
                         return;
                     };
                     let snap = kernel.checkpoints.take(Path::new(&kernel.project), &kernel.record.run_id, "review-fix", "review fix");
-                    let fixed = kernel.one_shot(Role::Harden, fixer, &fix_prompt(&plan.goal, &blocking, &scope), None, scope.clone(), timeout, "review-fix").await;
+                    let fixed = kernel.one_shot(Role::Harden, &fixer, &fix_prompt(&plan.goal, &open, &scope), None, scope.clone(), timeout, "review-fix").await;
                     if fixed.status != "completed" || !fixed.out_of_scope.is_empty() {
                         if let (true, Some(id)) = (snap.ok, &snap.id) {
                             kernel.checkpoints.restore(Path::new(&kernel.project), id, None, &kernel.record.run_id);
@@ -127,7 +123,7 @@ impl CodingPipeline<'_> {
                         return;
                     }
                     // The drafter's fix settles them; a reviewer that reports one as worse reopens it.
-                    for f in &blocking {
+                    for f in &open {
                         rounds.applied_fix(&f.scope);
                         rounds.settle(&f.scope, &f.issue_key);
                     }
