@@ -46,6 +46,10 @@ tree-sitter-go = "0.23"
 # Optional semantic layer of the repo map: static Model2Vec embeddings, loaded from a local folder only (no hub client).
 model2vec-rs = { version = "0.4", default-features = false, features = ["fancy-regex", "local-only"] }
 toml = "0.8"
+# The EC2 provisioner's AWS adapter (crates/remote-ec2, feature `aws`; harness RFC R1). Laptop only.
+aws-config = { version = "1.13", default-features = false, features = ["rt-tokio", "default-https-client", "behavior-version-latest", "sso"] }
+aws-credential-types = "1.3"
+aws-sdk-ec2 = { version = "1.283", default-features = false, features = ["rt-tokio", "default-https-client", "behavior-version-latest"] }
 serde_yaml = "0.9"
 # Checkpoint store keys: the shadow repository directory is the first 16 hex chars of the project path's SHA-1.
 sha1 = "0.10"

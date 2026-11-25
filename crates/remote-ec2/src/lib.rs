@@ -8,13 +8,15 @@
 //!   gp3, and `InstanceInitiatedShutdownBehavior=stop` (the box stops itself; it never needs an AWS credential).
 //! * Everything it manages carries the tag `cordata=harness`; [`iam::policy`] is the tag-fenced policy for the
 //!   provisioner principal (to check against the Service Authorization Reference before R1 ships).
-//! * [`Ec2Api`] is the seam: the AWS SDK adapter (credentials from the laptop Keychain or SSO, never the box) is not
-//!   built yet; the tests drive a fake.
+//! * [`Ec2Api`] is the seam: `sdk::Ec2Sdk` (feature `aws`) is the AWS SDK adapter, with credentials from the laptop
+//!   Keychain or SSO, never the box; the tests drive a fake.
 
 pub mod iam;
 pub mod launch;
 mod provisioner;
 pub mod wake;
+#[cfg(feature = "aws")]
+pub mod sdk;
 
 pub use provisioner::{BoxRecord, Ec2Provisioner, ProvisionError};
 
