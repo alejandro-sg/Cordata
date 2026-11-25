@@ -12,6 +12,7 @@
 //! * once nothing keeps it up for `idle_min` minutes, the box stops.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use harness_protocol::RunState;
 
@@ -22,6 +23,8 @@ pub const EXECUTING: [&str; 7] = ["research", "plan", "execute", "synthesize", "
 pub const IDLE_STATES: [&str; 3] = ["paused", "to_review", "awaiting_secrets"];
 /// Step states in which nothing is running.
 const QUIET_STEPS: [&str; 6] = ["completed", "skipped", "failed", "cancelled", "blocked", "pending"];
+/// Standing cost limit: a non-idle run with no runner record and no update for 4 h stops keeping the box up.
+pub const MAX_UNREPORTED_BUSY_S: f64 = 4.0 * 3600.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunView {
@@ -29,8 +32,10 @@ pub struct RunView {
     pub state: String,
     /// When a step began waiting on the person (unix seconds), if one does.
     pub parked_since: Option<f64>,
-    /// Is the run's runner process alive? `None`: no runner record (then the run counts as busy).
+    /// Is the run's runner process alive? `None`: no runner record (then the run counts as busy until [`MAX_UNREPORTED_BUSY_S`]).
     pub runner_alive: Option<bool>,
+    /// When the stored run record was last updated (unix seconds), if known.
+    pub updated_at: Option<f64>,
 }
 
 /// How long after its last input an attached client still keeps the box up.
@@ -68,6 +73,10 @@ pub fn decide(runs: &[RunView], attached: usize, last_busy: Option<f64>, now: f6
             // Crashed and not restarted: nothing is working; it resumes on the next wake.
             continue;
         }
+        if run.runner_alive.is_none() && run.updated_at.is_some_and(|u| now - u >= MAX_UNREPORTED_BUSY_S) {
+            // Stale run with no runner record and no recent update: bounded cost cap.
+            continue;
+        }
         match run.parked_since {
             None => return Idle::Busy(format!("{} is {}", run.run_id, run.state)),
             Some(since) if now - since < cfg.parked_min * 60.0 => return Idle::Busy(format!("{} is parked on a question for {:.0} min", run.run_id, (now - since) / 60.0)),
@@ -87,6 +96,32 @@ fn state_dir(home: &Path) -> PathBuf {
     home.join("remote")
 }
 
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn write_atomic_0600(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let parent = path.parent().ok_or_else(|| std::io::Error::other("missing parent directory"))?;
+    std::fs::create_dir_all(parent)?;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("marker");
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true).mode(0o600);
+    let res = (|| {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_data()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}
+
 /// An attached client, for as long as it lives: a marker file named by the attaching process's pid.
 pub struct AttachMarker(Option<PathBuf>);
 
@@ -94,7 +129,7 @@ impl AttachMarker {
     pub fn new(home: &Path) -> Self {
         let dir = state_dir(home).join("attached");
         let path = dir.join(std::process::id().to_string());
-        let made = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, b""));
+        let made = write_atomic_0600(&path, b"");
         Self(made.ok().map(|()| path))
     }
 
@@ -114,7 +149,8 @@ impl Drop for AttachMarker {
 
 /// The client did something: its marker's time moves to now.
 pub fn touch(path: &Path) {
-    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    if let Ok(file) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW).open(path) {
         let _ = file.set_modified(std::time::SystemTime::now());
     }
 }
@@ -142,36 +178,60 @@ fn alive_pid(pid: Option<i32>) -> bool {
     pid.is_some_and(|p| p > 0 && unsafe { libc::kill(p, 0) } == 0)
 }
 
-/// A run's runner, for as long as it runs: `<run folder>/runner.pid`. A crash leaves the file with a dead pid.
+/// A run's runner, for as long as it runs: `<run folder>/runner.pid`. Only [`Self::finish`] removes it once the run
+/// settles into a terminal or idle state; an abnormal exit or panic leaves the pid on disk so crash detection works.
 pub struct RunnerMarker(Option<PathBuf>);
 
 impl RunnerMarker {
     pub fn new(home: &Path, run_id: &str) -> Self {
         let dir = cordata_orchestrator::machine::artifacts_dir(home, run_id);
         let path = dir.join("runner.pid");
-        let made = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, std::process::id().to_string()));
+        let made = write_atomic_0600(&path, std::process::id().to_string().as_bytes());
         Self(made.ok().map(|()| path))
     }
-}
 
-impl Drop for RunnerMarker {
-    fn drop(&mut self) {
-        if let Some(path) = &self.0 {
+    /// Remove `runner.pid` only when the run settled into a terminal or idle state.
+    pub fn finish(&mut self, state: &str) {
+        if (RunState::is_terminal_str(state) || IDLE_STATES.contains(&state))
+            && let Some(path) = self.0.take()
+        {
             let _ = std::fs::remove_file(path);
         }
     }
 }
 
-/// Is `run_id`'s runner alive? `None` when it left no record (an older run, or one started elsewhere).
+/// Is `run_id`'s runner alive? `None` when it left no valid record (an older run, or one started elsewhere).
 pub fn runner_alive(home: &Path, run_id: &str) -> Option<bool> {
     let text = std::fs::read_to_string(cordata_orchestrator::machine::artifacts_dir(home, run_id).join("runner.pid")).ok()?;
-    Some(alive_pid(text.trim().parse().ok()))
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let pid: i32 = trimmed.parse().ok()?;
+    if pid <= 0 {
+        return Some(false);
+    }
+    if !alive_pid(Some(pid)) {
+        return Some(false);
+    }
+    #[cfg(target_os = "linux")]
+    if pid != std::process::id() as i32
+        && let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        && !comm.trim().starts_with("cordata")
+    {
+        return Some(false);
+    }
+    Some(true)
 }
 
 /// A run as the check sees it, from its stored record: its state and, when a step is parked on a question, when it
 /// began waiting (the step's last event, else the record's last update).
 pub fn run_view(record: &serde_json::Value) -> RunView {
-    let updated = record["updated"].as_f64();
+    let updated_at = record["updated_at"]
+        .as_f64()
+        .or_else(|| record["updated"].as_f64())
+        .or_else(|| record["created_at"].as_f64())
+        .or_else(|| record["created"].as_f64());
     let steps: Vec<&serde_json::Value> = record.pointer("/plan/steps").and_then(serde_json::Value::as_array).into_iter().flatten().collect();
     // Parked only when nothing else runs: a step that asked, beside siblings still working, parks nothing.
     let something_runs = steps.iter().any(|s| !QUIET_STEPS.contains(&s["status"].as_str().unwrap_or("unknown")));
@@ -179,9 +239,15 @@ pub fn run_view(record: &serde_json::Value) -> RunView {
         None
     } else {
         // The newest park: the run is idle only once its latest question has waited its grace.
-        steps.iter().filter(|s| s["status"] == "blocked").map(|s| s["last_event_at"].as_f64().or(updated).unwrap_or(f64::MAX)).reduce(f64::max)
+        steps.iter().filter(|s| s["status"] == "blocked").map(|s| s["last_event_at"].as_f64().or(updated_at).unwrap_or(0.0)).reduce(f64::max)
     };
-    RunView { run_id: record["run_id"].as_str().unwrap_or_default().to_owned(), state: record["state"].as_str().unwrap_or_default().to_owned(), parked_since, runner_alive: None }
+    RunView {
+        run_id: record["run_id"].as_str().unwrap_or_default().to_owned(),
+        state: record["state"].as_str().unwrap_or_default().to_owned(),
+        parked_since,
+        runner_alive: None,
+        updated_at,
+    }
 }
 
 /// `cordata-run idle-check [--idle-min N] [--parked-min N] [--decide-only]`: exit 0 when the box should stop.
@@ -207,8 +273,7 @@ pub fn idle_check_cmd(cfg: IdleConfig) -> i32 {
     let last_busy = fresh_since_boot(std::fs::read_to_string(&last_file).ok().and_then(|t| t.trim().parse::<f64>().ok()), boot_time());
     let decision = decide(&runs, attached_active(&home, ATTACH_ACTIVE_S), last_busy, now, cfg);
     let record = |at: f64| {
-        let _ = std::fs::create_dir_all(state_dir(&home));
-        let _ = std::fs::write(&last_file, format!("{at}\n"));
+        let _ = write_atomic_0600(&last_file, format!("{at}\n").as_bytes());
     };
     match &decision {
         Idle::Busy(why) => {

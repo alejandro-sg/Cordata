@@ -34,6 +34,8 @@ cordata-run idle-check --decide-only  # exit 0 when nothing kept the box up for 
 cordata-run install-box --system-dir … --user-dir …   # first boot: the run, target and idle units
 ```
 
+`idle-check` caps every box-keeping condition: a run's `runner.pid` is cleared only when it settles cleanly (leaving crashed runners visible), runs with no runner record expire after 4 h without updates, `attach --json` clients age out 30 min after their last control command, and `cordata-run@.service` caps each invocation at 4 h (`RuntimeMaxSec=14400`) and exits 0 once settled or parked so only unexpected crashes restart.
+
 `--allow-direct` is needed unless an Agent Vault proxy is configured (`vault.enabled`, see
 [`settings.md`](settings.md)). Cordata does not ship that proxy; without it the coding CLIs reach the network directly,
 still inside the Seatbelt sandbox described in [`THREAT_MODEL.md`](../THREAT_MODEL.md). `CORDATA_VAULT_DIRECT=1` is the

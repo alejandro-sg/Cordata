@@ -305,7 +305,7 @@ async fn main() -> ExitCode {
                     });
                 }
             }
-            cli::resume(&run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json).await
+            cli::resume(&run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json, foreground).await
         }
         Command::ServeSsh { command } => cordata_run::serve_ssh::serve_ssh_cmd(command.as_deref()),
         Command::IdleCheck { idle_min, parked_min, decide_only: _ } => cordata_run::idle::idle_check_cmd(cordata_run::idle::IdleConfig { idle_min: f64::from(idle_min), parked_min: f64::from(parked_min) }),

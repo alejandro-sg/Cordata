@@ -1,13 +1,13 @@
 //! R4 gate: the idle decision as a pure function of run states, attached clients and time. An executing run always
 //! keeps the box up; a parked run does for 30 minutes; then 15 idle minutes stop it.
 
-use cordata_run::idle::{EXECUTING, Idle, IdleConfig, RunView, decide, fresh_since_boot, run_view};
+use cordata_run::idle::{EXECUTING, Idle, IdleConfig, MAX_UNREPORTED_BUSY_S, RunView, decide, fresh_since_boot, run_view};
 
 const NOW: f64 = 1_700_010_000.0;
 const MIN: f64 = 60.0;
 
 fn run(state: &str, parked_since: Option<f64>) -> RunView {
-    RunView { run_id: format!("r-{state}"), state: state.into(), parked_since, runner_alive: None }
+    RunView { run_id: format!("r-{state}"), state: state.into(), parked_since, runner_alive: None, updated_at: None }
 }
 
 fn cfg() -> IdleConfig {
@@ -48,7 +48,11 @@ fn a_run_record_gives_its_state_and_when_it_parked() {
         {"step_id": "s2", "status": "blocked", "last_event_at": 3.0},
         {"step_id": "s3", "status": "blocked"}
     ]}});
-    assert_eq!(run_view(&record), RunView { run_id: "r-1".into(), state: "execute".into(), parked_since: Some(5.0), runner_alive: None }, "the newest park counts");
+    assert_eq!(
+        run_view(&record),
+        RunView { run_id: "r-1".into(), state: "execute".into(), parked_since: Some(5.0), runner_alive: None, updated_at: Some(5.0) },
+        "the newest park counts"
+    );
     // A step that asked, beside a sibling still working: nothing is parked.
     let sibling = serde_json::json!({"run_id": "r-3", "state": "execute", "plan": {"steps": [
         {"step_id": "s1", "status": "blocked", "last_event_at": 1.0}, {"step_id": "s2", "status": "running"}
@@ -82,7 +86,8 @@ fn unknown_states_keep_the_box_up_and_old_times_are_forgotten() {
     assert_eq!(fresh_since_boot(Some(100.0), None), Some(100.0));
 }
 
-/// Cost rule: a run whose runner crashed is idle (it resumes on the next wake); a run with no runner record stays busy.
+/// Cost rule: a run whose runner crashed is idle (it resumes on the next wake); a run with no runner record stays busy
+/// until `MAX_UNREPORTED_BUSY_S`. Dropping `RunnerMarker` without `finish` keeps `runner.pid` so crashes stay visible.
 #[test]
 fn a_crashed_runner_does_not_keep_the_box_up() {
     let crashed = RunView { runner_alive: Some(false), ..run("execute", None) };
@@ -91,17 +96,33 @@ fn a_crashed_runner_does_not_keep_the_box_up() {
     assert!(matches!(decide(&[alive], 0, Some(NOW - 15.0 * MIN), NOW, cfg()), Idle::Busy(_)));
     assert!(matches!(decide(&[run("execute", None)], 0, Some(NOW - 15.0 * MIN), NOW, cfg()), Idle::Busy(_)), "no record: fail closed");
 
+    let stale = RunView { updated_at: Some(NOW - MAX_UNREPORTED_BUSY_S), ..run("execute", None) };
+    assert_eq!(decide(&[stale], 0, Some(NOW - 15.0 * MIN), NOW, cfg()), Idle::Stop, "stale run without runner record stops billing");
+
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-1"), None);
     {
-        let _runner = cordata_run::idle::RunnerMarker::new(dir.path(), "r-1");
+        let mut runner = cordata_run::idle::RunnerMarker::new(dir.path(), "r-1");
         assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-1"), Some(true));
+        runner.finish("execute");
+        assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-1"), Some(true), "non-settled finish must not drop marker");
+        runner.finish("done");
     }
-    assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-1"), None, "a clean exit removes the record");
+    assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-1"), None, "a settled finish removes the record");
+
+    {
+        let _crashed = cordata_run::idle::RunnerMarker::new(dir.path(), "r-panic");
+    }
+    assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-panic"), Some(true), "dropping without finish preserves runner.pid");
+
     let run_dir = dir.path().join("orchestrator/r-2");
     std::fs::create_dir_all(&run_dir).unwrap();
-    std::fs::write(run_dir.join("runner.pid"), "999999").unwrap();
+    std::fs::write(run_dir.join("runner.pid"), i32::MAX.to_string()).unwrap();
     assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-2"), Some(false), "a crash leaves a dead pid");
+    for invalid in ["0", "-1"] {
+        std::fs::write(run_dir.join("runner.pid"), invalid).unwrap();
+        assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-2"), Some(false), "non-positive pid {invalid} is not alive");
+    }
 }
 
 /// Cost rule: an attached client keeps the box up only while it was active recently.

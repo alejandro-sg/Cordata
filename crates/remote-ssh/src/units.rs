@@ -4,9 +4,11 @@
 /// `~/.config/systemd/user/cordata-run@.service`.
 pub fn run_unit(cordata_run: &str) -> String {
     format!(
-        "[Unit]\nDescription=Cordata run %i\nPartOf=cordata-remote.target\n\n[Service]\nType=notify\nNotifyAccess=main\n\
-         ExecStart={cordata_run} resume %i --foreground\nRestart=on-failure\nRestartSec=10\nWatchdogSec=60\n\
-         TimeoutStopSec=120\nStandardOutput=journal\n\n[Install]\nWantedBy=cordata-remote.target\n"
+        "[Unit]\nDescription=Cordata run %i\nPartOf=cordata-remote.target\nStartLimitIntervalSec=300\nStartLimitBurst=5\n\n\
+         [Service]\nType=notify\nNotifyAccess=main\n\
+         ExecStart={cordata_run} resume %i --foreground\nRestart=on-failure\nRestartSec=10\nRestartPreventExitStatus=78\n\
+         WatchdogSec=60\nRuntimeMaxSec=14400\nTimeoutStopSec=120\nStandardOutput=journal\n\n\
+         [Install]\nWantedBy=cordata-remote.target\n"
     )
 }
 

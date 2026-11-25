@@ -69,11 +69,16 @@ pub struct StartedRun {
     checkpoints: Arc<GitCheckpoints>,
     home: PathBuf,
     started: std::time::Instant,
+    runner: crate::idle::RunnerMarker,
 }
 
 impl StartedRun {
     /// Drives the run's event stream to completion, recording `events.ndjson` and printing terminal output.
-    pub async fn finish_stream(mut self, as_json: bool, write_receipt: bool) -> i32 {
+    pub async fn finish_stream(self, as_json: bool, write_receipt: bool) -> i32 {
+        self.finish_stream_state(as_json, write_receipt).await.0
+    }
+
+    pub(crate) async fn finish_stream_state(mut self, as_json: bool, write_receipt: bool) -> (i32, Option<String>) {
         let mut last_usage = String::new();
         let mut ctrl_c = std::pin::pin!(tokio::signal::ctrl_c());
         let mut interrupted = false;
@@ -94,13 +99,15 @@ impl StartedRun {
                 }
             }
         }
-        let Ok(record) = self.record_rx.await else { return 1 };
+        let Ok(record) = self.record_rx.await else { return (1, None) };
+        self.runner.finish(&record.state);
         let summary = if write_receipt {
             crate::receipt::write(&self.home, &crate::receipt::build(&record, &self.ledger, self.checkpoints.as_ref(), self.started.elapsed()))
         } else {
             String::new()
         };
-        finish(&record, as_json, &summary)
+        let code = finish(&record, as_json, &summary);
+        (code, Some(record.state))
     }
 }
 
@@ -239,8 +246,8 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
     let checkpoints = Arc::new(GitCheckpoints::new(Store::new(&home)));
     let run_id = args.run_id.clone().unwrap_or_else(|| format!("run-{}", machine::short_id()));
     let events_file = events_path(&home, &run_id);
-    // While this process runs the run, a box's idle rule can tell it from a crashed one (R4).
-    let _runner = crate::idle::RunnerMarker::new(&home, &run_id);
+    // Kept on StartedRun across finish_stream so runner.pid stays alive for the whole run (R4).
+    let runner = crate::idle::RunnerMarker::new(&home, &run_id);
     let control_file = machine::artifacts_dir(&home, &run_id).join("control.ndjson");
     let config = run_args_to_config(&args, config::run_config(&settings));
     let workers = config::workers(&settings, &environ);
@@ -283,7 +290,7 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
         let _ = record_tx.send(machine.record.clone());
     });
 
-    Ok(StartedRun { run_id, handle, events_file, record_rx, interrupt_tx: Some(interrupt_tx), ledger, checkpoints, home, started })
+    Ok(StartedRun { run_id, handle, events_file, record_rx, interrupt_tx: Some(interrupt_tx), ledger, checkpoints, home, started, runner })
 }
 
 pub async fn run(args: RunArgs) -> i32 {

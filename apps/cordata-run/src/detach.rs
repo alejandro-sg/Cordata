@@ -30,7 +30,7 @@ pub fn reexec_args(args: &[String], minted_id: Option<&str>) -> Vec<String> {
 
 /// States where the run has stopped and is waiting on a person or is over.
 fn stopped(state: &str) -> bool {
-    TERMINAL.contains(&state) || matches!(state, "paused" | "to_review" | "usage_low")
+    TERMINAL.contains(&state) || matches!(state, "paused" | "to_review" | "usage_low" | "awaiting_secrets")
 }
 
 /// The notification for a run that stopped in `state`: (title, body). Only the run id and state are shown; the goal and
@@ -155,10 +155,6 @@ pub async fn attach_json(run_id: &str) -> i32 {
                 Ok(0) | Err(_) => break,
                 Ok(_) if buf.len() > ATTACH_MAX_LINE => break,
                 Ok(_) => {
-                    // The person is here: an active client keeps the box up (R4 idle rule).
-                    if let Some(mark) = &mark {
-                        crate::idle::touch(mark);
-                    }
                     if lines_tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
                         break;
                     }
@@ -186,6 +182,10 @@ pub async fn attach_json(run_id: &str) -> i32 {
             }
             match decode_ndjson_line::<ControlCommand>(trimmed) {
                 Ok(cmd) => {
+                    // Only genuine post-handshake control commands mark the attached client as active (R4).
+                    if let Some(mark) = &mark {
+                        crate::idle::touch(mark);
+                    }
                     let _ = crate::controls::send_command(&art_for_stdin, cmd);
                 }
                 Err(e) => eprintln!("cordata-run attach: invalid control command: {e}"),
@@ -291,6 +291,6 @@ mod tests {
     fn running_states_are_not_stops() {
         assert!(!stopped("execute"));
         assert!(!stopped("plan"));
-        assert!(stopped("done") && stopped("paused") && stopped("cancelled"));
+        assert!(stopped("done") && stopped("paused") && stopped("cancelled") && stopped("awaiting_secrets"));
     }
 }

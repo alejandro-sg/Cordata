@@ -4,7 +4,7 @@
 use super::*;
 
 #[allow(clippy::too_many_arguments)]
-pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, max_usd: Option<f64>, allow_weaker: bool, direction: Option<String>, redo_step: Option<String>, as_json: bool) -> i32 {
+pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, max_usd: Option<f64>, allow_weaker: bool, direction: Option<String>, redo_step: Option<String>, as_json: bool, foreground: bool) -> i32 {
     let started = std::time::Instant::now();
     let mut environ: HashMap<String, String> = harness_security::env::vars();
     if allow_direct {
@@ -71,7 +71,16 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         return NO_EGRESS;
     }
     if machine::TERMINAL.contains(&record.state.as_str()) {
-        return finish(&record, as_json, "");
+        let code = finish(&record, as_json, "");
+        if foreground {
+            disable_run_unit(run_id);
+            return 0;
+        }
+        return code;
+    }
+    if crate::idle::runner_alive(&home, run_id) == Some(true) {
+        eprintln!("cordata-run: {run_id} already has a running process");
+        return 1;
     }
     let (specs, _) = config::live_specs(config::only_models(config::specs(&families), &settings), &environ);
     let checkpoints = Arc::new(GitCheckpoints::new(Store::new(&home)));
@@ -80,7 +89,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         let _ = std::fs::write(&control_file, "");
     }
     let events_file = events_path(&home, run_id);
-    let _runner = crate::idle::RunnerMarker::new(&home, run_id);
+    let runner = crate::idle::RunnerMarker::new(&home, run_id);
     let workers_map = config::workers(&settings, &environ);
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);
@@ -120,7 +129,30 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         let _ = record_tx.send(machine.record.clone());
     });
 
-    StartedRun { run_id: run_id.to_owned(), handle, events_file, record_rx, interrupt_tx: Some(interrupt_tx), ledger, checkpoints, home, started }
-        .finish_stream(as_json, true)
-        .await
+    let (code, settled) = StartedRun { run_id: run_id.to_owned(), handle, events_file, record_rx, interrupt_tx: Some(interrupt_tx), ledger, checkpoints, home, started, runner }
+        .finish_stream_state(as_json, true)
+        .await;
+    if foreground && let Some(state) = settled.as_deref() {
+        if machine::TERMINAL.contains(&state) {
+            disable_run_unit(run_id);
+        }
+        // Under systemd `Restart=on-failure`, exit 0 when the run cleanly settled or parked so only crashes restart.
+        if machine::TERMINAL.contains(&state) || crate::idle::IDLE_STATES.contains(&state) {
+            return 0;
+        }
+    }
+    code
+}
+
+fn disable_run_unit(run_id: &str) {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("NOTIFY_SOCKET").is_some() {
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "disable", &format!("cordata-run@{run_id}.service")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    let _ = run_id;
 }
