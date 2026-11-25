@@ -58,7 +58,7 @@ you look, and ⌘J (Go → Thread That Needs You) goes to the next one waiting o
 notification says when a thread finishes or needs you while the window is in the back (Settings → General).
 
 ### The field (⌘0)
-<!-- covers: crates/cordata-view/src/field.rs, crates/cordata-view/src/runs.rs, apps/cordata-app/src/workspace/field.rs @ cbd4092 -->
+<!-- covers: crates/cordata-view/src/field.rs, crates/cordata-view/src/runs.rs, apps/cordata-app/src/workspace/field.rs @ 03e3789 -->
 
 The canvas opens on the **field**: the project's open threads as nodes, this project's newest orchestrated runs beside
 them, a goal bar on top (the composer), an attention rail on the right and a tape of the newest run along the bottom.
@@ -149,7 +149,7 @@ older client is refused. A prompt sent this way still asks before any edit or co
 and the chat sandbox cannot reach the socket. `CORDATA_APP_CONTROL=off` keeps the window from listening.
 
 ## Crates (`apps/cordata-app`, `apps/cordata-theme`, `crates/cordata-view`)
-<!-- covers: apps/cordata-app/src, apps/cordata-theme, crates/cordata-view/src @ cbd4092 -->
+<!-- covers: apps/cordata-app/src, apps/cordata-theme, crates/cordata-view/src @ 03e3789 -->
 
 - `cordata-view`: the state the terminal and the app share: the reducer (`App::on_event`), slash commands, input, menus,
   the settings schema and editor, run board, the field, run feed and menu bar models, the Board overlay effect (M8c), and the secret masking (`redact.rs`, re-exporting `harness_security::redact`, tested against
