@@ -15,7 +15,6 @@ harness-checkpoints = { path = "../harness-checkpoints" }
 harness-protocol = { path = "../harness-protocol" }
 isolation-cow = { path = "../isolation-cow" }
 sandbox-seatbelt = { path = "../sandbox-seatbelt" }
-cordata-guard = { path = "../cordata-guard" }
 peer-bus = { path = "../peer-bus" }
 worker-cli = { path = "../worker-cli" }
 harness-repomap = { path = "../harness-repomap", version = "0.5.0", features = ["embed"] }

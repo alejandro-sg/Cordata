@@ -12,7 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
-cordata-guard = { path = "../../crates/cordata-guard" }
 harness-security = { path = "../../crates/harness-security" }
 harness-repomap = { path = "../../crates/harness-repomap" }
 serde.workspace = true

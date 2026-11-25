@@ -157,9 +157,12 @@ pub const SCHEMA: &[Entry] = &[
         applies: Applies::NextSession,
         help: "ask = every call no rule decides asks you; auto = calls auto mode can show are safe run without asking, the rest ask (user file only)",
     },
-    // Mirror of backend/settings_store.py's SCHEMA. Both front doors reject an
-    // unknown key with a warning, so a key added on one side and not the other
-    // shows up as a spurious warning in whichever door is behind.
+    Entry {
+        key: "chat.ollamaNumCtx",
+        kind: Kind::Float(1024.0, 1048576.0),
+        applies: Applies::NextSession,
+        help: "context window (num_ctx) sent to local Ollama models (default 65536)",
+    },
     Entry {
         key: "vault.enabled",
         kind: Kind::Bool,

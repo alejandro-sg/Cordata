@@ -1,7 +1,8 @@
 # Threat Model
 
 What Cordata defends against, where the boundaries are, and what it does not cover. Cordata is one developer's tool
-that runs on a Mac, with no server: the only network traffic is to the model providers and the coding CLIs you configure.
+that runs locally on your Mac (with optional self-stopping EC2 remote mode over Tailscale SSH): the only network
+traffic is to the model providers and the coding CLIs you configure.
 
 ## What is trusted
 
@@ -23,7 +24,7 @@ network, which asks on its own. A pending approval that is never answered is den
 not know (an MCP tool) is checked on every field that names a file or holds a command, and then always asks; the auto
 judge and "always allow" never answer for it. A call whose input is not an object is refused when it would write or run.
 
-**Every call, in order** (`crates/harness/src/native/engine.rs`, `run_call`):
+**Every call, in order** (`crates/harness-core/src/engine.rs`, `run_call`):
 
 1. **Kill switch.** While `$CORDATA_HOME/HALT` (`~/.cordata/HALT` by default) exists, every call is refused, and every
    orchestrated run parks at its next safe point (between phases; a phase already running finishes). Every sandbox
@@ -80,7 +81,7 @@ in the parent's environment never reaches a child. The profile:
   read-only, so `core.fsmonitor`, `core.hooksPath` and filter drivers cannot be set from a command. Commits still work;
   `git init`, `git remote add` and `git config` inside the sandbox do not;
 - denies reading or writing `.env` files, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.netrc`, `~/.config/gh`, `~/.docker/config.json`,
-  `~/.kube/config`, `~/.cordata` (offloaded output excepted) and the other credential files listed in `sandbox.rs`.
+  `~/.kube/config`, `~/.cordata` (offloaded output excepted) and the other credential files listed in `crates/sandbox-seatbelt/src/chat.rs`.
 
 Fail closed: when `sandbox-exec` cannot be applied, commands do not run. Tool output over 6,000 characters is written
 to `~/.cordata/offloaded/` and replaced by a summary.

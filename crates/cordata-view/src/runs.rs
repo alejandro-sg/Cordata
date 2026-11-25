@@ -10,7 +10,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use harness_protocol::{ControlCommand, ControlLine, Decision};
+use harness_protocol::{ControlCommand, ControlLine};
 use serde_json::Value;
 
 /// Worker families `cordata-run` can drive (`--workers`).
@@ -296,24 +296,6 @@ pub fn request_hold(home: &Path, run_id: &str, by: &str) -> std::io::Result<()> 
         std::fs::create_dir_all(dir)?;
     }
     append_line(&path, ControlCommand::Pause { now: false, restore: false, by: by.to_owned() })
-}
-
-/// Grant or deny permission to a blocked step (G3).
-///
-/// The line is a typed `harness_protocol::ControlCommand::Permission`, so it can no longer be misspelled (B1). The runner
-/// still does not act on a permission, so the window does not call this; it comes back with the run kernel's permission
-/// path. Do not call it before then: the runner's safe points treat every request but `pause` as a cancel, so a
-/// permission line would end the run.
-pub fn request_permission(home: &Path, run_id: &str, step_id: &str, allow: bool) -> std::io::Result<()> {
-    if run_id.is_empty() || !run_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a run id"));
-    }
-    let path = control_file(home, run_id);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let decision = if allow { Decision::Allow } else { Decision::Deny };
-    append_line(&path, ControlCommand::Permission { step: step_id.to_owned(), decision, by: "window".into() })
 }
 
 /// One `harness_protocol::ControlLine` appended to a control file (owner-only).

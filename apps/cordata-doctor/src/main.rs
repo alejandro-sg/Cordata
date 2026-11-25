@@ -25,7 +25,7 @@ struct Args {
 }
 
 fn main() -> ExitCode {
-    cordata_guard::home::enforce();
+    harness_security::env::enforce();
     let args = Args::parse();
     let cwd = args.cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     if args.docs {

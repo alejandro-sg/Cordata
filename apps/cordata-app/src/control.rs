@@ -32,9 +32,7 @@ pub fn enabled() -> bool {
     std::env::var_os("CORDATA_APP_CONTROL").is_none_or(|v| v != "off")
 }
 
-/// The peer's user is this process's user. A socket file's mode is advisory on macOS; the credentials are not.
-/// `getpeereid` is macOS's: elsewhere no peer is trusted until the Linux `SO_PEERCRED` path lands (B13; harness RFC
-/// R0a), so the window builds there and refuses every caller.
+/// The peer's user is this process's user. A socket file's mode is advisory; kernel peer credentials are not.
 #[cfg(target_os = "macos")]
 fn same_user(stream: &UnixStream) -> bool {
     use std::os::fd::AsRawFd;
@@ -45,7 +43,26 @@ fn same_user(stream: &UnixStream) -> bool {
     ok && uid == unsafe { libc::getuid() }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn same_user(stream: &UnixStream) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: getsockopt(SO_PEERCRED) writes a `libc::ucred` into `cred` of size `len`.
+    let ok = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast::<libc::c_void>(),
+            &raw mut len,
+        )
+    } == 0;
+    // SAFETY: getuid has no preconditions.
+    ok && cred.uid == unsafe { libc::getuid() }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn same_user(_stream: &UnixStream) -> bool {
     false
 }
