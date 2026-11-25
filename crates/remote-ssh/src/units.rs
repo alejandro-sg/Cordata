@@ -7,7 +7,7 @@
 pub fn run_unit(cordata_run: &str) -> String {
     format!(
         "[Unit]\nDescription=Cordata run %i\nPartOf=cordata-remote.target\nStartLimitIntervalSec=300\nStartLimitBurst=5\n\n\
-         [Service]\nType=notify\nNotifyAccess=main\n\
+         [Service]\nType=notify\nNotifyAccess=main\nEnvironment=CORDATA_REMOTE_BOX=1\n\
          ExecStart={cordata_run} resume %i --foreground\nRestart=on-failure\nRestartSec=10\nRestartPreventExitStatus=78\n\
          WatchdogSec=60\nTimeoutStopSec=120\nStandardOutput=journal\n\n\
          [Install]\nWantedBy=cordata-remote.target\n"

@@ -56,7 +56,10 @@ impl HooksRegistry {
             }
         }
 
-        if let Some(home) = crate::policy::cordata_home() {
+        // H-16: unconfined user hooks (~/.cordata/hooks.json) never run on a remote box.
+        if std::env::var_os("CORDATA_REMOTE_BOX").is_none()
+            && let Some(home) = crate::policy::cordata_home()
+        {
             let user_hooks = home.join("hooks.json");
             if user_hooks.is_file()
                 && let Ok(content) = std::fs::read_to_string(&user_hooks)

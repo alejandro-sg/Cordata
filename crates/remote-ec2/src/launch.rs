@@ -23,7 +23,14 @@ pub fn quoted(value: &str) -> String {
 }
 
 pub fn script(spec: &BoxSpec, tailscale_key: &str) -> String {
-    let users: String = USERS.iter().map(|u| format!("id -u {u} >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin/nologin {u}\n")).collect();
+    let users: String = USERS
+        .iter()
+        .map(|u| {
+            // `cordata` uses the allowlist login shell (`serve-ssh`, R-08); worker/proxy users have no login shell.
+            let shell = if *u == "cordata" { "/usr/local/bin/cordata-run" } else { "/usr/sbin/nologin" };
+            format!("id -u {u} >/dev/null 2>&1 || useradd --system --create-home --shell {shell} {u}\n")
+        })
+        .collect();
     format!(
         "#!/bin/sh\n# Cordata box: first boot (harness RFC R1). No long-lived secret is in this file.\nset -eu\n\
          # Any failure powers the box off: an EC2 stop, so a half-built box bills only its disk.\n\
@@ -42,14 +49,14 @@ pub fn script(spec: &BoxSpec, tailscale_key: &str) -> String {
          # every run that has not ended comes back at boot\n\
          systemctl --user -M cordata@ daemon-reload\n\
          systemctl --user -M cordata@ enable cordata-remote.target\n\n\
-         # 4. tailscale, with a one-time, pre-authorised, tagged key\n\
+         # 4. tailscale, with a one-time, pre-authorised, tagged key and Tailscale SSH enabled (R-08)\n\
          curl -fsSL https://tailscale.com/install.sh | sh\n\
-         tailscale up --auth-key={key} --hostname={host} --advertise-tags=tag:cordata\n\n\
+         tailscale up --ssh --auth-key={key} --hostname={host} --advertise-tags=tag:cordata\n\n\
          # 5. claude from Anthropic's signed apt repository (the person logs it in on the box)\n\
          install -d -m 0755 /etc/apt/keyrings\n\
          curl -fsSL {apt_key} -o /etc/apt/keyrings/claude-code.asc\n\
          echo \"deb [signed-by=/etc/apt/keyrings/claude-code.asc] {apt_repo} stable main\" > /etc/apt/sources.list.d/claude-code.list\n\
-         apt-get update && apt-get install -y bubblewrap claude-code\n\n\
+         apt-get update && apt-get install -y bubblewrap nftables claude-code\n\n\
          # Built: keep running.\n\
          trap - EXIT\n",
         key = quoted(tailscale_key),

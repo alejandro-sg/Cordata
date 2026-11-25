@@ -225,6 +225,19 @@ pub fn scrubbed_env() -> BTreeMap<String, String> {
         .collect()
 }
 
+/// systemd's per-unit credentials (`LoadCredential=`, `systemd-creds`): never visible inside a worker.
+pub const CREDENTIALS_DIR: &str = "/run/credentials";
+
+/// [`BwrapSpec::from_confinement`]'s hidden folders: a tmpfs needs an existing mount point under the read-only root, so
+/// the credentials directory is hidden only where it exists.
+fn default_hidden() -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from(CORDATA_STATE_DIR)];
+    if std::path::Path::new(CREDENTIALS_DIR).is_dir() {
+        dirs.push(PathBuf::from(CREDENTIALS_DIR));
+    }
+    dirs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,17 +264,4 @@ mod tests {
         assert!(argv.contains(&"--unshare-net".to_owned()));
         assert!(argv.contains(&"--clearenv".to_owned()));
     }
-}
-
-/// systemd's per-unit credentials (`LoadCredential=`, `systemd-creds`): never visible inside a worker.
-pub const CREDENTIALS_DIR: &str = "/run/credentials";
-
-/// [`BwrapSpec::from_confinement`]'s hidden folders: a tmpfs needs an existing mount point under the read-only root, so
-/// the credentials directory is hidden only where it exists.
-fn default_hidden() -> Vec<PathBuf> {
-    let mut dirs = vec![PathBuf::from(CORDATA_STATE_DIR)];
-    if std::path::Path::new(CREDENTIALS_DIR).is_dir() {
-        dirs.push(PathBuf::from(CREDENTIALS_DIR));
-    }
-    dirs
 }

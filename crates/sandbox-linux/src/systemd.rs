@@ -24,7 +24,7 @@ pub struct CgroupLimits {
 impl Default for CgroupLimits {
     fn default() -> Self {
         Self {
-            memory_max: "2G".to_owned(),
+            memory_max: "1.5G".to_owned(),
             memory_swap_max: "0".to_owned(),
             tasks_max: 512,
             cpu_quota: Some("200%".to_owned()),
@@ -171,7 +171,7 @@ mod tests {
 
         let unit = render_unit(&native_worker_unit("/usr/local/bin/cordata-run worker")).unwrap();
         assert!(unit.contains("User=cordata-w\n"));
-        assert!(unit.contains("MemoryMax=2G\n"));
+        assert!(unit.contains("MemoryMax=1.5G\n"));
         assert!(unit.contains("MemorySwapMax=0\n"));
         assert!(unit.contains("TasksMax=512\n"));
         assert!(unit.contains("OOMPolicy=kill\n"));
