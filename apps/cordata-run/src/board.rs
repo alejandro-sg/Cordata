@@ -2,25 +2,42 @@
 //! `harness-ui-model` from the run's plan and its `events.ndjson`. Nothing here decides a state.
 //!
 //! Fail closed: an event line that does not parse, or a post of an unknown kind, is an error, not a skipped line.
-//! The runner's process is not reported yet, so a running step shows as unknown rather than moving.
+//! For live local runs (without `--upto`), [`crate::idle::runner_alive`] reports whether `<run>/runner.pid` is alive so
+//! running steps show as moving rather than unknown; missing records stay unknown and remote runs never inspect local PIDs.
 
-use cordata_quota::Ledger;
+use std::path::PathBuf;
+
 use cordata_orchestrator::machine;
-use harness_protocol::RunEvent;
+use cordata_quota::Ledger;
+use harness_protocol::{Place, RunEvent};
 use harness_ui_model::board::{Board, PlanStep, Shown};
 use harness_ui_model::replay::replay;
 use serde_json::Value;
 
-/// The plan's steps from the run record, the stall threshold, and the event log, read without judgement.
-fn load(run_id: &str) -> Result<(Vec<PlanStep>, f64, Vec<RunEvent>), String> {
+struct LoadedBoard {
+    plan: Vec<PlanStep>,
+    quiet: f64,
+    events: Vec<RunEvent>,
+    home: PathBuf,
+    is_remote: bool,
+}
+
+/// The plan's steps from the run record, the stall threshold, the event log, home, and whether the run is remote.
+fn load(run_id: &str) -> Result<LoadedBoard, String> {
     let ledger = Ledger::open_default(Vec::new()).map_err(|_| "cannot open the ledger".to_owned())?;
     let record = machine::load(ledger.store(), run_id).ok_or_else(|| format!("no run {run_id}"))?;
     let record = record.to_json();
+    let is_remote = record.get("place").is_some_and(|v| {
+        matches!(serde_json::from_value::<Place>(v.clone()), Ok(Place::Remote { .. }))
+            || v.as_str() == Some("remote")
+            || v.get("place").and_then(Value::as_str) == Some("remote")
+    });
     let steps = record.pointer("/plan/steps").cloned().unwrap_or(Value::Array(Vec::new()));
     let plan: Vec<PlanStep> = serde_json::from_value(steps).map_err(|e| format!("the run's plan does not read: {e}"))?;
     let quiet = record.pointer("/config/quiet_after_s").and_then(Value::as_f64).unwrap_or(600.0);
     let environ = harness_security::env::vars();
-    let path = crate::display::events_path(&crate::cli::cordata_home(&environ), run_id);
+    let home = crate::cli::cordata_home(&environ);
+    let path = crate::display::events_path(&home, run_id);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -31,11 +48,11 @@ fn load(run_id: &str) -> Result<(Vec<PlanStep>, f64, Vec<RunEvent>), String> {
         let value: Value = serde_json::from_str(line).map_err(|e| format!("{} line {}: {e}", path.display(), n + 1))?;
         events.push(RunEvent::from_value(value).map_err(|e| format!("{} line {}: {e}", path.display(), n + 1))?);
     }
-    Ok((plan, quiet, events))
+    Ok(LoadedBoard { plan, quiet, events, home, is_remote })
 }
 
 pub fn board_cmd(run_id: &str, upto: Option<u64>, as_json: bool) -> i32 {
-    let (plan, quiet, events) = match load(run_id) {
+    let LoadedBoard { plan, quiet, events, home, is_remote } = match load(run_id) {
         Ok(loaded) => loaded,
         Err(e) => {
             eprintln!("{e}");
@@ -46,8 +63,9 @@ pub fn board_cmd(run_id: &str, upto: Option<u64>, as_json: bool) -> i32 {
         Some(n) => replay(run_id, &plan, quiet, &events, n),
         None => {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs_f64());
+            let alive = if is_remote { None } else { crate::idle::runner_alive(&home, run_id) };
             replay(run_id, &plan, quiet, &events, u64::MAX).map(|mut b| {
-                b.report_runner(None, now);
+                b.report_runner(alive, now);
                 b
             })
         }

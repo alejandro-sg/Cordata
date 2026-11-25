@@ -199,6 +199,9 @@ pub struct RunRecord {
     /// Per-step recovery state machine records (M6b).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub step_recovery: BTreeMap<String, StepRecovery>,
+    /// Where the run executes (`Local` when omitted; `Remote { host }` on a Cordata box).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<harness_protocol::Place>,
 }
 
 impl RunRecord {
@@ -234,6 +237,7 @@ impl RunRecord {
             config: None,
             epochs: EpochFence::new(),
             step_recovery: BTreeMap::new(),
+            place: None,
         }
     }
 

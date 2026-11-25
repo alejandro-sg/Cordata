@@ -210,7 +210,7 @@ A stall is one of three rules with its reason and the event seqs that prove it: 
 `quiet_after_s`), `UpstreamFailed` (a dependency failed), `RunnerGone` (the host reports no runner and nothing happened
 for `quiet_after_s`). Asking the person, paused, waiting on a running step and a plan awaiting approval are not
 stalls. A post's text never changes a state; done comes only from `step_result`. An unknown event or post kind is an
-error; with no runner report (not wired yet) a running step shows as unknown, never moving. `--upto N` replays: the
+error; without a runner report (`runner.pid` locally; remote runs report from the box) a running step shows as unknown, never moving. `--upto N` replays: the
 board at seq N is the same reducer stopped there.
 
 ### Telling the person it is blocked (one way)

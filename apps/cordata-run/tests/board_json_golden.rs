@@ -68,6 +68,60 @@ fn board_json_keeps_its_bytes_and_post_text_changes_nothing() {
 }
 
 #[test]
+fn live_board_reports_local_runner_and_keeps_remote_unknown() {
+    use cordata_orchestrator::machine::RunConfig;
+
+    let events = std::fs::read_to_string(format!("{FIXTURES}/events.ndjson")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+
+    let mut rec = record();
+    // Keep the fixture's 2023 timestamps from triggering Silent against wall-clock `now`.
+    rec["config"] = serde_json::to_value(RunConfig { quiet_after_s: 1.0e12, ..RunConfig::default() }).unwrap();
+    SqliteStore::open(&home.join("state.db")).unwrap().save_run("r-board", &rec, None).unwrap();
+    let ev_path = cordata_run::display::events_path(&home, "r-board");
+    std::fs::create_dir_all(ev_path.parent().unwrap()).unwrap();
+    std::fs::write(&ev_path, &events).unwrap();
+
+    let run_board = || {
+        let (ok, out, err) = cordata_run(&home, &["board", "r-board", "--json"]);
+        assert!(ok, "{err}");
+        let board: Value = serde_json::from_str(&out).unwrap();
+        let s2 = board["steps"].as_array().unwrap().iter().find(|s| s["step_id"] == "s2").unwrap().clone();
+        (board, s2)
+    };
+
+    // 1. No runner.pid -> unknown, never moving.
+    let (board, s2) = run_board();
+    assert_eq!(board["runner"]["kind"], "unknown");
+    assert_eq!(s2["shown"], "unknown");
+
+    // 2. Live runner.pid -> alive, running step is moving.
+    let run_dir = cordata_orchestrator::machine::artifacts_dir(&home, "r-board");
+    std::fs::write(run_dir.join("runner.pid"), std::process::id().to_string()).unwrap();
+    let (board, s2) = run_board();
+    assert_eq!(board["runner"]["kind"], "alive");
+    assert_eq!(s2["shown"], "moving");
+
+    // 3. Remote run never inspects local runner.pid -> stays unknown.
+    rec["place"] = json!({"place": "remote", "host": "box"});
+    SqliteStore::open(&home.join("state.db")).unwrap().save_run("r-board", &rec, Some(1)).unwrap();
+    let (board, s2) = run_board();
+    assert_eq!(board["runner"]["kind"], "unknown");
+    assert_eq!(s2["shown"], "unknown");
+
+    // 4. Local run with dead PID -> gone and RunnerGone stall fires once quiet_after_s elapsed.
+    rec.as_object_mut().unwrap().remove("place");
+    rec["config"] = serde_json::to_value(RunConfig { quiet_after_s: 600.0, ..RunConfig::default() }).unwrap();
+    SqliteStore::open(&home.join("state.db")).unwrap().save_run("r-board", &rec, Some(2)).unwrap();
+    std::fs::write(run_dir.join("runner.pid"), i32::MAX.to_string()).unwrap();
+    let (board, _) = run_board();
+    assert_eq!(board["runner"]["kind"], "gone");
+    assert!(board["stalls"].as_array().unwrap().iter().any(|s| s["rule"] == "runner_gone"), "{board}");
+}
+
+#[test]
 fn a_bad_event_line_or_post_kind_is_an_error() {
     for bad in ["{\"kind\":\"doorbell\",\"run_id\":\"r-board\"}\n", "not json\n", "{\"kind\":\"bus_messages\",\"run_id\":\"r-board\",\"messages\":[{\"seq\":1,\"from_step\":\"s1\",\"kind\":\"mention\",\"body\":\"@s2 wake\"}]}\n"] {
         let (_dir, home) = home_with(bad);
