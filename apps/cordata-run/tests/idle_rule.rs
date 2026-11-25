@@ -7,7 +7,7 @@ const NOW: f64 = 1_700_010_000.0;
 const MIN: f64 = 60.0;
 
 fn run(state: &str, parked_since: Option<f64>) -> RunView {
-    RunView { run_id: format!("r-{state}"), state: state.into(), parked_since }
+    RunView { run_id: format!("r-{state}"), state: state.into(), parked_since, runner_alive: None }
 }
 
 fn cfg() -> IdleConfig {
@@ -48,7 +48,7 @@ fn a_run_record_gives_its_state_and_when_it_parked() {
         {"step_id": "s2", "status": "blocked", "last_event_at": 3.0},
         {"step_id": "s3", "status": "blocked"}
     ]}});
-    assert_eq!(run_view(&record), RunView { run_id: "r-1".into(), state: "execute".into(), parked_since: Some(5.0) }, "the newest park counts");
+    assert_eq!(run_view(&record), RunView { run_id: "r-1".into(), state: "execute".into(), parked_since: Some(5.0), runner_alive: None }, "the newest park counts");
     // A step that asked, beside a sibling still working: nothing is parked.
     let sibling = serde_json::json!({"run_id": "r-3", "state": "execute", "plan": {"steps": [
         {"step_id": "s1", "status": "blocked", "last_event_at": 1.0}, {"step_id": "s2", "status": "running"}
@@ -80,4 +80,40 @@ fn unknown_states_keep_the_box_up_and_old_times_are_forgotten() {
     assert_eq!(fresh_since_boot(Some(100.0), Some(200.0)), None, "busy before this boot: the clock starts again");
     assert_eq!(fresh_since_boot(Some(300.0), Some(200.0)), Some(300.0));
     assert_eq!(fresh_since_boot(Some(100.0), None), Some(100.0));
+}
+
+/// Cost rule: a run whose runner crashed is idle (it resumes on the next wake); a run with no runner record stays busy.
+#[test]
+fn a_crashed_runner_does_not_keep_the_box_up() {
+    let crashed = RunView { runner_alive: Some(false), ..run("execute", None) };
+    assert_eq!(decide(&[crashed], 0, Some(NOW - 15.0 * MIN), NOW, cfg()), Idle::Stop);
+    let alive = RunView { runner_alive: Some(true), ..run("execute", None) };
+    assert!(matches!(decide(&[alive], 0, Some(NOW - 15.0 * MIN), NOW, cfg()), Idle::Busy(_)));
+    assert!(matches!(decide(&[run("execute", None)], 0, Some(NOW - 15.0 * MIN), NOW, cfg()), Idle::Busy(_)), "no record: fail closed");
+
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-1"), None);
+    {
+        let _runner = cordata_run::idle::RunnerMarker::new(dir.path(), "r-1");
+        assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-1"), Some(true));
+    }
+    assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-1"), None, "a clean exit removes the record");
+    let run_dir = dir.path().join("orchestrator/r-2");
+    std::fs::create_dir_all(&run_dir).unwrap();
+    std::fs::write(run_dir.join("runner.pid"), "999999").unwrap();
+    assert_eq!(cordata_run::idle::runner_alive(dir.path(), "r-2"), Some(false), "a crash leaves a dead pid");
+}
+
+/// Cost rule: an attached client keeps the box up only while it was active recently.
+#[test]
+fn an_idle_attach_stops_keeping_the_box_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = cordata_run::idle::AttachMarker::new(dir.path());
+    assert_eq!(cordata_run::idle::attached_active(dir.path(), 60.0), 1);
+    let path = marker.path().unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(old).unwrap();
+    assert_eq!(cordata_run::idle::attached_active(dir.path(), 60.0), 0, "an hour without input no longer counts");
+    cordata_run::idle::touch(&path);
+    assert_eq!(cordata_run::idle::attached_active(dir.path(), 60.0), 1);
 }

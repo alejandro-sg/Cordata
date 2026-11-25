@@ -132,6 +132,7 @@ pub async fn attach_json(run_id: &str) -> i32 {
     let environ = harness_security::env::vars();
     let home = crate::cli::cordata_home(&environ);
     let _attached = crate::idle::AttachMarker::new(&home);
+    let mark = _attached.path();
     let art_dir = machine::artifacts_dir(&home, run_id);
     let events_file = crate::display::events_path(&home, run_id);
 
@@ -154,6 +155,10 @@ pub async fn attach_json(run_id: &str) -> i32 {
                 Ok(0) | Err(_) => break,
                 Ok(_) if buf.len() > ATTACH_MAX_LINE => break,
                 Ok(_) => {
+                    // The person is here: an active client keeps the box up (R4 idle rule).
+                    if let Some(mark) = &mark {
+                        crate::idle::touch(mark);
+                    }
                     if lines_tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
                         break;
                     }

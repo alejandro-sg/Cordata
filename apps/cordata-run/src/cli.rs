@@ -239,6 +239,8 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
     let checkpoints = Arc::new(GitCheckpoints::new(Store::new(&home)));
     let run_id = args.run_id.clone().unwrap_or_else(|| format!("run-{}", machine::short_id()));
     let events_file = events_path(&home, &run_id);
+    // While this process runs the run, a box's idle rule can tell it from a crashed one (R4).
+    let _runner = crate::idle::RunnerMarker::new(&home, &run_id);
     let control_file = machine::artifacts_dir(&home, &run_id).join("control.ndjson");
     let config = run_args_to_config(&args, config::run_config(&settings));
     let workers = config::workers(&settings, &environ);

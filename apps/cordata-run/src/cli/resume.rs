@@ -80,6 +80,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         let _ = std::fs::write(&control_file, "");
     }
     let events_file = events_path(&home, run_id);
+    let _runner = crate::idle::RunnerMarker::new(&home, run_id);
     let workers_map = config::workers(&settings, &environ);
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);
