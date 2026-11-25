@@ -221,6 +221,18 @@ pub const SCHEMA: &[Entry] = &[
         help: "a reviewer model screens the audit's commands before they run (the pattern guard always does)",
     },
     Entry {
+        key: "orchestrator.routeCeiling",
+        kind: Kind::Enum(&["off", "fast", "standard", "strong"]),
+        applies: Applies::NextSession,
+        help: "route each step's attempts: start on the weakest tier, escalate after two failures, never past this tier (off: no routing)",
+    },
+    Entry {
+        key: "orchestrator.routeFallbacks",
+        kind: Kind::Strings,
+        applies: Applies::NextSession,
+        help: "category moves the router may make to find a worker: \"local>cloud\" or \"cloud>local\" (none by default)",
+    },
+    Entry {
         key: "orchestrator.lambda",
         kind: Kind::Float(0.0, 2.0),
         applies: Applies::NextSession,

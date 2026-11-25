@@ -59,6 +59,10 @@ pub trait Roster {
     fn profile(&self) -> HashMap<String, (i64, f64)> {
         HashMap::new()
     }
+    /// The per-attempt route hook for the execute phase (harness RFC M9a). `None` (the default): no routing.
+    fn route(&self) -> Option<crate::executor::Route> {
+        None
+    }
 }
 
 /// A fixed order per role (tests, and the baseline).

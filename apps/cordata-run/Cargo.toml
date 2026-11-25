@@ -34,6 +34,7 @@ cordata-evolve = { path = "../cordata-evolve" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
 cordata-quota = { path = "../cordata-quota" }
 harness-orchestra = { path = "../../crates/harness-orchestra" }
+harness-routing = { path = "../../crates/harness-routing" }
 harness-protocol = { path = "../../crates/harness-protocol" }
 harness-store = { path = "../../crates/harness-store" }
 store-sqlite = { path = "../../crates/store-sqlite" }

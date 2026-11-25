@@ -55,6 +55,14 @@ pub fn setting<'a>(settings: &'a Settings, key: &str) -> Option<&'a Value> {
     settings.get(key).filter(|v| !v.is_null())
 }
 
+/// The execute phase's route hook from `orchestrator.routeCeiling` and `orchestrator.routeFallbacks` (harness RFC M9a);
+/// `None` when routing is off, the default.
+pub fn route(settings: &Settings) -> Result<Option<harness_orchestra::executor::Route>, String> {
+    let ceiling = setting(settings, "orchestrator.routeCeiling").and_then(Value::as_str);
+    let fallbacks: Vec<String> = setting(settings, "orchestrator.routeFallbacks").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+    crate::routing::route(ceiling, &fallbacks)
+}
+
 pub fn setting_f64(settings: &Settings, key: &str, default: f64) -> f64 {
     setting(settings, key).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(default)
 }

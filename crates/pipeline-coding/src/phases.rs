@@ -449,6 +449,7 @@ impl<'a> CodingPipeline<'a> {
             extra_prompt: extra,
             start_packet: start,
             profile: kernel.roster.profile(),
+            route: kernel.roster.route(),
             max_parallel: kernel.config.max_parallel,
             strongest_first: recovering || fix_pass,
             isolate: kernel.config.isolate_waves,

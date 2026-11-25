@@ -170,6 +170,12 @@ Each candidate is a model at an effort (`claude_code:opus@high`): the bandit lea
 cheaper effort that passes as often wins its role. The agy models the installed CLI does not list (`agy models`) are
 left out of a run, and planning tries each family's best before any family's second.
 
+With `orchestrator.routeCeiling` set (`fast`, `standard` or `strong`; off by default), each execute attempt also asks
+the router (`harness-routing`, wired in `apps/cordata-run/src/routing.rs`) which of those workers it may use. A step starts
+on the weakest allowed tier, moves one tier up only after two failed attempts in a row (once per step), never past the
+ceiling, and stays in its category (`local` Ollama, `cloud` CLIs) unless `orchestrator.routeFallbacks` lists the move.
+When nothing fits, the step pauses as `worker_unavailable` with the router's reason, and you decide.
+
 Before each step the executor checks the step's pool against what a step there usually costs (the 75th percentile of
 recent steps). With no pool able to fit one, the run stops at that step boundary (`usage_low`) with each pool's room
 and when it frees up, rather than being cut off mid-step; `cordata status` shows about how many steps each pool has
@@ -260,7 +266,7 @@ composition are `crates/sandbox-seatbelt`, shared with the chat engine. `crates/
 waves and `crates/harness-checkpoints` the checkpoint store. The `ollama` worker is `crates/worker-native`
 (`apps/cordata-run/src/native_worker.rs` re-exports it): it drives `harness-core` and answers the engine's approvals for
 the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
-`apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `show.rs` (show, export, evolve), `direction.rs`,
+`apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `routing.rs` (the execute phase's route hook), `show.rs` (show, export, evolve), `direction.rs`,
 `display.rs` (`events.ndjson`) and `detach.rs` (the detached run's log, `caffeinate`, the notification, `attach` and
 `attach --json`), `idle.rs` (the box's idle rule and the runner lock), `serve_ssh.rs` (the box's login-shell allowlist)
 and `remote.rs` (`cordata remote`: the laptop's side of an EC2 box). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and

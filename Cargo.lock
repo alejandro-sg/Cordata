@@ -1795,6 +1795,7 @@ dependencies = [
  "harness-notify",
  "harness-orchestra",
  "harness-protocol",
+ "harness-routing",
  "harness-security",
  "harness-store",
  "harness-ui-model",

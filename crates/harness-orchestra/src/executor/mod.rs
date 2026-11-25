@@ -111,6 +111,31 @@ pub trait PeerBus: Send + Sync {
 }
 
 pub type Rerank = Box<dyn Fn(&Step, &[Runnable]) -> Vec<Runnable> + Send + Sync>;
+
+/// A worker as the route hook sees it: its key, provider family and tier rank (from [`Config::profile`]; 1 when the
+/// profile does not list it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteCandidate {
+    pub key: String,
+    pub family: String,
+    pub tier: i64,
+}
+
+/// One attempt's question to the route hook (harness RFC M9a): which of these workers may run it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteQuery {
+    pub step_id: String,
+    /// The workers the attempt could use (quota permitting), in the dispatcher's order.
+    pub candidates: Vec<RouteCandidate>,
+    /// The worker of the last attempt, if any.
+    pub current: Option<RouteCandidate>,
+    /// Attempts of this step that failed so far; each is fresh evidence.
+    pub failed_attempts: usize,
+}
+
+/// Per-attempt routing: the keys of the workers this attempt may use, or why none may (the step then parks for the
+/// person). It may only narrow the list it is given.
+pub type Route = Arc<dyn Fn(&RouteQuery) -> Result<Vec<String>, String> + Send + Sync>;
 pub type Listener = Arc<dyn Fn(Value) + Send + Sync>;
 /// Checks that the tree at a path still builds: `None` when it does, else the compiler's words.
 pub type StepCheck = Arc<dyn Fn(PathBuf) -> futures::future::BoxFuture<'static, Option<String>> + Send + Sync>;
@@ -137,6 +162,8 @@ pub struct Config {
     pub isolation: Option<Arc<dyn Isolation>>,
     /// Per-step routing: may only reorder the list it is given.
     pub rerank: Option<Rerank>,
+    /// Per-attempt routing (stage ceilings, confirmed escalation): may only narrow the list. `None`: every worker.
+    pub route: Option<Route>,
     /// Optional peer message bus.
     pub bus: Option<Arc<dyn PeerBus>>,
     /// Workers benched by an earlier pass of this run (`ExecResult::benched`).
@@ -170,6 +197,7 @@ impl Default for Config {
             controls: None,
             isolation: None,
             rerank: None,
+            route: None,
             bus: None,
             benched: Vec::new(),
             artifacts_dir: None,

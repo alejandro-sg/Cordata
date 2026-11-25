@@ -25,6 +25,8 @@ pub struct LearnedRoster<'a> {
     pub dispatcher: LearnedDispatcher<'a>,
     workers: HashMap<String, Arc<dyn Worker>>,
     ledger: &'a Ledger,
+    /// The execute phase's route hook (`orchestrator.routeCeiling`); `None`: no routing.
+    pub route: Option<harness_orchestra::executor::Route>,
 }
 
 impl<'a> LearnedRoster<'a> {
@@ -37,7 +39,7 @@ impl<'a> LearnedRoster<'a> {
         dispatcher.lam = lam;
         dispatcher.mu = mu;
         dispatcher.available = Box::new(available);
-        Self { dispatcher, workers, ledger }
+        Self { dispatcher, workers, ledger, route: None }
     }
 
     fn flush_events(&mut self) {
@@ -57,6 +59,10 @@ impl Roster for LearnedRoster<'_> {
     fn observe(&mut self, role: &str, task_class: &str, candidate: &Candidate, outcome: &Outcome) {
         Dispatcher::observe(&mut self.dispatcher, role, task_class, candidate, outcome);
         self.flush_events();
+    }
+
+    fn route(&self) -> Option<harness_orchestra::executor::Route> {
+        self.route.clone()
     }
 
     /// Candidate key → (tier rank, unit price): routes a step by its complexity.

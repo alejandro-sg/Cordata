@@ -19,7 +19,7 @@ const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 const BUS_FLUSH_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 use crate::worker::{EventSink, GAVE_UP, TaskPacket, WorkerResult};
 
-use super::{Parked, StepCtx, StepExecutor, diff_paths, min_opt, step_prompt, unix_now, usage_low_note};
+use super::{Parked, RouteCandidate, RouteQuery, StepCtx, StepExecutor, diff_paths, min_opt, step_prompt, unix_now, usage_low_note};
 
 impl<'a> StepExecutor<'a> {
     pub(crate) fn envelope(&self) -> EnvelopeState {
@@ -128,6 +128,33 @@ impl<'a> StepExecutor<'a> {
                 match self.quota.headroom(&c.candidate.family, c.candidate.model.as_deref()) {
                     Headroom::Fits => roomy.push(c.clone()),
                     tight => short.push(tight),
+                }
+            }
+            if let Some(route) = &self.cfg.route {
+                let as_route = |c: &Runnable| RouteCandidate {
+                    key: c.key(),
+                    family: c.candidate.family.clone(),
+                    tier: self.cfg.profile.get(&c.key()).map_or(1, |(tier, _)| *tier),
+                };
+                let query = RouteQuery {
+                    step_id: step.step_id.clone(),
+                    candidates: roomy.iter().map(as_route).collect(),
+                    current: ctx.current.as_ref().map(as_route),
+                    failed_attempts: failures.len(),
+                };
+                match route(&query) {
+                    Ok(keys) => roomy.retain(|c| keys.contains(&c.key())),
+                    Err(why) => {
+                        // Nothing the router allows fits: the person decides, at a safe point.
+                        self.update_step(index, |s| if s.status == "running" { s.status = "pending".into() });
+                        // No allowed worker is a worker_unavailable handoff; the event says the router asked.
+                        let packet = self.packet_for(index, &step, "worker_unavailable", ctx.current.as_ref(), None, &failures, false, None);
+                        ctx.last_packet = Some(packet.clone());
+                        self.out(|o| o.last_packet = Some(packet.clone()));
+                        self.emit(harness_protocol::RunEventKind::Paused, json!({"step_id": step.step_id, "handoff_id": packet.handoff_id, "reason": "worker_unavailable", "route": why}));
+                        self.fail_with(ctx, why);
+                        return "paused";
+                    }
                 }
             }
             let Some(candidate) = self.pick_fresh(&excluded, &failed, &step.complexity, &roomy) else {

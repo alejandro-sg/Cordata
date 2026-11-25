@@ -13,6 +13,7 @@ pub mod native_worker;
 pub mod receipt;
 pub mod remote;
 pub mod roster;
+pub mod routing;
 pub mod serve_ssh;
 pub mod show;
 pub mod status;

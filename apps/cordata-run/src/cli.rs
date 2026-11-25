@@ -261,6 +261,7 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
     let workers = config::workers(&settings, &environ);
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);
+    let route = config::route(&settings).map_err(|e| { eprintln!("cordata-run: {e}"); 2 })?;
 
     let (record_tx, record_rx) = tokio::sync::oneshot::channel();
     let (interrupt_tx, interrupt_rx) = tokio::sync::oneshot::channel();
@@ -272,6 +273,7 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
             specs, Bandit::open(&bandit_path(&home_run, &cwd)), &ledger_run, workers, mode, lam, mu,
             move |spec| config::family_available(&spec.candidate.family, &env_for_avail),
         );
+        roster.route = route;
         let file_controls: Arc<dyn machine::RunControls> = Arc::new(FileControls::new(Some(control_file)));
         let controls: Arc<dyn machine::RunControls> = Arc::new(CombinedControls::new(channel_controls, file_controls));
         let world = World {
