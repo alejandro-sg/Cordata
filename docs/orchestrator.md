@@ -50,7 +50,7 @@ one is refused at `start`) and resuming a run over SSH.
 
 `idle-check` caps every box-keeping condition. A run's runner holds an exclusive `flock` on `runner.lock` for as long as its process lives (the kernel drops it on any death, so a recycled pid never looks alive, and a second `resume` is refused); `runner.pid` is cleared only when the run settles cleanly, so a crashed runner stays visible and counts as idle. A run with no recorded progress (record update or step event) for 4 h stops keeping the box up even behind a live runner. `attach --json` clients age out 30 min after their last control command. `cordata-run@.service` has no `RuntimeMaxSec` (systemd counts it as a failure and `Restart=on-failure` would loop); `resume --foreground` exits 0 once settled or parked, or when another runner already drives the run, so only unexpected crashes restart, and SIGTERM (power-off, `systemctl stop`) saves the run where it is.
 
-`--allow-direct` is needed unless an Agent Vault proxy is configured (`vault.enabled`, see
+`--allow-direct` is needed unless `orchestrator.egress` lists the hosts the CLIs may reach (the run then serves its own allow-only proxy and the sandbox shuts every other route) or an Agent Vault proxy is configured (`vault.enabled`, see
 [`settings.md`](settings.md)). Cordata does not ship that proxy; without it the coding CLIs reach the network directly,
 still inside the Seatbelt sandbox described in [`THREAT_MODEL.md`](../THREAT_MODEL.md). `CORDATA_VAULT_DIRECT=1` is the
 environment form of the flag.
@@ -270,7 +270,7 @@ composition are `crates/sandbox-seatbelt`, shared with the chat engine. `crates/
 waves and `crates/harness-checkpoints` the checkpoint store. The `ollama` worker is `crates/worker-native`
 (`apps/cordata-run/src/native_worker.rs` re-exports it): it drives `harness-core` and answers the engine's approvals for
 the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
-`apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `routing.rs` (the execute phase's route hook), `learn.rs` (`cordata learn`: the adoption log and its revert), `show.rs` (show, export, evolve), `direction.rs`,
+`apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `routing.rs` (the execute phase's route hook), `learn.rs` (`cordata learn`: the adoption log and its revert), `egress.rs` (the run's allow-only proxy for `orchestrator.egress`), `show.rs` (show, export, evolve), `direction.rs`,
 `display.rs` (`events.ndjson`) and `detach.rs` (the detached run's log, `caffeinate`, the notification, `attach` and
 `attach --json`), `idle.rs` (the box's idle rule and the runner lock), `serve_ssh.rs` (the box's login-shell allowlist)
 and `remote.rs` (`cordata remote`: the laptop's side of an EC2 box). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and

@@ -70,6 +70,8 @@ pub struct StartedRun {
     home: PathBuf,
     started: std::time::Instant,
     runner: crate::idle::RunnerMarker,
+    /// This run's egress proxy (`orchestrator.egress`), served for as long as the run is.
+    _proxy: Option<crate::egress::RunProxy>,
 }
 
 impl StartedRun {
@@ -235,10 +237,13 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
         eprintln!("cordata-run: no worker is available for {} (claude or agy must be installed)", if requested.is_empty() { "an empty roster".to_owned() } else { requested.join(", ") });
         return Err(NO_NATIVE_WORKER);
     }
-    if let Err(reason) = config::egress_preflight(&settings, &environ) {
-        eprintln!("cordata-run: {reason}");
-        return Err(NO_EGRESS);
-    }
+    let proxy = match config::egress(&settings, &environ) {
+        Ok(proxy) => proxy,
+        Err(reason) => {
+            eprintln!("cordata-run: {reason}");
+            return Err(NO_EGRESS);
+        }
+    };
     let ledger = Arc::new(open_ledger(&settings).map_err(|e| { eprintln!("{e}"); 2 })?);
     let home = cordata_home(&environ);
     let (specs, dropped) = config::live_specs(config::only_models(config::specs(&requested), &settings), &environ);
@@ -258,7 +263,7 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
     let runner = crate::idle::RunnerMarker::new(&home, &run_id);
     let control_file = machine::artifacts_dir(&home, &run_id).join("control.ndjson");
     let config = run_args_to_config(&args, config::run_config(&settings));
-    let workers = config::workers(&settings, &environ);
+    let workers = config::workers(&settings, &environ, proxy.as_ref().map(|p| p.egress.clone()));
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);
     let route = config::route(&settings).map_err(|e| { eprintln!("cordata-run: {e}"); 2 })?;
@@ -300,7 +305,7 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
         let _ = record_tx.send(machine.record.clone());
     });
 
-    Ok(StartedRun { run_id, handle, events_file, record_rx, interrupt_tx: Some(interrupt_tx), ledger, checkpoints, home, started, runner })
+    Ok(StartedRun { run_id, handle, events_file, record_rx, interrupt_tx: Some(interrupt_tx), ledger, checkpoints, home, started, runner, _proxy: proxy })
 }
 
 pub async fn run(args: RunArgs) -> i32 {

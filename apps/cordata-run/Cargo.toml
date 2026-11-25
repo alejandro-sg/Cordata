@@ -37,6 +37,9 @@ harness-orchestra = { path = "../../crates/harness-orchestra" }
 harness-routing = { path = "../../crates/harness-routing" }
 # The learning gate (adoption log, revert); only L4 hosts may depend on it.
 harness-learn = { path = "../../crates/harness-learn" }
+# This run's allow-only egress proxy and the Seatbelt route to it (`orchestrator.egress`).
+harness-egress = { path = "../../crates/harness-egress" }
+sandbox-seatbelt = { path = "../../crates/sandbox-seatbelt" }
 harness-protocol = { path = "../../crates/harness-protocol" }
 harness-store = { path = "../../crates/harness-store" }
 store-sqlite = { path = "../../crates/store-sqlite" }

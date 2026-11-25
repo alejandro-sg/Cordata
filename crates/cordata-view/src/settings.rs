@@ -221,6 +221,12 @@ pub const SCHEMA: &[Entry] = &[
         help: "a reviewer model screens the audit's commands before they run (the pattern guard always does)",
     },
     Entry {
+        key: "orchestrator.egress",
+        kind: Kind::Strings,
+        applies: Applies::NextSession,
+        help: "where the coding CLIs may connect (\"api.anthropic.com:443\", \"*.googleapis.com\"): the run serves its own allow-only proxy and the sandbox shuts every other route; empty keeps the vault switch",
+    },
+    Entry {
         key: "orchestrator.review",
         kind: Kind::Bool,
         applies: Applies::NextSession,

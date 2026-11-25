@@ -363,6 +363,11 @@ impl CliWorker {
         let before = tree::snapshot(&root);
 
         let confined = match self.confinement_ok() {
+            // Egress rules are enforced by the profile: unconfined, the CLI would have a direct route out.
+            Ok(false) if !self.egress.profile_lines().is_empty() => {
+                outcome.spawn_error = "egress rules need the Seatbelt sandbox, which is off or unavailable".into();
+                None
+            }
             Ok(c) => Some(c),
             Err(why) => {
                 outcome.spawn_error = why;
@@ -413,7 +418,7 @@ impl CliWorker {
             let home = self.environ.get("HOME").map(|h| std::fs::canonicalize(h).map_or_else(|_| h.clone(), |p| p.to_string_lossy().into_owned())).unwrap_or_default();
             let bus = task.extensions.get::<peer_bus::BusGrant>().map(|b| b.socket.display().to_string());
             let mut profile = seatbelt_scope::scoped_profile_with_bus(root_str, writable, &home, bus.as_deref());
-            for rule in self.dialect.home_rules(&home) {
+            for rule in self.dialect.home_rules(&home).into_iter().chain(self.egress.profile_lines()) {
                 profile.push_str(&rule);
                 profile.push('\n');
             }

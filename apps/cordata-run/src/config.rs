@@ -155,8 +155,8 @@ fn narrow_models(specs: Vec<Spec>, named: &[&str]) -> Vec<Spec> {
 }
 
 /// The ready workers by family id, sharing one egress policy built from the settings.
-pub fn workers(settings: &Settings, environ: &HashMap<String, String>) -> HashMap<String, Arc<dyn Worker>> {
-    let egress: Arc<dyn Egress> = Arc::new(VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone()));
+pub fn workers(settings: &Settings, environ: &HashMap<String, String>, egress: Option<Arc<dyn Egress>>) -> HashMap<String, Arc<dyn Worker>> {
+    let egress: Arc<dyn Egress> = egress.unwrap_or_else(|| Arc::new(VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone())));
     let mut out: HashMap<String, Arc<dyn Worker>> = HashMap::new();
     out.insert("claude_code".into(), Arc::new(claude::worker(egress.clone()).environ(environ.clone())));
     out.insert("antigravity".into(), Arc::new(agy::worker(egress).environ(environ.clone())));
@@ -164,9 +164,19 @@ pub fn workers(settings: &Settings, environ: &HashMap<String, String>) -> HashMa
     out
 }
 
-/// The coding CLIs' egress, checked once before a run spends anything: `Err` is the refusal every worker would hit.
-pub fn egress_preflight(settings: &Settings, environ: &HashMap<String, String>) -> Result<(), String> {
-    VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone()).env().map(|_| ())
+/// `orchestrator.egress`: allow rules for the coding CLIs (empty: the Vault switch decides, as before).
+pub fn egress_rules(settings: &Settings) -> Vec<String> {
+    setting(settings, "orchestrator.egress").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+}
+
+/// The coding CLIs' egress, decided once before a run spends anything: with `orchestrator.egress` rules, this run's
+/// proxy (kept alive by the returned handle); else the Vault switch. `Err` is the refusal every worker would hit.
+pub fn egress(settings: &Settings, environ: &HashMap<String, String>) -> Result<Option<crate::egress::RunProxy>, String> {
+    let rules = egress_rules(settings);
+    if !rules.is_empty() {
+        return crate::egress::start(&rules).map(Some);
+    }
+    VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone()).env().map(|_| None)
 }
 
 /// `specs` without the agy models the installed CLI does not offer (`agy models`), and a note naming them. When the

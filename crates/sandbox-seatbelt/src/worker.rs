@@ -39,6 +39,15 @@ pub fn socket_rules(root: &str) -> Vec<String> {
     rules
 }
 
+/// A worker's network under an egress rule set (H-09, harness RFC M9c): no outbound IP at all, DNS shut (the proxy
+/// resolves names itself), then the one route to the proxy ([`crate::egress::EgressRules::lines`]). Appended after
+/// the profile, so these win; an empty rule set leaves no route at all.
+pub fn egress_lines(rules: &crate::egress::EgressRules) -> Vec<String> {
+    let mut lines = vec![r#"(deny network-outbound (remote ip "*:*"))"#.to_owned(), format!("(deny network-outbound (remote unix-socket (path-literal {})))", quote(crate::chat::MDNS_SOCKET))];
+    lines.extend(rules.lines());
+    lines
+}
+
 /// A worker's whole profile: the base, with `scope_rules` (what the worker may write in `root`) right after
 /// `(allow default)`, then the socket rules and a connect allowance for this run's bus socket. The bus socket lives
 /// under `~/.cordata`, which stays unreadable and unwritable: the worker can talk to its own bus but not replace it.

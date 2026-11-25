@@ -83,6 +83,38 @@ pub fn build_proxy_env(addr: &str, environ: &HashMap<String, String>) -> Vec<(St
 /// What a worker may do about the network: the extra environment to give the child, or why it must not run.
 pub trait Egress: Send + Sync {
     fn env(&self) -> Result<Vec<(String, String)>, String>;
+    /// Seatbelt lines appended last to the worker's profile. Non-empty means the route is enforced by the sandbox, so
+    /// a worker that cannot be confined must not run.
+    fn profile_lines(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// Egress through a local proxy that applies an allow-list (harness RFC M9c): the CLI gets the proxy in its
+/// environment, and its Seatbelt profile denies every other route out, DNS included.
+pub struct RulesEgress {
+    addr: String,
+    lines: Vec<String>,
+}
+
+impl RulesEgress {
+    /// For a loaded rule set whose proxy is a loopback TCP port (the coding CLIs speak `CONNECT`).
+    pub fn new(rules: &sandbox_seatbelt::egress::EgressRules) -> Result<Self, String> {
+        let sandbox_seatbelt::egress::ProxyEndpoint::Tcp(port) = rules.proxy() else {
+            return Err("the coding CLIs need a TCP egress proxy (they speak CONNECT)".into());
+        };
+        Ok(Self { addr: format!("http://127.0.0.1:{port}"), lines: sandbox_seatbelt::worker::egress_lines(rules) })
+    }
+}
+
+impl Egress for RulesEgress {
+    fn env(&self) -> Result<Vec<(String, String)>, String> {
+        Ok(build_proxy_env(&self.addr, &HashMap::new()))
+    }
+
+    fn profile_lines(&self) -> Vec<String> {
+        self.lines.clone()
+    }
 }
 
 /// The Python rule, from preferences and an environment snapshot. `health` is injectable so tests need no socket.

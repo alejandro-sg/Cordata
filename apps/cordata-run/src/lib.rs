@@ -8,6 +8,7 @@ pub mod controls;
 pub mod detach;
 pub mod direction;
 pub mod display;
+pub mod egress;
 pub mod idle;
 pub mod learn;
 pub mod native_worker;

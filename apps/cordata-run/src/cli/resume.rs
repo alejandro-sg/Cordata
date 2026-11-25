@@ -66,10 +66,17 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         eprintln!("cordata-run: no worker is available to resume {run_id}");
         return NO_NATIVE_WORKER;
     }
-    if !machine::TERMINAL.contains(&record.state.as_str()) && let Err(reason) = config::egress_preflight(&settings, &environ) {
-        eprintln!("cordata-run: {reason}");
-        return NO_EGRESS;
-    }
+    let proxy = if machine::TERMINAL.contains(&record.state.as_str()) {
+        None
+    } else {
+        match config::egress(&settings, &environ) {
+            Ok(proxy) => proxy,
+            Err(reason) => {
+                eprintln!("cordata-run: {reason}");
+                return NO_EGRESS;
+            }
+        }
+    };
     if machine::TERMINAL.contains(&record.state.as_str()) {
         let code = finish(&record, as_json, "");
         if foreground {
@@ -94,7 +101,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         let _ = std::fs::write(&control_file, "");
     }
     let events_file = events_path(&home, run_id);
-    let workers_map = config::workers(&settings, &environ);
+    let workers_map = config::workers(&settings, &environ, proxy.as_ref().map(|p| p.egress.clone()));
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);
     let route = match config::route(&settings) {
@@ -138,7 +145,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         let _ = record_tx.send(machine.record.clone());
     });
 
-    let (code, settled) = StartedRun { run_id: run_id.to_owned(), handle, events_file, record_rx, interrupt_tx: Some(interrupt_tx), ledger, checkpoints, home, started, runner }
+    let (code, settled) = StartedRun { run_id: run_id.to_owned(), handle, events_file, record_rx, interrupt_tx: Some(interrupt_tx), ledger, checkpoints, home, started, runner, _proxy: proxy }
         .finish_stream_state(as_json, true)
         .await;
     if foreground && let Some(state) = settled.as_deref() {
