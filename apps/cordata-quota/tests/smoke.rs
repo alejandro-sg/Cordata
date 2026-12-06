@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use cordata_quota::{
-    Allowance, Headroom, Ledger, Outcome, Pool, Unit, UsageRow, pools_from_settings,
+    Allowance, Headroom, Ledger, Outcome, Pool, Unit, UsageRow, pools_from_settings, signals,
 };
 use serde_json::json;
 
@@ -565,4 +565,37 @@ fn the_agy_models_fixture_lists_claude_and_no_gpt() {
     assert!(models.contains(&"claude-opus-5-5-high"));
     assert!(models.contains(&"gemini-4-hydrogen-medium"));
     assert!(!models.iter().any(|m| m.contains("gpt")));
+}
+
+#[test]
+fn the_grok_usage_fixture_and_edge_cases() {
+    let doc: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/grok_usage.json")).unwrap();
+    let parsed = signals::grok_usage(&doc).expect("ok fixture should parse");
+    let util = parsed["windows"]["seven_day"]["utilization"]
+        .as_f64()
+        .unwrap();
+    assert!((util - 0.0838).abs() < 1e-4, "{util}");
+    assert_eq!(
+        parsed["windows"]["seven_day"]["resets_at"].as_f64(),
+        signals::iso_utc("2026-12-11T23:22:39Z")
+    );
+    assert_eq!(parsed["plan"], "Premium");
+    assert_eq!(parsed["pay_as_you_go"]["mode"], "unlimited");
+    assert_eq!(parsed["pay_as_you_go"]["used_cents"], 0);
+
+    assert_eq!(
+        signals::grok_usage(&json!({"status": "error", "usedPercent": 10.0})),
+        None
+    );
+    assert_eq!(signals::grok_usage(&json!({"status": "ok"})), None);
+
+    let monthly = signals::grok_usage(&json!({
+        "status": "ok",
+        "period": "monthly",
+        "usedPercent": 25.0
+    }))
+    .unwrap();
+    assert_eq!(monthly["windows"]["monthly"]["utilization"], 0.25);
+    assert!(monthly["windows"].get("seven_day").is_none());
 }

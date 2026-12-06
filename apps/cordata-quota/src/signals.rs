@@ -1,6 +1,6 @@
 //! Remaining-quota signals the vendors publish, parsed into the ledger's `{status, windows}` shape (shunt plan S2).
 //!
-//! Pure functions: the caller runs `agy usage` or fetches the Ollama balance and hands the JSON in. A window the
+//! Pure functions: the caller runs `agy usage`, `grok usage`, or fetches the Ollama balance and hands the JSON in. A window the
 //! signal does not carry is left out, never filled with a guess. A reset time the signal does not carry (agy sends
 //! `1970-01-01T00:00:00Z` for a group not used yet) is `null`, so the ledger never marks a pool limited on it.
 
@@ -57,6 +57,50 @@ pub fn agy_usage(doc: &Value) -> Vec<(&'static str, Value)> {
         }
     }
     out
+}
+
+/// `grok usage --json`: the single Grok Build usage window and pay-as-you-go state.
+///
+/// Returns `None` unless `status == "ok"` and `usedPercent` is a number. Maps `period == "weekly"` (or a missing
+/// `period`) to `seven_day` with unclamped `usedPercent / 100` utilization, since pay-as-you-go can exceed 100%.
+pub fn grok_usage(doc: &Value) -> Option<Value> {
+    if doc.get("status").and_then(Value::as_str) != Some("ok") {
+        return None;
+    }
+    let used_percent = doc.get("usedPercent").and_then(Value::as_f64)?;
+    let window = match doc.get("period").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+        Some("weekly") | None => "seven_day",
+        Some(other) => other,
+    };
+    let resets = doc
+        .get("resetsAt")
+        .and_then(Value::as_str)
+        .and_then(iso_utc)
+        .map_or(Value::Null, |ts| json!(ts));
+    let mut windows = Map::new();
+    windows.insert(
+        window.to_owned(),
+        json!({"utilization": used_percent / 100.0, "resets_at": resets}),
+    );
+
+    let plan = doc.get("plan").cloned().unwrap_or(Value::Null);
+    let payg = doc.get("payAsYouGo").or_else(|| doc.get("pay_as_you_go"));
+    let mode = payg.and_then(|p| p.get("mode")).cloned().unwrap_or(Value::Null);
+    let used_cents = payg
+        .and_then(|p| p.get("usedCents").or_else(|| p.get("used_cents")))
+        .cloned()
+        .unwrap_or(Value::Null);
+
+    Some(json!({
+        "status": "reported",
+        "source": "grok usage",
+        "plan": plan,
+        "pay_as_you_go": {
+            "mode": mode,
+            "used_cents": used_cents,
+        },
+        "windows": windows,
+    }))
 }
 
 /// `GET https://ollama.com/api/balance`, both shapes.

@@ -2,10 +2,10 @@
 //! what was read. The floor overlay (F2) asks for this; plain `cordata status` stays a ledger read with no process.
 //!
 //! * Antigravity: the user's own `agy usage --output-format json` (CLI 1.5.22+). No token, no internal API.
+//! * Grok Build: the user's own `grok usage --json`. No token, no API key, no credential file read.
 //! * Ollama Cloud: `GET https://ollama.com/api/balance` with Cordata's own Keychain key (`cordata-ollama-api-key`).
 //!   The key goes to `curl` on stdin as a header (`-H @-`), never in argv, the environment, or a file.
-//! * Claude Pro and Grok have no read-on-demand signal: Claude's windows arrive in a run's stream, and Grok's pool
-//!   stays unreported (decision 10).
+//! * Claude Pro has no read-on-demand signal: Claude's windows arrive in a run's stream.
 //!
 //! A source that is absent or fails is reported as such and recorded as nothing. Absence is never "empty" or "full".
 
@@ -19,16 +19,17 @@ use harness_security::credentials::{CredentialSource, CredentialUri, OLLAMA_SERV
 use serde_json::{Value, json};
 
 const AGY_TIMEOUT: Duration = Duration::from_secs(20);
+const GROK_TIMEOUT: Duration = Duration::from_secs(20);
 const CURL_TIMEOUT: Duration = Duration::from_secs(10);
 const BALANCE_URL: &str = "https://ollama.com/api/balance";
 
-/// Read every live source and record what came back. Returns `{source: {"ok": bool, "note": text}}`.
+/// Read every live source and record what came back. Returns `{source: {"ok": bool, "note": text, ...}}`.
 pub fn refresh(ledger: &Ledger) -> Value {
     let mut report = serde_json::Map::new();
     report.insert("antigravity".into(), agy(ledger));
     report.insert("ollama_cloud".into(), ollama(ledger));
     report.insert("claude_code".into(), json!({"ok": false, "note": "read from a run's stream"}));
-    report.insert("grok_build".into(), json!({"ok": false, "note": "no remaining-pool signal"}));
+    report.insert("grok_build".into(), grok(ledger));
     Value::Object(report)
 }
 
@@ -51,6 +52,55 @@ fn agy(ledger: &Ledger) -> Value {
         let _ = ledger.record_signal(pool, quota);
     }
     json!({"ok": true, "note": format!("{} groups", groups.len())})
+}
+
+fn grok(ledger: &Ledger) -> Value {
+    let Some(binary) = on_path("grok") else {
+        return json!({"ok": false, "note": "grok not installed"});
+    };
+    let out = match run(Command::new(binary).args(["usage", "--json"]), None, GROK_TIMEOUT) {
+        Ok(out) => out,
+        Err(why) => return json!({"ok": false, "note": why}),
+    };
+    record_grok(ledger, &out)
+}
+
+fn record_grok(ledger: &Ledger, out: &str) -> Value {
+    let Ok(doc) = serde_json::from_str::<Value>(out.trim()) else {
+        return json!({"ok": false, "note": "grok usage did not read"});
+    };
+    let Some(quota) = signals::grok_usage(&doc) else {
+        let note = doc
+            .get("status")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && *s != "ok")
+            .map_or_else(
+                || "grok usage shape not recognized".to_owned(),
+                |s| format!("grok usage status: {s}"),
+            );
+        return json!({"ok": false, "note": note});
+    };
+    let _ = ledger.record_signal("grok_build", &quota);
+    let note = quota
+        .get("plan")
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+        .map_or_else(|| "usage read".to_owned(), |p| format!("{p} usage read"));
+    let mut entry = serde_json::Map::new();
+    entry.insert("ok".into(), Value::Bool(true));
+    entry.insert("note".into(), Value::String(note));
+    if let Some(warning) = payg_warning(&quota) {
+        entry.insert("warning".into(), Value::String(warning));
+    }
+    Value::Object(entry)
+}
+
+fn payg_warning(quota: &Value) -> Option<String> {
+    let mode = quota.pointer("/pay_as_you_go/mode").and_then(Value::as_str)?.trim();
+    if mode.is_empty() || mode.eq_ignore_ascii_case("off") || mode.eq_ignore_ascii_case("disabled") {
+        return None;
+    }
+    Some(format!("pay-as-you-go is {mode}: grok can bill past the plan; overage cap is 0"))
 }
 
 fn ollama(ledger: &Ledger) -> Value {
@@ -125,4 +175,72 @@ fn run(command: &mut Command, stdin: Option<&[u8]>, timeout: Duration) -> Result
     };
     let text = reader.join().unwrap_or_default();
     if status.success() { Ok(text) } else { Err(format!("exit {}", status.code().unwrap_or(-1))) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_ledger() -> (tempfile::TempDir, Ledger) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ledger = Ledger::open(&dir.path().join("state.db"), Vec::new())
+            .expect("ledger")
+            .with_clock(|| 1_797_000_000.0);
+        (dir, ledger)
+    }
+
+    #[test]
+    fn grok_records_signal_and_warns_only_when_payg_is_active() {
+        let (_dir, ledger) = test_ledger();
+        let pool = ledger.pools.iter().find(|p| p.pool_id == "grok_build").expect("grok pool").clone();
+
+        let active = r#"{"status":"ok","plan":"plus","period":"weekly","usedPercent":25.0,"resetsAt":"2026-12-13T17:55:20Z","payAsYouGo":{"mode":"auto","usedCents":0}}"#;
+        let report = record_grok(&ledger, active);
+        assert_eq!(report["ok"], json!(true));
+        assert_eq!(report["note"], "plus usage read");
+        assert_eq!(
+            report["warning"],
+            "pay-as-you-go is auto: grok can bill past the plan; overage cap is 0"
+        );
+        let windows = ledger.provider_windows(&pool);
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0]["window"], "seven_day");
+        assert_eq!(windows[0]["utilization"], 0.25);
+        assert_eq!(windows[0]["resets_at"], 1_797_184_520.0);
+
+        for quiet_mode in ["off", "disabled", "OFF", "Disabled"] {
+            let body = json!({
+                "status": "ok",
+                "period": "weekly",
+                "usedPercent": 10.0,
+                "resetsAt": "2026-12-13T17:55:20Z",
+                "payAsYouGo": {"mode": quiet_mode, "usedCents": 0}
+            })
+            .to_string();
+            let report = record_grok(&ledger, &body);
+            assert_eq!(report["ok"], json!(true));
+            assert!(report.get("warning").is_none(), "unexpected warning for {quiet_mode}");
+        }
+
+        let no_payg = r#"{"status":"ok","usedPercent":5.0,"resetsAt":"2026-12-13T17:55:20Z"}"#;
+        let report = record_grok(&ledger, no_payg);
+        assert_eq!(report["ok"], json!(true));
+        assert!(report.get("warning").is_none());
+    }
+
+    #[test]
+    fn grok_bad_output_reports_not_ok_without_recording() {
+        let (_dir, ledger) = test_ledger();
+        let pool = ledger.pools.iter().find(|p| p.pool_id == "grok_build").expect("grok pool").clone();
+
+        let bad_json = record_grok(&ledger, "not json");
+        assert_eq!(bad_json["ok"], json!(false));
+        assert!(bad_json["note"].as_str().is_some_and(|s| !s.is_empty()));
+
+        let non_ok = record_grok(&ledger, r#"{"status":"unauthenticated"}"#);
+        assert_eq!(non_ok["ok"], json!(false));
+        assert_eq!(non_ok["note"], "grok usage status: unauthenticated");
+
+        assert!(ledger.provider_windows(&pool).is_empty());
+    }
 }

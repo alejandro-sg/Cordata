@@ -510,6 +510,9 @@ impl Floor {
         if let Some(until) = limited {
             lines.push(vec![Span::styled(format!("  ⛔ limited for {}", short(until - now())), Style::new().fg(Color::Red))]);
         }
+        if let Some(warning) = live.and_then(|l| l.get(pool_id)).and_then(|r| r.get("warning")).and_then(Value::as_str).filter(|w| !w.is_empty()) {
+            lines.push(vec![Span::styled(format!("  ⚠ {warning}"), Style::new().fg(Color::Red))]);
+        }
         if self.expanded.contains(pool_id) {
             for text in detail(pool, live) {
                 lines.push(vec![Span::styled(format!("    {text}"), Style::new().fg(Color::Gray))]);
@@ -995,5 +998,36 @@ mod tests {
         let second = floor.on_mouse(&mut app, testing::click(x, y));
         assert_eq!(second.open, Some(Kind::Board));
         assert!(matches!(second.effect, Some(Effect::Board { run: Some(ref r), .. }) if r == "run-ccc"));
+    }
+
+    #[test]
+    fn grok_weekly_window_and_payg_warning_show_on_card() {
+        let data = serde_json::json!({
+            "pools": [
+                {
+                    "pool_id": "grok_build",
+                    "unit": "usd",
+                    "limit": null,
+                    "provider_pct": 0.0838,
+                    "level": "ok",
+                    "windows": [{"window": "seven_day", "utilization": 0.0838, "resets_at": 4.0e9}]
+                }
+            ],
+            "runs": [],
+            "open_runs": [],
+            "live": {
+                "grok_build": {
+                    "ok": true,
+                    "note": "plus usage read",
+                    "warning": "pay-as-you-go is auto: grok can bill past the plan; overage cap is 0"
+                }
+            }
+        });
+        let mut floor = Floor::loading();
+        floor.loaded(&cordata_view::shell::Outcome { output: data.to_string(), code: Some(0), timed_out: false, cut: false });
+        let out = shown(floor, &testing::app(), 130);
+        for needle in ["GROK", "[LIVE]", "week", "8%", "⚠", "grok can bill past the plan"] {
+            assert!(out.contains(needle), "missing {needle} in\n{out}");
+        }
     }
 }
