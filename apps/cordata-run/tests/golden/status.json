@@ -154,5 +154,23 @@
       "state": "paused",
       "updated": 1700000100.0
     }
-  ]
+  ],
+  "shunt": {
+    "hooks": {
+      "claude": "off",
+      "grok": "off"
+    },
+    "mcp": false,
+    "backend": "ollama_cloud::deepseek-v4.1-flash",
+    "config_error": null,
+    "ledger": {
+      "entries": 0,
+      "denies": 0,
+      "worker_input": 0,
+      "worker_output": 0,
+      "avoided_est": 0,
+      "recent": []
+    },
+    "orchestrated": false
+  }
 }

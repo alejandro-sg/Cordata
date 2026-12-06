@@ -244,7 +244,8 @@ mod tests {
         assert!(answer["content"][0]["text"].as_str().unwrap().contains("= 17"), "{answer}");
         let totals = ledger::totals(&dir.path().join("home"));
         assert_eq!(totals["entries"], 1);
-        assert!(totals["avoided_est"].as_u64().unwrap() > 0);
+        assert!(ledger::recent(&dir.path().join("home"), 1)[0].avoided_est > 0, "the answer keeps its own estimate");
+        assert_eq!(totals["avoided_est"], 0, "the totals count denies only");
 
         assert_eq!(call(&s, "bulk_read", json!({"paths": [".env"]}))["isError"], true);
         assert_eq!(call(&s, "bulk_read", json!({"paths": ["/etc/hosts"]}))["isError"], true);

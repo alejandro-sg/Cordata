@@ -63,6 +63,41 @@ pub fn also_loaded(host: Host, scope: Scope, cwd: &Path, user_home: Option<&Path
     (host == Host::Grok).then(|| target(Host::Claude, scope, cwd, user_home).ok()).flatten()
 }
 
+/// The project's MCP server file. Claude Code reads it (and asks once before it starts a project server); Grok reads
+/// Claude's MCP configuration too.
+pub fn mcp_target(cwd: &Path) -> PathBuf {
+    cwd.join(".mcp.json")
+}
+
+const MCP_NAME: &str = "cordata_shunt";
+
+/// `doc` (a `.mcp.json`) with the shunt's server added or replaced, every other server kept.
+pub fn with_mcp(mut doc: Value, binary: &Path) -> Result<Value, String> {
+    if doc.is_null() {
+        doc = json!({});
+    }
+    let root = doc.as_object_mut().ok_or("the MCP file is not a JSON object")?;
+    let servers = root.entry("mcpServers").or_insert_with(|| json!({}));
+    let servers = servers.as_object_mut().ok_or("`mcpServers` is not an object")?;
+    servers.insert(MCP_NAME.into(), json!({"command": binary.to_string_lossy(), "args": ["mcp"]}));
+    Ok(doc)
+}
+
+/// `doc` without the shunt's server; an emptied file becomes `{}`.
+pub fn without_mcp(mut doc: Value) -> Value {
+    if let Some(servers) = doc.get_mut("mcpServers").and_then(Value::as_object_mut) {
+        servers.remove(MCP_NAME);
+        if servers.is_empty() {
+            doc.as_object_mut().map(|d| d.remove("mcpServers"));
+        }
+    }
+    doc
+}
+
+pub fn has_mcp(doc: &Value) -> bool {
+    doc.pointer(&format!("/mcpServers/{MCP_NAME}")).is_some()
+}
+
 /// Whether `settings` already holds this hook.
 pub fn has_hook(settings: &Value) -> bool {
     settings.pointer("/hooks/PreToolUse").and_then(Value::as_array).is_some_and(|l| l.iter().any(is_ours))

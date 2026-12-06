@@ -496,9 +496,9 @@ mod resume;
 pub use resume::resume;
 
 pub fn status_cmd(as_json: bool, live: bool) -> i32 {
-    let ledger = match Ledger::open_default(config::pools(&settings_for(
-        &std::env::current_dir().unwrap_or_default(),
-    ))) {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let settings = settings_for(&cwd);
+    let ledger = match Ledger::open_default(config::pools(&settings)) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("cannot open the ledger: {e}");
@@ -510,6 +510,13 @@ pub fn status_cmd(as_json: bool, live: bool) -> i32 {
     if let Some(report) = report {
         data["live"] = report;
     }
+    let mut shunt = cordata_shunt::state::state(
+        &cwd,
+        harness_security::env::cordata_home().as_deref(),
+        harness_security::env::user_home().as_deref(),
+    );
+    shunt["orchestrated"] = serde_json::json!(config::setting_bool(&settings, "shunt.enabled", false));
+    data["shunt"] = shunt;
     if as_json {
         println!(
             "{}",

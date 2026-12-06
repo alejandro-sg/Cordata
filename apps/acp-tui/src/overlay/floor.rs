@@ -36,8 +36,7 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 
 /// The policy the floor states: decisions 5 through 10 of `docs/shunt-orchestrator.md`.
 const POLICY: &[&str] = &[
-    "shunt off",
-    "file text stays on this machine",
+    "shunt text goes only to Ollama, never a credential file",
     "overage cap 0",
     "grok routes as Plus: medium, 256k, Fast off",
     "no XAI_API_KEY",
@@ -88,6 +87,8 @@ pub struct Floor {
     last_attention: HashMap<String, Attention>,
     hits: Vec<(Rect, Hit)>,
     refresh_every: Duration,
+    /// What the shunt ledger gained at the last read.
+    shunt_moved: Option<(Instant, super::shunt_card::Moved)>,
 }
 
 impl Floor {
@@ -106,6 +107,7 @@ impl Floor {
             last_attention: HashMap::new(),
             hits: Vec::new(),
             refresh_every: REFRESH,
+            shunt_moved: None,
         }
     }
 
@@ -140,6 +142,11 @@ impl Floor {
         let readings = |v: &Value| -> HashMap<String, f64> {
             pools(v).iter().flat_map(|p| bars(p).into_iter().map(move |b| (format!("{}/{}", id(p), b.name), b.fraction))).collect()
         };
+        let (was, is) = (super::shunt_card::counts(&before["shunt"]), super::shunt_card::counts(&next["shunt"]));
+        if is != was {
+            let moved = super::shunt_card::Moved { blocked: is.0.saturating_sub(was.0), answered: is.1.saturating_sub(was.1) };
+            self.shunt_moved = Some((now, moved));
+        }
         let (old, new) = (readings(before), readings(next));
         for (key, value) in &new {
             let delta = old.get(key).map_or(0.0, |was| value - was);
@@ -280,7 +287,8 @@ impl Floor {
         self.strip(app, &rows, buffer, Rect::new(body.x, body.y, body.width, 1));
         let policy = policy_lines(body.width.saturating_sub(4) as usize);
         let policy_h = policy.len() as u16 + 2;
-        let main = Rect::new(body.x, body.y + 2, body.width, body.height.saturating_sub(2 + policy_h));
+        let shunt_h = if body.height >= 18 { 5 } else { 0 };
+        let main = Rect::new(body.x, body.y + 2, body.width, body.height.saturating_sub(2 + policy_h + shunt_h));
         let (left, right) = if body.width >= 104 {
             let lw = (body.width * 2 / 5).max(40);
             (Rect::new(main.x, main.y, lw, main.height), Rect::new(main.x + lw + 1, main.y, main.width - lw - 1, main.height))
@@ -290,6 +298,15 @@ impl Floor {
         };
         self.attention_panel(app, &rows, buffer, left);
         self.pools_panel(app, buffer, right);
+        if shunt_h > 0 {
+            let moved = self.shunt_moved.filter(|(at, _)| at.elapsed() < FLASH).map(|(_, m)| m);
+            let rect = Rect::new(body.x, body.y + body.height - policy_h - shunt_h, body.width, shunt_h);
+            let inner = panel(buffer, rect, "SHUNT", moved.is_some());
+            let shunt = self.data.as_ref().and_then(|d| d.get("shunt"));
+            for (i, line) in super::shunt_card::lines(shunt, moved).into_iter().enumerate().take(inner.height as usize) {
+                put(buffer, inner.x, inner.y + i as u16, line, inner.width);
+            }
+        }
         let inner = panel(buffer, Rect::new(body.x, body.y + body.height - policy_h, body.width, policy_h), "POLICY", false);
         for (i, line) in policy.into_iter().enumerate() {
             put(buffer, inner.x, inner.y + i as u16, line, inner.width);
@@ -861,7 +878,10 @@ mod tests {
                 {"run_id": "run-bbb", "state": "done", "goal": "old", "updated": 1.0, "needs_you": []}
             ],
             "open_runs": [{"run_id": "run-aaa", "state": "paused"}, {"run_id": "run-ccc", "state": "execute", "updated": 1.0}, {"run_id": "run-ddd", "state": "execute"}],
-            "live": {"antigravity": {"ok": true, "note": "2 groups"}}
+            "live": {"antigravity": {"ok": true, "note": "2 groups"}},
+            "shunt": {"hooks": {"claude": "project", "grok": "off"}, "mcp": true, "orchestrated": false,
+                      "backend": "ollama_cloud::deepseek-v4.1-flash",
+                      "ledger": {"entries": 1, "denies": 1, "worker_input": 0, "worker_output": 0, "avoided_est": 900, "recent": []}}
         })
     }
 
@@ -906,7 +926,7 @@ mod tests {
         assert!(ghost.contains("quiet") && !ghost.contains("working"), "an open run silent for weeks is not working: {ghost}");
         assert!(out.lines().find(|l| l.contains("run ddd")).unwrap().contains("working"), "{out}");
         assert!(out.contains("1 NEED YOU") || out.contains("2 NEED YOU"), "{out}");
-        for needle in ["FLOOR", "shunt off", "overage cap 0", "file text stays on this machine", "Fast off"] {
+        for needle in ["FLOOR", "SHUNT", "BLOCKED 1", "overage cap 0", "only to Ollama", "Fast off"] {
             assert!(out.contains(needle), "missing {needle} in\n{out}");
         }
     }

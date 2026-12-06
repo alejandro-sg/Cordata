@@ -36,7 +36,8 @@ pub fn append(home: &Path, entry: &Entry) -> std::io::Result<()> {
     writeln!(file, "{}", serde_json::to_string(entry).map_err(std::io::Error::other)?)
 }
 
-/// Totals of every entry: `{entries, denies, worker_input, worker_output, avoided_est}`.
+/// Totals of every entry: `{entries, denies, worker_input, worker_output, avoided_est}`. `avoided_est` sums the denies
+/// only: an answer after a deny is about the same file, so adding its estimate too would count those tokens twice.
 pub fn totals(home: &Path) -> serde_json::Value {
     let text = std::fs::read_to_string(path(home)).unwrap_or_default();
     let entries: Vec<Entry> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
@@ -45,8 +46,17 @@ pub fn totals(home: &Path) -> serde_json::Value {
         "denies": entries.iter().filter(|e| e.kind == "deny").count(),
         "worker_input": entries.iter().map(|e| e.worker_input).sum::<u64>(),
         "worker_output": entries.iter().map(|e| e.worker_output).sum::<u64>(),
-        "avoided_est": entries.iter().map(|e| e.avoided_est).sum::<u64>(),
+        "avoided_est": entries.iter().filter(|e| e.kind == "deny").map(|e| e.avoided_est).sum::<u64>(),
     })
+}
+
+/// The last `n` entries, newest first.
+pub fn recent(home: &Path, n: usize) -> Vec<Entry> {
+    let text = std::fs::read_to_string(path(home)).unwrap_or_default();
+    let mut entries: Vec<Entry> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    entries.reverse();
+    entries.truncate(n);
+    entries
 }
 
 pub fn now() -> f64 {
@@ -65,6 +75,6 @@ mod tests {
             .unwrap();
         let t = totals(dir.path());
         assert_eq!((t["entries"].as_u64(), t["denies"].as_u64()), (Some(2), Some(1)));
-        assert_eq!((t["worker_input"].as_u64(), t["avoided_est"].as_u64()), (Some(1000), Some(1900)));
+        assert_eq!((t["worker_input"].as_u64(), t["avoided_est"].as_u64()), (Some(1000), Some(900)), "the answer's file is not counted twice");
     }
 }

@@ -76,35 +76,68 @@ fn install_cmd(args: &[String]) -> Result<ExitCode, String> {
     }
     let scope = if flag(args, "--user") { install::Scope::User } else { install::Scope::Project };
     let home = harness_security::env::user_home();
-    let path = install::target(host, scope, &cwd(), home.as_deref())?;
+    let cwd = cwd();
+    let path = install::target(host, scope, &cwd, home.as_deref())?;
     let remove = flag(args, "--remove");
-    if let Some(other) = install::also_loaded(host, scope, &cwd(), home.as_deref()).filter(|_| !remove) {
+    if let Some(other) = install::also_loaded(host, scope, &cwd, home.as_deref()).filter(|_| !remove) {
         if install::read_settings(&other).is_ok_and(|s| install::has_hook(&s)) {
             return Err(format!("{} already holds the cordata-shunt hook, and this host loads it from there too; \
                                 installing here would run it twice", other.display()));
         }
     }
+    // The hook file, then (in a project) the MCP server the deny reason points the model at.
+    let mut writes = Vec::new();
     let before = install::read_settings(&path)?;
     let after = if remove { install::without_hook(before.clone()) } else { install::with_hook(before.clone(), install::entry(host, &binary))? };
-    if after == before {
-        println!("{}: already as asked; nothing to write", path.display());
+    writes.push((path, before, after));
+    if scope == install::Scope::Project {
+        let mcp = install::mcp_target(&cwd);
+        let before = install::read_settings(&mcp)?;
+        let others_keep_it = [shunt_core::Host::Claude, shunt_core::Host::Grok].into_iter().filter(|h| *h != host).any(|h| {
+            install::target(h, scope, &cwd, home.as_deref()).ok().and_then(|p| install::read_settings(&p).ok()).is_some_and(|s| install::has_hook(&s))
+        });
+        let after = match (remove, others_keep_it) {
+            (false, _) => install::with_mcp(before.clone(), &binary)?,
+            (true, false) => install::without_mcp(before.clone()),
+            (true, true) => before.clone(),
+        };
+        writes.push((mcp, before, after));
+    }
+    writes.retain(|(_, before, after)| before != after);
+    if writes.is_empty() {
+        println!("already as asked; nothing to write");
         return Ok(ExitCode::SUCCESS);
     }
-    println!("{}", serde_json::to_string_pretty(&after).expect("serializes"));
-    if !flag(args, "--yes") && !confirm(&path)? {
+    for (path, _, after) in &writes {
+        println!("{}:\n{}", path.display(), serde_json::to_string_pretty(after).expect("serializes"));
+    }
+    let paths: Vec<&Path> = writes.iter().map(|(p, _, _)| p.as_path()).collect();
+    if !flag(args, "--yes") && !confirm(&paths)? {
         println!("not written");
         return Ok(ExitCode::from(1));
     }
-    install::write_settings(&path, &after)?;
-    println!("written: {}", path.display());
-    if host == shunt_core::Host::Grok && scope == install::Scope::Project && !remove {
-        println!("grok runs project hooks once the folder is trusted: /hooks-trust in a grok session");
+    for (path, _, after) in &writes {
+        install::write_settings(path, after)?;
+        println!("written: {}", path.display());
+    }
+    if remove {
+        return Ok(ExitCode::SUCCESS);
+    }
+    match (host, scope) {
+        (shunt_core::Host::Grok, install::Scope::Project) => println!("grok runs project hooks once the folder is trusted: /hooks-trust in a grok session"),
+        (shunt_core::Host::Claude, install::Scope::Project) => println!("claude asks once before it starts the project's cordata_shunt MCP server"),
+        (_, install::Scope::User) => println!(
+            "user-wide hook only; register the MCP server yourself: claude mcp add --scope user cordata_shunt -- {} mcp",
+            binary.display()
+        ),
+        _ => {}
     }
     Ok(ExitCode::SUCCESS)
 }
 
-fn confirm(path: &Path) -> Result<bool, String> {
-    print!("Write the settings above to {}? [y/N] ", path.display());
+fn confirm(paths: &[&Path]) -> Result<bool, String> {
+    let names: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    print!("Write the above to {}? [y/N] ", names.join(" and "));
     std::io::stdout().flush().map_err(|e| e.to_string())?;
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())?;
