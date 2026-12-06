@@ -81,6 +81,57 @@ impl Notifier for Osascript {
     }
 }
 
+/// Through Rex when this process runs in a Rex terminal (`REX_BLOCK` set), else [`Osascript`]. Rex shows an OSC 777
+/// notification with its own title ("Cordata"), where `osascript` posts as Script Editor. A command Claude Code runs,
+/// such as its status line, has no controlling terminal and a captured stdout, so the sequence goes to the nearest
+/// ancestor's terminal: a pty of this user that the process descends from.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Auto;
+
+impl Notifier for Auto {
+    fn notify(&self, n: &Notification) -> Outcome {
+        if std::env::var_os("REX_BLOCK").is_none() {
+            return Osascript.notify(n);
+        }
+        if let Err(why) = system_allowed() {
+            return Outcome::Silenced(why);
+        }
+        let Some(tty) = ancestor_tty() else { return Osascript.notify(n) };
+        // Write only to an existing terminal device: never create or truncate a file.
+        let written = std::fs::OpenOptions::new().write(true).open(&tty).and_then(|mut f| {
+            use std::io::Write as _;
+            f.write_all(Osc::SevenSevenSeven.sequence(&n.title, &n.body).as_bytes())
+        });
+        if written.is_ok() { Outcome::Posted } else { Osascript.notify(n) }
+    }
+}
+
+/// The terminal device of this process or its nearest ancestor that has one (`ps`, at most 8 levels).
+pub fn ancestor_tty() -> Option<std::path::PathBuf> {
+    let mut pid = std::process::id();
+    for _ in 0..8 {
+        let out = std::process::Command::new("/bin/ps").args(["-o", "ppid=,tty=", "-p", &pid.to_string()]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut fields = text.split_whitespace();
+        let (ppid, tty) = (fields.next()?.parse::<u32>().ok()?, fields.next().unwrap_or("??"));
+        if let Some(device) = tty_device(tty) {
+            return Some(device);
+        }
+        if ppid <= 1 {
+            return None;
+        }
+        pid = ppid;
+    }
+    None
+}
+
+/// `ps`'s tty column as a device path: `ttys003` → `/dev/ttys003`; `??` (none) and anything else → `None`.
+fn tty_device(column: &str) -> Option<std::path::PathBuf> {
+    let name = if column.starts_with("tty") { column.to_owned() } else { format!("tty{column}") };
+    let plain = column != "??" && !column.is_empty() && name.len() <= 16 && name.chars().all(|c| c.is_ascii_alphanumeric());
+    plain.then(|| std::path::Path::new("/dev").join(name))
+}
+
 /// A terminal's notification sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Osc {
@@ -137,6 +188,15 @@ mod tests {
         assert!(dev_build(std::path::Path::new("/r/Cordata/target/debug/deps/cordata_run-1a2b")));
         assert!(dev_build(std::path::Path::new("/r/Cordata/target/release/deps/harness_notify-9f")), "release test binaries too");
         assert_eq!(Silent.notify(&Notification { title: String::new(), body: String::new() }), Outcome::Silenced("silent backend"));
+    }
+
+    #[test]
+    fn a_ps_tty_column_becomes_a_device_or_nothing() {
+        assert_eq!(tty_device("ttys003"), Some(std::path::PathBuf::from("/dev/ttys003")));
+        assert_eq!(tty_device("s003"), Some(std::path::PathBuf::from("/dev/ttys003")), "the short form some ps print");
+        for none in ["??", "", "../x", "ttys0/../../etc", "ttyreallyreallylongname"] {
+            assert_eq!(tty_device(none), None, "{none}");
+        }
     }
 
     #[test]

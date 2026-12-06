@@ -11,7 +11,9 @@ These are Claude Code's hooks, not Cordata's own tool hooks (`.cordata/hooks.jso
 A program prints an escape sequence when its state changes:
 
 ```text
-\x1b]7501;state=<idle|working|done|blocked|error>[;kind=<permission|question|auth>]\x07
+\x1b]7501;state=<idle|working|done|blocked|error>[:kind=<permission|question|auth>]\x07
+
+Pairs are joined by `:` (Program Status Protocol rev 0.4, the format Rex and herdr read); Cordata.app also still reads the older `;`. Cordata's own terminal client reports `app=cordata` with a base64 `title` and `msg`, and clears its record on exit.
 ```
 
 Fields are separated by `;`. `blocked` and `error` show as blocked, `idle` and `done` as idle. The dock terminal's
@@ -31,7 +33,7 @@ project's `.claude/settings.json`:
     ],
     "Notification": [
       { "matcher": "permission_prompt",
-        "hooks": [{ "type": "command", "command": "printf '\\033]7501;state=blocked;kind=permission\\007' > /dev/tty" }] },
+        "hooks": [{ "type": "command", "command": "printf '\\033]7501;state=blocked:kind=permission\\007' > /dev/tty" }] },
       { "matcher": "idle_prompt",
         "hooks": [{ "type": "command", "command": "printf '\\033]7501;state=idle\\007' > /dev/tty" }] }
     ],
@@ -52,6 +54,6 @@ Not verified against a running Claude Code in this repository: check the field n
 | state | sequence |
 |---|---|
 | working | `\x1b]7501;state=working\x07` |
-| waiting on an approval | `\x1b]7501;state=blocked;kind=permission\x07` |
+| waiting on an approval | `\x1b]7501;state=blocked:kind=permission\x07` |
 | done | `\x1b]7501;state=done\x07` |
 | idle, connecting, closed | `\x1b]7501;state=idle\x07` |

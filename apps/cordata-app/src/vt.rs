@@ -51,7 +51,8 @@ impl<'a> Launch<'a> {
 }
 
 /// Parse OSC 7501 escape sequences from the byte stream:
-/// Format: `\x1b]7501;state=<state>[;kind=<kind>]\x07` or `\x1b]7501;... \x1b\\`
+/// Format (Program Status Protocol rev 0.4): `\x1b]7501;state=<state>[:kind=<kind>][:app=…]\x07` or ending `\x1b\\`;
+/// pairs are joined by `:`. Cordata's terminal client before 2026-12-06 joined them with `;`, which is still read.
 /// States: working, blocked, idle, done, error
 /// Kinds: permission, question, auth
 /// What a program declared over OSC 7501: its state and an optional kind.
@@ -77,7 +78,7 @@ pub fn parse_osc_7501(bytes: &[u8]) -> Declared {
             if let Ok(payload) = std::str::from_utf8(&bytes[abs_start..end]) {
                 let mut state_str = None;
                 let mut kind_str = None;
-                for part in payload.split(';') {
+                for part in payload.split([';', ':']) {
                     let part = part.trim();
                     if let Some(val) = part.strip_prefix("state=") {
                         state_str = Some(val);
@@ -782,5 +783,10 @@ mod tests {
             Some((crate::detect::State::Idle, None))
         );
         assert_eq!(parse_osc_7501(b"no osc here"), None);
+        assert_eq!(
+            parse_osc_7501(b"\x1b]7501;state=blocked:kind=permission:app=cordata:title=Q29yZGF0YQ==\x07"),
+            Some((crate::detect::State::Blocked, Some("permission".into()))),
+            "the spec's `:` pairs, with app and base64 title"
+        );
     }
 }

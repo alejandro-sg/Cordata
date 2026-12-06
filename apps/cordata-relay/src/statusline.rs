@@ -79,10 +79,10 @@ pub fn owed(windows: &[Window], sent: &mut BTreeMap<String, f64>) -> Vec<Notific
             Forecast::Limit { seconds } => format!(", about {} to the limit", forecast::duration(seconds)),
             _ => String::new(),
         };
-        let title = if level >= LEVELS[1] { "Claude almost out" } else { "Claude relay ready" };
+        let gist = if level >= LEVELS[1] { "Claude is almost out" } else { "Claude is running low" };
         out.push(Notification {
-            title: title.into(),
-            body: format!("{} window at {pct}%{eta}. `cordata relay` continues this session in agy or grok.", short(&w.name)),
+            title: "Cordata".into(),
+            body: format!("{gist}: {} window at {pct}%{eta}. `cordata relay` continues this session in agy or grok.", short(&w.name)),
         });
     }
     out
@@ -221,7 +221,7 @@ pub fn main(home: &Path) -> i32 {
     let mut input = String::new();
     let _ = std::io::stdin().take(MAX_INPUT).read_to_string(&mut input);
     let ledger = Ledger::open_default(Vec::new()).ok();
-    let text = render(&input, home, ledger.as_ref(), &harness_notify::Osascript, true);
+    let text = render(&input, home, ledger.as_ref(), &harness_notify::Auto, true);
     if !text.is_empty() {
         println!("{text}");
     }

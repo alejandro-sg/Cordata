@@ -31,8 +31,9 @@ impl Caps {
     pub fn detect(env: impl Fn(&str) -> Option<String>) -> Self {
         let off = |name: &str| env(name).is_some_and(|v| v == "off");
         let program = env("TERM_PROGRAM").unwrap_or_default();
-        // Inside tmux or screen these would need passthrough; inside herdr, herdr notifies on its own reports.
-        let wrapped = env("TMUX").is_some() || env("STY").is_some() || env("HERDR_ENV").is_some_and(|v| v == "1");
+        // Inside tmux or screen these would need passthrough; inside herdr or Rex, the multiplexer notifies on its own
+        // from the OSC 7501 reports (a notification of ours would come twice).
+        let wrapped = env("TMUX").is_some() || env("STY").is_some() || env("HERDR_ENV").is_some_and(|v| v == "1") || program == "rex";
         let quiet = off("CORDATA_NOTIFY");
         let notify = match program.as_str() {
             _ if quiet || wrapped => Notify::Off,
@@ -94,15 +95,23 @@ pub fn progress_sequence(state: TabState) -> &'static str {
     }
 }
 
-/// Declared agent state sequence (OSC 7501) understood by Herdr, Cordata, and compliant hosts.
+/// The Program Status Protocol report (OSC 7501, rev 0.4: Rex, herdr): pairs joined by `:`, `title` and `msg` in
+/// base64. A report replaces its record, so each one repeats `app` and `title` ("Cordata"). A multiplexer that reads
+/// it shows the state on Cordata's tab and notifies by its own settings.
 pub fn osc_7501_sequence(state: TabState) -> &'static str {
     match state {
-        TabState::Working => "\x1b]7501;state=working\x07",
-        TabState::NeedsApproval => "\x1b]7501;state=blocked;kind=permission\x07",
-        TabState::Done => "\x1b]7501;state=done\x07",
-        TabState::Connecting | TabState::Idle | TabState::Closed => "\x1b]7501;state=idle\x07",
+        // "Working"
+        TabState::Working => "\x1b]7501;state=working:app=cordata:title=Q29yZGF0YQ==:msg=V29ya2luZw==\x07",
+        // "Needs your approval"
+        TabState::NeedsApproval => "\x1b]7501;state=blocked:kind=permission:app=cordata:title=Q29yZGF0YQ==:msg=TmVlZHMgeW91ciBhcHByb3ZhbA==\x07",
+        // "Finished"
+        TabState::Done => "\x1b]7501;state=done:app=cordata:title=Q29yZGF0YQ==:msg=RmluaXNoZWQ=\x07",
+        TabState::Connecting | TabState::Idle | TabState::Closed => "\x1b]7501;state=idle:app=cordata:title=Q29yZGF0YQ==\x07",
     }
 }
+
+/// Removes every status record this terminal holds: Cordata is gone, so nothing of it should stay on the tab.
+pub const OSC_7501_CLEAR: &str = "\x1b]7501;state=clear\x07";
 
 pub fn notification(kind: Notify, title: &str, body: &str) -> Option<String> {
     // The sequences are `harness-notify`'s (one copy for every front end).
@@ -156,7 +165,7 @@ pub fn enter(caps: &Caps) -> &'static str {
 /// What to write on the way out, a crash included: the progress bar cleared and the old title back.
 pub fn restore(caps: &Caps) -> String {
     let mut out = String::new();
-    out.push_str(osc_7501_sequence(TabState::Idle));
+    out.push_str(OSC_7501_CLEAR);
     if caps.progress {
         out.push_str(progress_sequence(TabState::Idle));
     }
@@ -188,6 +197,41 @@ mod tests {
         let quiet = caps(&[("TERM_PROGRAM", "iTerm.app"), ("CORDATA_NOTIFY", "off"), ("CORDATA_TITLE", "off")]);
         assert!(!quiet.bell && !quiet.title && quiet.notify == Notify::Off);
         assert!(caps(&[("WT_SESSION", "x")]).progress);
+        let rex = caps(&[("TERM_PROGRAM", "rex")]);
+        assert!(rex.notify == Notify::Off && !rex.progress && rex.title, "Rex notifies from OSC 7501 itself");
+    }
+
+    #[test]
+    fn status_reports_follow_the_program_status_protocol() {
+        use base64_free_decode as d;
+        for state in [TabState::Working, TabState::NeedsApproval, TabState::Done, TabState::Idle] {
+            let s = osc_7501_sequence(state);
+            let body = s.strip_prefix("\x1b]7501;").and_then(|b| b.strip_suffix('\x07')).expect("one OSC 7501");
+            // pairs := pair (":" pair)*, value := [A-Za-z0-9_.,+/=-]*
+            for pair in body.split(':') {
+                let (key, value) = pair.split_once('=').expect("key=value");
+                assert!(!key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase()), "{pair}");
+                assert!(value.chars().all(|c| c.is_ascii_alphanumeric() || "_.,+/=-".contains(c)), "{pair}");
+            }
+            assert!(body.contains(":app=cordata:") && d(body, "title") == "Cordata", "{body}");
+        }
+        assert!(osc_7501_sequence(TabState::NeedsApproval).starts_with("\x1b]7501;state=blocked:kind=permission:"));
+        assert_eq!(d(osc_7501_sequence(TabState::NeedsApproval), "msg"), "Needs your approval");
+        assert_eq!(d(osc_7501_sequence(TabState::Done), "msg"), "Finished");
+        assert!(restore(&caps(&[("TERM_PROGRAM", "rex")])).starts_with(OSC_7501_CLEAR));
+    }
+
+    /// The base64 value of `key` in a report, decoded (standard alphabet, test-only).
+    fn base64_free_decode(report: &str, key: &str) -> String {
+        let value = report.split([';', ':', '\x07']).find_map(|p| p.strip_prefix(&format!("{key}="))).expect(key);
+        let table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let bits: Vec<u8> = value.trim_end_matches('=').chars().map(|c| table.find(c).expect("base64") as u8).collect();
+        let mut out = Vec::new();
+        for chunk in bits.chunks(4) {
+            let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (u32::from(*b) << (18 - 6 * i)));
+            out.extend(n.to_be_bytes()[1..chunk.len()].iter());
+        }
+        String::from_utf8(out).expect("utf-8")
     }
 
     #[test]
@@ -213,15 +257,15 @@ mod tests {
         let caps = caps(&[("TERM_PROGRAM", "ghostty")]);
         let mut shown = Shown::default();
         let first = shown.update(&caps, TabState::Working, 0, "t");
-        assert!(first.contains("\x1b]2;⠋ t · cordata\x07") && first.contains("\x1b]9;4;3\x07") && first.contains("\x1b]7501;state=working\x07"));
+        assert!(first.contains("\x1b]2;⠋ t · cordata\x07") && first.contains("\x1b]9;4;3\x07") && first.contains(osc_7501_sequence(TabState::Working)));
         assert_eq!(shown.update(&caps, TabState::Working, 0, "t"), "");
         let next = shown.update(&caps, TabState::Working, 1, "t");
         assert!(next.contains('⠙') && !next.contains("9;4") && !next.contains("7501"), "the spinner moves, other sequences stay");
         assert!(shown.update(&caps, TabState::Idle, 1, "t").contains("\x1b]9;4;0\x07"));
-        assert_eq!(restore(&caps), format!("\x1b]7501;state=idle\x07\x1b]9;4;0\x07{POP_TITLE}"));
+        assert_eq!(restore(&caps), format!("{OSC_7501_CLEAR}\x1b]9;4;0\x07{POP_TITLE}"));
         assert_eq!(enter(&caps), PUSH_TITLE);
         let iterm = super::Caps { title: false, ..caps };
-        assert_eq!(restore(&Caps { progress: false, ..iterm }), "\x1b]7501;state=idle\x07");
+        assert_eq!(restore(&Caps { progress: false, ..iterm }), OSC_7501_CLEAR);
     }
 
     #[test]
