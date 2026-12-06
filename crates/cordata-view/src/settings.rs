@@ -354,6 +354,9 @@ fn flatten(map: &Map<String, Value>, prefix: &str, out: &mut Vec<(String, Value)
     }
 }
 
+/// Settings of features that were removed (screen capture, the old folder-trust list). Ignored quietly.
+const RETIRED: [&str; 2] = ["capture", "trustedProjects"];
+
 fn check(key: &str, value: &Value, location: &str) -> Result<(), String> {
     let leaf = key.rsplit('.').next().unwrap_or(key);
     if SECRET_KEY.is_match(leaf) {
@@ -530,6 +533,20 @@ impl Store {
             let location = self.path(scope).display().to_string();
             let mut flat = Vec::new();
             flatten(&read_json(&self.path(scope), &mut result.warnings), "", &mut flat);
+            // Keys a removed feature left behind: one line per file, not one per key.
+            let mut retired: Vec<&str> = Vec::new();
+            for (key, _) in &flat {
+                if let Some(name) = RETIRED.iter().find(|r| key == *r || key.starts_with(&format!("{r}.")))
+                    && !retired.contains(name)
+                {
+                    retired.push(name);
+                }
+            }
+            if !retired.is_empty() {
+                let names: Vec<String> = retired.iter().map(|r| if *r == "trustedProjects" { (*r).to_owned() } else { format!("{r}.*") }).collect();
+                result.warnings.push(format!("{location}: {} left from removed features, ignored (delete to quiet this)", names.join(", ")));
+            }
+            flat.retain(|(key, _)| !RETIRED.iter().any(|r| key == r || key.starts_with(&format!("{r}."))));
             for (key, value) in flat {
                 if scope != Scope::User && USER_ONLY_PREFIXES.iter().any(|prefix| key.starts_with(prefix)) {
                     result.warnings.push(format!("{location}: '{key}' is only read from the user file, ignored"));
@@ -680,6 +697,15 @@ mod tests {
         ] {
             assert!(text.contains(needle), "missing {needle:?} in\n{text}");
         }
+    }
+
+    #[test]
+    fn retired_keys_make_one_line_per_file() {
+        let sb = sandbox();
+        put(&sb.store, Scope::User, r#"{"capture":{"enabled":true,"allowlist":["a.b"],"screenshot":false},"trustedProjects":["/x"]}"#);
+        let warnings = sb.store.load().warnings;
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("capture.*, trustedProjects left from removed features"), "{}", warnings[0]);
     }
 
     #[test]

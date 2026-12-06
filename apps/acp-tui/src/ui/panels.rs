@@ -136,14 +136,27 @@ fn permission_panel(app: &App, width: u16) -> Option<Panel> {
         std::path::Path::new(cwd),
         info.reason.as_deref(),
     );
+    // Two columns, wrapped (at most three rows each) rather than cut mid-word.
     let col_w = (inner_width.saturating_sub(6) / 2).max(12);
-    let allowed_text = truncate(&format!("If allowed ↵: {}", analysis.if_allowed), col_w);
-    let denied_text = truncate(&format!("If denied (Esc): {}", analysis.if_denied), col_w);
-    lines.push(Line::from(vec![
-        Span::styled(allowed_text, Style::new().fg(Color::Gray)),
-        Span::styled("   │ ", Style::new().fg(Color::DarkGray)),
-        Span::styled(denied_text, Style::new().fg(Color::DarkGray)),
-    ]));
+    let column = |text: String| {
+        let mut rows = wrap(&text, col_w);
+        if rows.len() > 3 {
+            rows.truncate(3);
+            rows[2] = truncate(&format!("{}…", rows[2]), col_w);
+        }
+        rows
+    };
+    let allowed = column(format!("If allowed ↵: {}", analysis.if_allowed));
+    let denied = column(format!("If denied (Esc): {}", analysis.if_denied));
+    for i in 0..allowed.len().max(denied.len()) {
+        let left = allowed.get(i).map_or("", String::as_str);
+        let pad = col_w.saturating_sub(unicode_width::UnicodeWidthStr::width(left));
+        lines.push(Line::from(vec![
+            Span::styled(format!("{left}{}", " ".repeat(pad)), Style::new().fg(Color::Gray)),
+            Span::styled("   │ ", Style::new().fg(Color::DarkGray)),
+            Span::styled(denied.get(i).cloned().unwrap_or_default(), Style::new().fg(Color::DarkGray)),
+        ]));
+    }
 
     let key = |text: &'static str, color: Color| {
         Span::styled(
@@ -170,6 +183,12 @@ fn permission_panel(app: &App, width: u16) -> Option<Panel> {
         } else {
             " whole diff"
         }));
+    }
+    // In ask mode, say how to stop being asked for safe calls, when the line has room.
+    let hint = "     ⇧Tab auto mode: safe calls stop asking";
+    let used: usize = keys.iter().map(|k| unicode_width::UnicodeWidthStr::width(k.content.as_ref())).sum();
+    if app.mode == harness::Mode::Ask && used + unicode_width::UnicodeWidthStr::width(hint) <= inner_width {
+        keys.push(Span::styled(hint, Style::new().fg(Color::DarkGray)));
     }
     let pinned_from = lines.len();
     if let Some(note) = note_lines(app, inner_width) {

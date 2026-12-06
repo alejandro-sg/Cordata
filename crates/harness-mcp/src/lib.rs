@@ -77,7 +77,15 @@ impl Connection {
         let stdout = PipeReceiver::from_owned_fd(child.stdout).map_err(|e| format!("stdout pipe: {e}"))?;
         let mut conn = Self { stdin, reader: BufReader::new(stdout), _process: child.process, next_id: 1 };
         let init = json!({"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "cordata", "version": env!("CARGO_PKG_VERSION")}});
-        conn.request("initialize", init).await.map_err(Failure::text)?;
+        conn.request("initialize", init).await.map_err(|f| match f {
+            // Most often the program needed what the sandbox withholds (the network, a cache outside the project).
+            Failure::Stream(why) if why.contains("closed the connection") => {
+                not_on_path(&config.command, std::env::var("PATH").ok().as_deref()).unwrap_or_else(|| {
+                    format!("{why} before it answered (servers run sandboxed: no network, writes only in the project)")
+                })
+            }
+            other => other.text(),
+        })?;
         conn.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await.map_err(Failure::text)?;
         Ok(conn)
     }
@@ -294,6 +302,15 @@ pub fn configured(home: Option<&Path>, cwd: &Path, approvals: &[String]) -> (Vec
     (servers, held)
 }
 
+/// `Some(reason)` when a bare command name is on no folder of `path`. A path with a `/` is left to the spawn.
+fn not_on_path(command: &str, path: Option<&str>) -> Option<String> {
+    if command.contains('/') {
+        return None;
+    }
+    let found = path.unwrap_or("").split(':').filter(|d| !d.is_empty()).any(|d| Path::new(d).join(command).is_file());
+    (!found).then(|| format!("`{command}` is not on PATH"))
+}
+
 /// `mcp__<server>__<tool>`, every character a provider rejects replaced, cut to the length they accept.
 pub fn exposed_name(server: &str, tool: &str) -> String {
     let safe = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect::<String>();
@@ -434,6 +451,13 @@ done
 
     fn confinement(cwd: &Path) -> Confinement {
         Confinement { project: cwd.to_path_buf(), write_roots: vec![], network: false, timeout: Duration::from_secs(10) }
+    }
+
+    #[test]
+    fn a_missing_command_says_so() {
+        assert_eq!(not_on_path("no-such-mcp-xyz", Some("/usr/bin:/bin")).as_deref(), Some("`no-such-mcp-xyz` is not on PATH"));
+        assert_eq!(not_on_path("sh", Some("/usr/bin:/bin")), None);
+        assert_eq!(not_on_path("/abs/server", None), None);
     }
 
     #[test]
