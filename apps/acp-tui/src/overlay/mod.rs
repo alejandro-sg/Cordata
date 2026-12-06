@@ -1,7 +1,8 @@
 //! Full-screen overlays: the interactive half of the hybrid UI.
 //!
 //! The conversation stays inline, in the terminal's own scrollback (see `term.rs`). Anything that is *a place to
-//! look around in* — the command deck (Ctrl+K) and the diff review (F4) — takes over the screen
+//! look around in* — the command deck (Ctrl+K), the diff review (F4), the run board (Ctrl+B), and the supervisor
+//! floor (F2) — takes over the screen
 //! while it is open, with the mouse on: hover highlights, click chooses, the wheel scrolls. Closing it puts the
 //! terminal back exactly as it was, scrollback and live region intact (`main.rs` switches the alternate screen and
 //! mouse capture around it).
@@ -10,6 +11,7 @@
 //! `on_mouse` (each returns an [`Outcome`]) — so every one is tested without a terminal.
 
 mod board;
+mod floor;
 mod palette;
 mod review;
 
@@ -20,6 +22,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 pub use board::Board;
+pub use floor::Floor;
 pub use palette::Palette;
 pub use review::Review;
 
@@ -33,6 +36,7 @@ pub enum Overlay {
     Palette(Palette),
     Review(Review),
     Board(Board),
+    Floor(Floor),
 }
 
 impl Overlay {
@@ -41,6 +45,7 @@ impl Overlay {
             Kind::Palette => Overlay::Palette(Palette::new(app)),
             Kind::Review => Overlay::Review(Review::loading()),
             Kind::Board => Overlay::Board(Board::loading()),
+            Kind::Floor => Overlay::Floor(Floor::loading()),
         }
     }
 
@@ -49,6 +54,7 @@ impl Overlay {
             Overlay::Palette(_) => Kind::Palette,
             Overlay::Review(_) => Kind::Review,
             Overlay::Board(_) => Kind::Board,
+            Overlay::Floor(_) => Kind::Floor,
         }
     }
 
@@ -60,6 +66,7 @@ impl Overlay {
             Overlay::Palette(view) => view.render(app, &mut buffer, area),
             Overlay::Review(view) => view.render(app, &mut buffer, area),
             Overlay::Board(view) => view.render(app, &mut buffer, area),
+            Overlay::Floor(view) => view.render(app, &mut buffer, area),
         }
         buffer
     }
@@ -69,6 +76,7 @@ impl Overlay {
             Overlay::Palette(view) => view.on_key(app, key),
             Overlay::Review(view) => view.on_key(app, key),
             Overlay::Board(view) => view.on_key(app, key),
+            Overlay::Floor(view) => view.on_key(app, key),
         }
     }
 
@@ -77,6 +85,7 @@ impl Overlay {
             Overlay::Palette(view) => view.on_mouse(app, mouse),
             Overlay::Review(view) => view.on_mouse(app, mouse),
             Overlay::Board(view) => view.on_mouse(app, mouse),
+            Overlay::Floor(view) => view.on_mouse(app, mouse),
         }
     }
 }
@@ -103,10 +112,17 @@ pub(crate) fn chrome(buffer: &mut Buffer, area: Rect, app: &App, title: &str, hi
     let mut left = vec![Span::raw(" ")];
     left.extend(hud::bracketed(&hud::tracked("cordata"), Color::White));
     left.push(Span::styled("  // ", dim()));
-    left.push(Span::styled(title.to_owned(), Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+    left.push(Span::styled(
+        title.to_owned(),
+        Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+    ));
 
     let mut right: Vec<Span<'static>> = Vec::new();
-    let model = app.session.as_ref().map(|session| session.model.clone()).unwrap_or_default();
+    let model = app
+        .session
+        .as_ref()
+        .map(|session| session.model.clone())
+        .unwrap_or_default();
     if !model.is_empty() {
         right.push(Span::styled(model, Style::new().fg(Color::Magenta)));
         right.push(Span::raw("  "));
@@ -125,8 +141,18 @@ pub(crate) fn chrome(buffer: &mut Buffer, area: Rect, app: &App, title: &str, hi
 
     let bottom = area.y + area.height - 1;
     rule(buffer, bottom - 1, area);
-    buffer.set_string(area.x + 1, bottom, truncate(hints, width.saturating_sub(2)), dim());
-    Rect::new(area.x, area.y + 2, area.width, area.height.saturating_sub(4))
+    buffer.set_string(
+        area.x + 1,
+        bottom,
+        truncate(hints, width.saturating_sub(2)),
+        dim(),
+    );
+    Rect::new(
+        area.x,
+        area.y + 2,
+        area.width,
+        area.height.saturating_sub(4),
+    )
 }
 
 /// An angular frame — `┌╴// TITLE ───┐` over `└───┘` — for a HUD panel; returns the inside. `focused` brightens the
@@ -135,12 +161,21 @@ pub(crate) fn panel(buffer: &mut Buffer, area: Rect, title: &str, focused: bool)
     if area.width < 6 || area.height < 3 {
         return Rect::new(area.x, area.y, 0, 0);
     }
-    let edge = if focused { Style::new().fg(Color::Cyan) } else { dim() };
+    let edge = if focused {
+        Style::new().fg(Color::Cyan)
+    } else {
+        dim()
+    };
     let head = format!("╴// {title} ");
     let fill = (area.width as usize).saturating_sub(2 + display_width(&head));
     let top = Line::from(vec![
         Span::styled("┌", edge),
-        Span::styled(head, Style::new().fg(if focused { Color::Cyan } else { Color::Gray }).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            head,
+            Style::new()
+                .fg(if focused { Color::Cyan } else { Color::Gray })
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled("─".repeat(fill), edge),
         Span::styled("┐", edge),
     ]);
@@ -150,7 +185,12 @@ pub(crate) fn panel(buffer: &mut Buffer, area: Rect, title: &str, focused: bool)
         buffer.set_string(area.x + area.width - 1, y, "│", edge);
     }
     let base = area.y + area.height - 1;
-    buffer.set_string(area.x, base, format!("└{}┘", "─".repeat(area.width as usize - 2)), edge);
+    buffer.set_string(
+        area.x,
+        base,
+        format!("└{}┘", "─".repeat(area.width as usize - 2)),
+        edge,
+    );
     Rect::new(area.x + 2, area.y + 1, area.width - 4, area.height - 2)
 }
 
@@ -195,6 +235,19 @@ impl cordata_view::overlay::View for Overlay {
         }
     }
 
+    fn floor_loaded(&mut self, outcome: &crate::shell::Outcome) {
+        if let Overlay::Floor(floor) = self {
+            floor.loaded(outcome);
+        }
+    }
+
+    fn tick(&mut self) -> Option<crate::app::Effect> {
+        match self {
+            Overlay::Floor(floor) => floor.tick(),
+            _ => None,
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -213,8 +266,10 @@ pub fn concrete(overlay: &mut cordata_view::overlay::Overlay) -> Option<&mut Ove
 /// real thing (or turning into a picture) without driving a terminal.
 #[cfg(test)]
 pub(crate) mod testing {
+    use cordata_view::key::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
     use harness::{AppEvent, SessionInfo};
-    use cordata_view::key::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::buffer::Buffer;
 
     use crate::app::App;
@@ -233,7 +288,13 @@ pub(crate) mod testing {
     pub fn text(buffer: &Buffer) -> String {
         let area = buffer.area;
         (area.top()..area.bottom())
-            .map(|y| (area.left()..area.right()).map(|x| buffer[(x, y)].symbol().to_owned()).collect::<String>().trim_end().to_owned())
+            .map(|y| {
+                (area.left()..area.right())
+                    .map(|x| buffer[(x, y)].symbol().to_owned())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -247,7 +308,12 @@ pub(crate) mod testing {
     }
 
     pub fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
-        MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE }
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
     }
 
     pub fn click(column: u16, row: u16) -> MouseEvent {
@@ -258,8 +324,12 @@ pub(crate) mod testing {
     pub fn find(buffer: &Buffer, needle: &str) -> Option<(u16, u16)> {
         let area = buffer.area;
         (area.top()..area.bottom()).find_map(|y| {
-            let cells: Vec<String> = (area.left()..area.right()).map(|x| buffer[(x, y)].symbol().to_owned()).collect();
-            (0..cells.len()).find(|&x| cells[x..].concat().starts_with(needle)).map(|x| (area.left() + x as u16, y))
+            let cells: Vec<String> = (area.left()..area.right())
+                .map(|x| buffer[(x, y)].symbol().to_owned())
+                .collect();
+            (0..cells.len())
+                .find(|&x| cells[x..].concat().starts_with(needle))
+                .map(|x| (area.left() + x as u16, y))
         })
     }
 }

@@ -17,6 +17,8 @@ pub enum Kind {
     Review,
     /// The run board (M8c, Ctrl+B).
     Board,
+    /// The supervisor floor (S10, F2): attention ranks and quota pools.
+    Floor,
 }
 
 /// What an overlay asks the app to do after an input.
@@ -34,11 +36,19 @@ impl Outcome {
     }
 
     pub fn close(effect: Option<Effect>) -> Self {
-        Self { close: true, effect, open: None }
+        Self {
+            close: true,
+            effect,
+            open: None,
+        }
     }
 
     pub fn switch(kind: Kind) -> Self {
-        Self { close: true, effect: None, open: Some(kind) }
+        Self {
+            close: true,
+            effect: None,
+            open: Some(kind),
+        }
     }
 }
 
@@ -51,6 +61,12 @@ pub trait View: Any {
     fn review_loaded(&mut self, _outcome: &crate::shell::Outcome) {}
     /// The board the board overlay asked for has arrived (`LocalEvent::BoardDone`).
     fn board_loaded(&mut self, _upto: Option<u64>, _outcome: &crate::shell::Outcome) {}
+    /// The floor overlay's `cordata status --json` has arrived (`LocalEvent::FloorDone`).
+    fn floor_loaded(&mut self, _outcome: &crate::shell::Outcome) {}
+    /// The event loop's clock (every 100 ms while open): an overlay that keeps itself fresh asks for its data here.
+    fn tick(&mut self) -> Option<crate::app::Effect> {
+        None
+    }
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }

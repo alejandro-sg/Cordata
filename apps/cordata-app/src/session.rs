@@ -8,10 +8,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use harness::{AppEvent, SessionHandle, SessionOptions};
 use cordata_view::app::{App as View, Effect, LocalEvent, Message};
 use cordata_view::shell;
 use gpui::{Context, Global};
+use harness::{AppEvent, SessionHandle, SessionOptions};
 use tokio::sync::mpsc;
 
 /// The process's tokio runtime: harness's agent loop, background shell jobs. Two workers are
@@ -22,7 +22,11 @@ impl Global for Runtime {}
 
 impl Runtime {
     pub fn new() -> anyhow::Result<Self> {
-        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("cordata-io").enable_all().build()?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("cordata-io")
+            .enable_all()
+            .build()?;
         Ok(Self(Arc::new(runtime)))
     }
 }
@@ -61,7 +65,13 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn start(connection: &Connection, cwd: PathBuf, initial_prompt: Option<String>, model: Option<String>, cx: &mut Context<Self>) -> Self {
+    pub fn start(
+        connection: &Connection,
+        cwd: PathBuf,
+        initial_prompt: Option<String>,
+        model: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // Resolved once, so the panes, the worktree rail and git agree on which folder a thread belongs to.
         let cwd = cwd.canonicalize().unwrap_or(cwd);
         let (local_tx, mut local_rx) = mpsc::unbounded_channel::<LocalEvent>();
@@ -70,7 +80,16 @@ impl Session {
         view.initial_prompt = initial_prompt;
         // The engine starts in the user file's `chat.mode`; the view shows the same from the start.
         view.mode = harness::policy::Policy::load(&cwd).mode;
-        let mut session = Self { view, handle: None, cwd: cwd.clone(), transport: connection.describe(), version: 0, outgoing: Vec::new(), local: local_tx, resuming: None };
+        let mut session = Self {
+            view,
+            handle: None,
+            cwd: cwd.clone(),
+            transport: connection.describe(),
+            version: 0,
+            outgoing: Vec::new(),
+            local: local_tx,
+            resuming: None,
+        };
         if let Some(problem) = &connection.problem {
             session.view.messages.push(Message::Error(problem.clone()));
             return session;
@@ -97,7 +116,10 @@ impl Session {
                 while let Ok(more) = events.try_recv() {
                     batch.push(more);
                 }
-                if this.update(cx, |session, cx| session.apply(batch, cx)).is_err() {
+                if this
+                    .update(cx, |session, cx| session.apply(batch, cx))
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -122,7 +144,9 @@ impl Session {
 
     /// The id of the conversation file this thread writes to, once known (`None` before the engine has said).
     pub fn saved_id(&self) -> Option<&str> {
-        self.resuming.as_deref().or_else(|| self.view.session.as_ref().map(|s| s.session_id.as_str()))
+        self.resuming
+            .as_deref()
+            .or_else(|| self.view.session.as_ref().map(|s| s.session_id.as_str()))
     }
 
     /// Continue the saved conversation `id` in this (new) thread.
@@ -140,7 +164,9 @@ impl Session {
             self.view.on_event(event)
         }
         // Confirmed: the engine now reports the conversation itself.
-        if self.resuming.is_some() && self.resuming.as_deref() == self.view.session.as_ref().map(|s| s.session_id.as_str()) {
+        if self.resuming.is_some()
+            && self.resuming.as_deref() == self.view.session.as_ref().map(|s| s.session_id.as_str())
+        {
             self.resuming = None;
         }
         self.settle(Vec::new(), cx);
@@ -219,7 +245,12 @@ impl Session {
 
     /// A prompt with attachments. They go only with a prompt sent now: if the text was a command, or the prompt was
     /// queued behind a running turn, they are dropped (the window refuses both before calling this).
-    pub fn submit_with(&mut self, text: &str, attachments: Vec<harness::Attachment>, cx: &mut Context<Self>) {
+    pub fn submit_with(
+        &mut self,
+        text: &str,
+        attachments: Vec<harness::Attachment>,
+        cx: &mut Context<Self>,
+    ) {
         self.outgoing = attachments;
         self.submit(text, cx);
         self.outgoing.clear();
@@ -255,7 +286,11 @@ impl Session {
         let sent = match effect {
             Effect::SendPrompt(text) => {
                 let attachments = std::mem::take(&mut self.outgoing);
-                if attachments.is_empty() { self.with_handle(|h| h.send_prompt(text)) } else { self.with_handle(|h| h.send_prompt_with(text, attachments)) }
+                if attachments.is_empty() {
+                    self.with_handle(|h| h.send_prompt(text))
+                } else {
+                    self.with_handle(|h| h.send_prompt_with(text, attachments))
+                }
             }
             Effect::Cancel => self.with_handle(SessionHandle::cancel),
             Effect::Resume(wanted) => self.with_handle(|h| h.resume(wanted)),
@@ -273,11 +308,20 @@ impl Session {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                 Ok(())
             }
-            Effect::Shell { command, share, as_diff } => {
+            Effect::Shell {
+                command,
+                share,
+                as_diff,
+            } => {
                 let (cwd, tx) = (self.view.project_dir(), self.local.clone());
                 cx.global::<Runtime>().0.spawn_blocking(move || {
                     let outcome = shell::run(&command, &cwd, shell::TIMEOUT);
-                    let _ = tx.send(LocalEvent::ShellDone { command, outcome, share, as_diff });
+                    let _ = tx.send(LocalEvent::ShellDone {
+                        command,
+                        outcome,
+                        share,
+                        as_diff,
+                    });
                 });
                 Ok(())
             }
@@ -286,7 +330,12 @@ impl Session {
                 cx.global::<Runtime>().0.spawn_blocking(move || {
                     let outcome = shell::run_argv(&program, &args, &cwd, shell::TIMEOUT);
                     let command = shell::display_argv(&program, &args);
-                    let _ = tx.send(LocalEvent::ShellDone { command, outcome, share: false, as_diff: false });
+                    let _ = tx.send(LocalEvent::ShellDone {
+                        command,
+                        outcome,
+                        share: false,
+                        as_diff: false,
+                    });
                 });
                 Ok(())
             }
@@ -322,13 +371,23 @@ impl Session {
                 cx.emit(SessionEvent::Window(WindowRequest::Board));
                 Ok(())
             }
+            // The floor is the terminal's supervisor overlay (F2). The window has no sheet for it.
+            Effect::Floor => {
+                self.view.info("the floor opens in the terminal");
+                Ok(())
+            }
         };
         if let Err(error) = sent {
-            self.view.messages.push(Message::Error(format!("session unavailable: {error}")));
+            self.view
+                .messages
+                .push(Message::Error(format!("session unavailable: {error}")));
         }
     }
 
-    fn with_handle(&self, f: impl FnOnce(&SessionHandle) -> harness::Result<()>) -> harness::Result<()> {
+    fn with_handle(
+        &self,
+        f: impl FnOnce(&SessionHandle) -> harness::Result<()>,
+    ) -> harness::Result<()> {
         match &self.handle {
             Some(handle) => f(handle),
             None => Err(harness::Error::SessionClosed),

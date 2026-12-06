@@ -13,8 +13,16 @@ pub const GAUGE_WIDTH: usize = 12;
 
 /// `{"calls", "tokens", "cost_usd"}` summed over a run's (role, worker) rows.
 pub fn usage_totals(rows: &[Value]) -> Value {
-    let int = |k: &str| rows.iter().map(|r| r.get(k).and_then(Value::as_i64).unwrap_or(0)).sum::<i64>();
-    let cost: f64 = rows.iter().map(|r| r.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0)).sum::<f64>() + 0.0;
+    let int = |k: &str| {
+        rows.iter()
+            .map(|r| r.get(k).and_then(Value::as_i64).unwrap_or(0))
+            .sum::<i64>()
+    };
+    let cost: f64 = rows
+        .iter()
+        .map(|r| r.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0))
+        .sum::<f64>()
+        + 0.0;
     json!({"calls": int("calls"), "tokens": int("tokens_in") + int("tokens_out"), "cost_usd": (cost * 1e6).round() / 1e6})
 }
 
@@ -39,19 +47,39 @@ pub fn status_data(ledger: &Ledger, limit: usize) -> Value {
         .map(|p| {
             let j = p.to_json();
             let mut out = serde_json::Map::new();
-            for k in ["handoff_id", "session_id", "timestamp", "reason", "step_id", "step_status", "from_worker", "to_worker"] {
+            for k in [
+                "handoff_id",
+                "session_id",
+                "timestamp",
+                "reason",
+                "step_id",
+                "step_status",
+                "from_worker",
+                "to_worker",
+            ] {
                 out.insert(k.into(), j[k].clone());
             }
             Value::Object(out)
         })
         .collect();
     let pools: Vec<Value> = ledger
-        .states()
-        .into_iter()
-        .map(|state| {
+        .pools
+        .iter()
+        .map(|spec| {
+            let state = ledger.state(spec);
             let mut pool = serde_json::to_value(&state).unwrap_or(Value::Null);
-            if let (Some(obj), Some(n)) = (pool.as_object_mut(), ledger.steps_left(&state.pool_id)) {
-                obj.insert("steps_left".into(), json!(n));
+            if let Some(obj) = pool.as_object_mut() {
+                if let Some(n) = ledger.steps_left(&state.pool_id) {
+                    obj.insert("steps_left".into(), json!(n));
+                }
+                // One entry per provider window still in force (five_hour, seven_day, month): the floor's bars.
+                let windows = ledger.provider_windows(spec);
+                if !windows.is_empty() {
+                    obj.insert("windows".into(), json!(windows));
+                }
+                if let Some(n) = spec.concurrency {
+                    obj.insert("concurrency".into(), json!(n));
+                }
             }
             pool
         })
@@ -60,16 +88,44 @@ pub fn status_data(ledger: &Ledger, limit: usize) -> Value {
     // Every run that has not ended, not only the recent ones: `remote destroy` reads this over SSH. Left out when the
     // ledger cannot be read, so a reader can never take a failed read for "none".
     if let Ok(open) = open_runs(ledger) {
-        data["open_runs"] = json!(open.into_iter().map(|(id, state)| json!({"run_id": id, "state": state})).collect::<Vec<_>>());
+        let updated = run_updated(ledger);
+        data["open_runs"] = json!(
+            open.into_iter()
+                .map(|(id, state)| {
+                    let mut run = json!({"run_id": id, "state": state});
+                    // When it last moved, so a reader can tell a live run from one left open weeks ago.
+                    if let Some(ts) = updated.get(&id) {
+                        run["updated"] = json!(ts);
+                    }
+                    run
+                })
+                .collect::<Vec<_>>()
+        );
     }
     data
+}
+
+/// `run_id -> updated_ts` of every run in the ledger (empty when it cannot be read).
+fn run_updated(ledger: &Ledger) -> std::collections::HashMap<String, f64> {
+    ledger.store().with_conn(|conn| {
+        let Ok(mut stmt) = conn.prepare("SELECT run_id, updated_ts FROM orch_runs") else {
+            return Default::default();
+        };
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    })
 }
 
 /// `(run_id, state)` of every run whose state is not terminal, oldest first.
 pub fn open_runs(ledger: &Ledger) -> Result<Vec<(String, String)>, String> {
     ledger.store().with_conn(|conn| {
-        let mut stmt = conn.prepare("SELECT run_id, state FROM orch_runs ORDER BY created_ts").map_err(|e| e.to_string())?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT run_id, state FROM orch_runs ORDER BY created_ts")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
         let mut open = Vec::new();
         for row in rows {
             let pair = row.map_err(|e| e.to_string())?;
@@ -83,7 +139,13 @@ pub fn open_runs(ledger: &Ledger) -> Result<Vec<(String, String)>, String> {
 
 /// The steps of a run that wait on the person: a question a worker stopped on, and how to answer it.
 pub fn needs_you(run: &machine::RunRecord) -> Vec<Value> {
-    let steps = run.plan.as_ref().and_then(|p| p.get("steps")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let steps = run
+        .plan
+        .as_ref()
+        .and_then(|p| p.get("steps"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     steps
         .iter()
         .filter(|s| s.get("status").and_then(Value::as_str) == Some("blocked"))
@@ -114,7 +176,14 @@ pub fn compact(n: f64) -> String {
     if n >= 10_000.0 {
         return format!("{:.0}k", n / 1000.0);
     }
-    if n.fract() != 0.0 { format!("{n:.2}").trim_end_matches('0').trim_end_matches('.').to_owned() } else { format!("{n:.0}") }
+    if n.fract() != 0.0 {
+        format!("{n:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    } else {
+        format!("{n:.0}")
+    }
 }
 
 fn level_mark(level: &str) -> &'static str {
@@ -133,41 +202,116 @@ fn pad(text: &str, width: usize) -> String {
 
 /// `claude_code  ███████░░░░░  58%  soft  11.6/20 usd · provider` — one pool, one line.
 pub fn pool_line(pool: &Value, marks: bool) -> String {
-    let limit = pool.get("limit").and_then(Value::as_f64).filter(|l| *l != 0.0);
+    let limit = pool
+        .get("limit")
+        .and_then(Value::as_f64)
+        .filter(|l| *l != 0.0);
     let pct = pool.get("pct").and_then(Value::as_f64);
     let capped = limit.is_some() || pool.get("provider_pct").is_some_and(|v| !v.is_null());
     let used = pool.get("used").and_then(Value::as_f64).unwrap_or(0.0);
     let unit = pool.get("unit").and_then(Value::as_str).unwrap_or("");
-    let used = format!("{}/{} {unit}", compact(used), limit.map_or("∞".to_owned(), compact));
+    let used = format!(
+        "{}/{} {unit}",
+        compact(used),
+        limit.map_or("∞".to_owned(), compact)
+    );
     let level = pool.get("level").and_then(Value::as_str).unwrap_or("ok");
-    let mark = if marks { format!("{} ", level_mark(level)) } else { String::new() };
-    let source = if pool.get("source").and_then(Value::as_str) == Some("provider") { " · provider" } else { "" };
-    let until = pool.get("limited_until").and_then(Value::as_f64).filter(|t| *t != 0.0).map_or(String::new(), |t| format!(" · resets {}", local_time(t, "%H:%M")));
-    let steps = pool.get("steps_left").and_then(Value::as_i64).map_or(String::new(), |n| format!(" · ~{n} step{} left", if n == 1 { "" } else { "s" }));
-    let pct_text = if capped && pct.is_some() { format!("{:4.0}%", pct.unwrap_or(0.0) * 100.0) } else { "  — ".to_owned() };
-    format!("{mark}{} {} {pct_text}  {}{used}{source}{steps}{until}", pad(pool.get("pool_id").and_then(Value::as_str).unwrap_or(""), 18), gauge(if capped { pct } else { None }, GAUGE_WIDTH), pad(level, 9) + " ")
+    let mark = if marks {
+        format!("{} ", level_mark(level))
+    } else {
+        String::new()
+    };
+    let source = if pool.get("source").and_then(Value::as_str) == Some("provider") {
+        " · provider"
+    } else {
+        ""
+    };
+    let until = pool
+        .get("limited_until")
+        .and_then(Value::as_f64)
+        .filter(|t| *t != 0.0)
+        .map_or(String::new(), |t| {
+            format!(" · resets {}", local_time(t, "%H:%M"))
+        });
+    let steps = pool
+        .get("steps_left")
+        .and_then(Value::as_i64)
+        .map_or(String::new(), |n| {
+            format!(" · ~{n} step{} left", if n == 1 { "" } else { "s" })
+        });
+    let pct_text = if capped && pct.is_some() {
+        format!("{:4.0}%", pct.unwrap_or(0.0) * 100.0)
+    } else {
+        "  — ".to_owned()
+    };
+    format!(
+        "{mark}{} {} {pct_text}  {}{used}{source}{steps}{until}",
+        pad(
+            pool.get("pool_id").and_then(Value::as_str).unwrap_or(""),
+            18
+        ),
+        gauge(if capped { pct } else { None }, GAUGE_WIDTH),
+        pad(level, 9) + " "
+    )
 }
 
 pub fn handoff_line(item: &Value) -> String {
     let s = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-    let to = item.get("to_worker").and_then(Value::as_str).filter(|t| !t.is_empty()).unwrap_or("—").to_owned();
-    format!("{} {} · step {} · {} → {to}", local_time(item.get("timestamp").and_then(Value::as_f64).unwrap_or(0.0), "%H:%M"), s("reason"), s("step_id"), s("from_worker"))
+    let to = item
+        .get("to_worker")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+        .unwrap_or("—")
+        .to_owned();
+    format!(
+        "{} {} · step {} · {} → {to}",
+        local_time(
+            item.get("timestamp").and_then(Value::as_f64).unwrap_or(0.0),
+            "%H:%M"
+        ),
+        s("reason"),
+        s("step_id"),
+        s("from_worker")
+    )
 }
 
 pub fn run_line(run: &Value) -> String {
     let n = run.get("handoffs").and_then(Value::as_i64).unwrap_or(0);
-    let extra = if n > 0 { format!(" · {n} handoff(s)") } else { String::new() };
-    let goal: String = run.get("goal").and_then(Value::as_str).unwrap_or("").chars().take(70).collect();
-    format!("{} {}: {goal}{extra}", run.get("run_id").and_then(Value::as_str).unwrap_or(""), run.get("state").and_then(Value::as_str).unwrap_or(""))
+    let extra = if n > 0 {
+        format!(" · {n} handoff(s)")
+    } else {
+        String::new()
+    };
+    let goal: String = run
+        .get("goal")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .take(70)
+        .collect();
+    format!(
+        "{} {}: {goal}{extra}",
+        run.get("run_id").and_then(Value::as_str).unwrap_or(""),
+        run.get("state").and_then(Value::as_str).unwrap_or("")
+    )
 }
 
 pub fn render(data: &Value, marks: bool) -> String {
     let width = 72;
     let top = format!("╭── Quota Pools {}╮", "─".repeat(width - 16));
     let bot = format!("╰{}╯", "─".repeat(width));
-    let list = |key: &str| data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+    let list = |key: &str| {
+        data.get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
     let mut lines = vec![top];
-    lines.extend(list("pools").iter().map(|p| format!("│  {}", pool_line(p, marks))));
+    lines.extend(
+        list("pools")
+            .iter()
+            .map(|p| format!("│  {}", pool_line(p, marks))),
+    );
     lines.push(bot.clone());
     let runs = list("runs");
     lines.push(format!("╭── Orchestrator Runs {}╮", "─".repeat(width - 22)));
@@ -177,12 +321,33 @@ pub fn render(data: &Value, marks: bool) -> String {
         lines.extend(runs.iter().map(|r| format!("│  {}", run_line(r))));
     }
     lines.push(bot.clone());
-    let waiting: Vec<(String, &Value)> = runs.iter().flat_map(|r| r.get("needs_you").and_then(Value::as_array).into_iter().flatten().map(move |n| (r.get("run_id").and_then(Value::as_str).unwrap_or("").to_owned(), n))).collect();
+    let waiting: Vec<(String, &Value)> = runs
+        .iter()
+        .flat_map(|r| {
+            r.get("needs_you")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(move |n| {
+                    (
+                        r.get("run_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned(),
+                        n,
+                    )
+                })
+        })
+        .collect();
     if !waiting.is_empty() {
         lines.push(format!("╭── Needs You {}╮", "─".repeat(width - 14)));
         for (run_id, n) in &waiting {
             let text = |k: &str| n.get(k).and_then(Value::as_str).unwrap_or("");
-            lines.push(format!("│  {run_id} · step {} asks: {}", text("step_id"), text("question")));
+            lines.push(format!(
+                "│  {run_id} · step {} asks: {}",
+                text("step_id"),
+                text("question")
+            ));
             lines.push(format!("│    answer: {}", text("answer")));
         }
         lines.push(bot.clone());
@@ -210,16 +375,41 @@ mod tests {
             {"step_id": "s2", "status": "completed"},
         ]}));
         let rows = needs_you(&run);
-        assert_eq!(rows, vec![json!({"step_id": "s1", "question": "sqlite or postgres?", "answer": "cordata resume run-9 --direction \"…\""})]);
-        let text = render(&json!({"pools": [], "handoffs": [], "runs": [{"run_id": "run-9", "state": "execute", "goal": "goal", "needs_you": rows}]}), false);
-        assert!(text.contains("Needs You") && text.contains("run-9 · step s1 asks: sqlite or postgres?") && text.contains("answer: cordata resume run-9 --direction"), "{text}");
+        assert_eq!(
+            rows,
+            vec![
+                json!({"step_id": "s1", "question": "sqlite or postgres?", "answer": "cordata resume run-9 --direction \"…\""})
+            ]
+        );
+        let text = render(
+            &json!({"pools": [], "handoffs": [], "runs": [{"run_id": "run-9", "state": "execute", "goal": "goal", "needs_you": rows}]}),
+            false,
+        );
+        assert!(
+            text.contains("Needs You")
+                && text.contains("run-9 · step s1 asks: sqlite or postgres?")
+                && text.contains("answer: cordata resume run-9 --direction"),
+            "{text}"
+        );
         let quiet = render(&json!({"pools": [], "handoffs": [], "runs": []}), false);
         assert!(!quiet.contains("Needs You"));
     }
 
     #[test]
     fn compact_and_gauge_match_the_python_helpers() {
-        assert_eq!([compact(0.0), compact(3.0), compact(11.6), compact(9999.0), compact(12_345.0), compact(1_500_000.0), compact(2_000_000.0), compact(0.125)], ["0", "3", "11.6", "9999", "12k", "1.5M", "2M", "0.12"]);
+        assert_eq!(
+            [
+                compact(0.0),
+                compact(3.0),
+                compact(11.6),
+                compact(9999.0),
+                compact(12_345.0),
+                compact(1_500_000.0),
+                compact(2_000_000.0),
+                compact(0.125)
+            ],
+            ["0", "3", "11.6", "9999", "12k", "1.5M", "2M", "0.12"]
+        );
         assert_eq!(gauge(Some(0.5), 12), "██████░░░░░░");
         assert_eq!(gauge(None, 4), "····");
         assert_eq!(gauge(Some(1.7), 4), "████");

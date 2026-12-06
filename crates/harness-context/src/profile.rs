@@ -37,17 +37,63 @@ impl Profile {
         let bare = lower.rsplit_once("::").map_or(&lower[..], |(_, m)| m);
         let name = bare.rsplit('/').next().unwrap_or(bare);
         if lower.starts_with("ollama_cloud::") {
-            Self { kind: ProviderKind::Other, max_tools: 8, output_chars: 6_000, age_after_turns: 3, age_reads_only: false, context_window }
+            Self {
+                kind: ProviderKind::Other,
+                max_tools: 8,
+                output_chars: 6_000,
+                age_after_turns: 3,
+                age_reads_only: false,
+                context_window,
+            }
         } else if name.starts_with("claude") {
-            Self { kind: ProviderKind::Anthropic, max_tools: 8, output_chars: 6_000, age_after_turns: 3, age_reads_only: false, context_window }
+            Self {
+                kind: ProviderKind::Anthropic,
+                max_tools: 8,
+                output_chars: 6_000,
+                age_after_turns: 3,
+                age_reads_only: false,
+                context_window,
+            }
         } else if name.starts_with("gemini") {
-            Self { kind: ProviderKind::Gemini, max_tools: 6, output_chars: 12_000, age_after_turns: 3, age_reads_only: true, context_window }
-        } else if name.starts_with("gpt") || name.starts_with("o1") || name.starts_with("o3") || name.starts_with("o4") {
-            Self { kind: ProviderKind::Other, max_tools: 8, output_chars: 6_000, age_after_turns: 3, age_reads_only: false, context_window }
+            Self {
+                kind: ProviderKind::Gemini,
+                max_tools: 6,
+                output_chars: 12_000,
+                age_after_turns: 3,
+                age_reads_only: true,
+                context_window,
+            }
+        } else if name.starts_with("gpt")
+            || name.starts_with("o1")
+            || name.starts_with("o3")
+            || name.starts_with("o4")
+        {
+            Self {
+                kind: ProviderKind::Other,
+                max_tools: 8,
+                output_chars: 6_000,
+                age_after_turns: 3,
+                age_reads_only: false,
+                context_window,
+            }
         } else if size_in_billions(name).is_some_and(|b| b <= 14.0) {
-            Self { kind: ProviderKind::Ollama, max_tools: 4, output_chars: 3_000, age_after_turns: 1, age_reads_only: false, context_window }
+            Self {
+                kind: ProviderKind::Ollama,
+                max_tools: 4,
+                output_chars: 3_000,
+                age_after_turns: 1,
+                age_reads_only: false,
+                context_window,
+            }
         } else {
-            Self { kind: ProviderKind::Other, max_tools: 8, output_chars: 6_000, age_after_turns: 3, age_reads_only: false, context_window }
+            Self {
+                kind: ProviderKind::Other,
+                max_tools: 8,
+                output_chars: 6_000,
+                age_after_turns: 3,
+                age_reads_only: false,
+                context_window,
+            }
         }
     }
 
@@ -66,7 +112,11 @@ pub fn window_for_model(model: &str) -> usize {
         200_000
     } else if name.starts_with("gpt-5") || name.starts_with("gpt-4.1") {
         400_000
-    } else if name.starts_with("gpt-4o") || name.starts_with("o1") || name.starts_with("o3") || name.starts_with("o4") {
+    } else if name.starts_with("gpt-4o")
+        || name.starts_with("o1")
+        || name.starts_with("o3")
+        || name.starts_with("o4")
+    {
         128_000
     } else if name.starts_with("gemini") {
         1_048_576
@@ -89,7 +139,9 @@ fn size_in_billions(name: &str) -> Option<f64> {
     let parts = || name.split([':', '-', '_']);
     parts()
         .find_map(|p| p.strip_suffix('b')?.parse::<f64>().ok())
-        .or_else(|| parts().find_map(|p| p.strip_suffix('m')?.parse::<f64>().ok().map(|m| m / 1000.0)))
+        .or_else(|| {
+            parts().find_map(|p| p.strip_suffix('m')?.parse::<f64>().ok().map(|m| m / 1000.0))
+        })
 }
 
 #[cfg(test)]
@@ -98,33 +150,69 @@ mod tests {
 
     #[test]
     fn model_names_pick_the_provider() {
-        assert_eq!(Profile::for_model("claude-sonnet-5-5").kind, ProviderKind::Anthropic);
-        assert_eq!(Profile::for_model("gemini-3-pro").kind, ProviderKind::Gemini);
+        assert_eq!(
+            Profile::for_model("claude-sonnet-5-5").kind,
+            ProviderKind::Anthropic
+        );
+        assert_eq!(
+            Profile::for_model("gemini-3-pro").kind,
+            ProviderKind::Gemini
+        );
         assert_eq!(Profile::for_model("gpt-5").kind, ProviderKind::Other);
-        assert_eq!(Profile::for_model("ollama_cloud::qwen3-coder:480b").kind, ProviderKind::Other);
-        assert_eq!(Profile::for_model("ollama_cloud::qwen3-coder:480b").max_tools, 8);
+        assert_eq!(
+            Profile::for_model("ollama_cloud::kimi-k3").kind,
+            ProviderKind::Other
+        );
+        assert_eq!(Profile::for_model("ollama_cloud::kimi-k3").max_tools, 8);
         assert_eq!(Profile::for_model("llama3.1:8b").kind, ProviderKind::Ollama);
         assert_eq!(Profile::for_model("llama3.1:8b").max_tools, 4);
-        assert_eq!(Profile::for_model("qwen2.5-coder-1.5b").kind, ProviderKind::Ollama);
-        assert_eq!(Profile::for_model("smollm2:360m").kind, ProviderKind::Ollama);
+        assert_eq!(
+            Profile::for_model("qwen2.5-coder-1.5b").kind,
+            ProviderKind::Ollama
+        );
+        assert_eq!(
+            Profile::for_model("smollm2:360m").kind,
+            ProviderKind::Ollama
+        );
     }
 
     #[test]
     fn unknown_or_large_models_get_the_standard_profile() {
-        for model in ["qwen2.5-1m:32b", "llama3", "qwen3-coder", "deepseek-v4-pro:0813", "gpt-oss:120b", "qwen3:32b", "some-new-model"] {
+        for model in [
+            "qwen2.5-1m:32b",
+            "llama3",
+            "qwen3-coder",
+            "deepseek-v4-pro:0813",
+            "gpt-oss:120b",
+            "qwen3:32b",
+            "some-new-model",
+        ] {
             let p = Profile::for_model(model);
-            assert_eq!((p.kind, p.max_tools, p.output_chars), (ProviderKind::Other, 8, 6_000), "{model}");
+            assert_eq!(
+                (p.kind, p.max_tools, p.output_chars),
+                (ProviderKind::Other, 8, 6_000),
+                "{model}"
+            );
         }
     }
 
     #[test]
     fn model_windows_and_eighty_percent_thresholds_follow_family() {
         assert_eq!(window_for_model("claude-sonnet-5-5"), 200_000);
-        assert_eq!(Profile::for_model("claude-sonnet-5-5").compaction_threshold(), 160_000);
+        assert_eq!(
+            Profile::for_model("claude-sonnet-5-5").compaction_threshold(),
+            160_000
+        );
         assert_eq!(window_for_model("gemini-2.5-pro"), 1_048_576);
         assert_eq!(window_for_model("gpt-5"), 400_000);
         assert_eq!(window_for_model("ollama_cloud::kimi-k3"), 262_144);
-        assert_eq!(window_for_model("llama3.1:8b"), DEFAULT_OLLAMA_CONTEXT_WINDOW);
-        assert_eq!(Profile::for_model("llama3.1:8b").compaction_threshold(), 52_428);
+        assert_eq!(
+            window_for_model("llama3.1:8b"),
+            DEFAULT_OLLAMA_CONTEXT_WINDOW
+        );
+        assert_eq!(
+            Profile::for_model("llama3.1:8b").compaction_threshold(),
+            52_428
+        );
     }
 }

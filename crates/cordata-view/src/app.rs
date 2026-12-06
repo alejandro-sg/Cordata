@@ -5,14 +5,17 @@ mod dispatch;
 #[cfg(test)]
 mod tests;
 
-pub use dispatch::sanitize;
 use dispatch::card_from;
+pub use dispatch::sanitize;
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
-use harness::{AppEvent, ApprovalDecision, FileDiff, Mode, PermissionInfo,Restored, SessionInfo, StopReason, ToolCallInfo, ToolKind, ToolStatus};
 use crate::key::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use harness::{
+    AppEvent, ApprovalDecision, FileDiff, Mode, PermissionInfo, Restored, SessionInfo, StopReason,
+    ToolCallInfo, ToolKind, ToolStatus,
+};
 use serde_json::Value;
 use tokio::sync::oneshot;
 
@@ -118,6 +121,8 @@ pub enum Effect {
         run: Option<String>,
         upto: Option<u64>,
     },
+    /// The supervisor floor (S10): `cordata status --json`. It comes back as `LocalEvent::FloorDone`.
+    Floor,
     Quit,
 }
 
@@ -128,7 +133,12 @@ pub enum LocalEvent {
     ReviewDone(crate::shell::Outcome),
     /// The board overlay's `cordata board --json`, with the seq it was asked for (a late answer for another seq is
     /// dropped).
-    BoardDone { upto: Option<u64>, outcome: crate::shell::Outcome },
+    BoardDone {
+        upto: Option<u64>,
+        outcome: crate::shell::Outcome,
+    },
+    /// The floor overlay's `cordata status --json`.
+    FloorDone(crate::shell::Outcome),
     ShellDone {
         command: String,
         outcome: crate::shell::Outcome,
@@ -390,21 +400,29 @@ impl App {
         self.messages
             .iter()
             .find_map(|m| match m {
-                Message::User(text) if !text.trim().is_empty() => Some(text.split_whitespace().collect::<Vec<_>>().join(" ")),
+                Message::User(text) if !text.trim().is_empty() => {
+                    Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
+                }
                 _ => None,
             })
-            .map_or_else(|| "New thread".to_owned(), |text| text.chars().take(48).collect())
+            .map_or_else(
+                || "New thread".to_owned(),
+                |text| text.chars().take(48).collect(),
+            )
     }
 
     pub fn tick(&mut self) {
         self.spinner = self.spinner.wrapping_add(1);
     }
 
+    /// The open overlay's clock: what it asks for to stay fresh (the floor's periodic `cordata status --live`).
+    pub fn overlay_tick(&mut self) -> Option<Effect> {
+        self.overlay.as_mut()?.tick()
+    }
+
     /// Can the person type? Also while the agent works: what is typed then waits in the queue.
     pub fn can_type(&self) -> bool {
-        self.conn == ConnState::Connected
-            && self.pending.is_empty()
-            && self.overlay.is_none()
+        self.conn == ConnState::Connected && self.pending.is_empty() && self.overlay.is_none()
     }
 
     /// Can a prompt be sent right now?
@@ -502,21 +520,30 @@ impl App {
                 self.session_tokens = (self.telemetry.session_in, self.telemetry.session_out);
             }
             AppEvent::ModelChanged(model) => {
-                self.messages.push(Message::Info(format!("model: {} — the conversation carries on", sanitize(&model))));
+                self.messages.push(Message::Info(format!(
+                    "model: {} — the conversation carries on",
+                    sanitize(&model)
+                )));
                 if let Some(session) = &mut self.session {
                     session.transport = format!("native · {model}");
                     session.model = model;
                 }
             }
-            AppEvent::Compacted { before, after, summary } => {
-                let note = format!("compacted conversation (~{before} → ~{after} tokens):\n{summary}");
+            AppEvent::Compacted {
+                before,
+                after,
+                summary,
+            } => {
+                let note =
+                    format!("compacted conversation (~{before} → ~{after} tokens):\n{summary}");
                 self.messages.push(Message::Info(note));
             }
             AppEvent::Context(breakdown) => {
                 self.telemetry.last_context = Some(breakdown);
             }
             AppEvent::AutoAllowed { id, reason } => {
-                self.auto_meta.insert(id, format!("auto · {}", sanitize(&reason)));
+                self.auto_meta
+                    .insert(id, format!("auto · {}", sanitize(&reason)));
             }
             AppEvent::PlanUpdated(plan) => match plan {
                 harness::PlanUpdate::Items { explanation, items } => {
@@ -534,10 +561,12 @@ impl App {
                         })
                         .collect::<Vec<_>>()
                         .join("\n");
-                    self.messages.push(Message::Info(format!("{header}\n{steps}")));
+                    self.messages
+                        .push(Message::Info(format!("{header}\n{steps}")));
                 }
                 harness::PlanUpdate::Markdown(md) => {
-                    self.messages.push(Message::Info(format!("plan:\n{}", sanitize(&md))));
+                    self.messages
+                        .push(Message::Info(format!("plan:\n{}", sanitize(&md))));
                 }
             },
             AppEvent::ModeChanged(mode) => self.mode = mode,
@@ -582,11 +611,17 @@ impl App {
                     self.turns_done += 1;
                 }
                 self.last_turn_secs = self.turn_started.map_or(0.0, |t| t.elapsed().as_secs_f64());
-                self.telemetry.end(Instant::now(), self.turn_tools, !matches!(reason, StopReason::Cancelled));
+                self.telemetry.end(
+                    Instant::now(),
+                    self.turn_tools,
+                    !matches!(reason, StopReason::Cancelled),
+                );
                 self.end_turn();
                 // A turn may have switched branches.
                 self.branch = crate::extras::git_branch(&self.project_dir());
-                self.suggestion = matches!(reason, StopReason::EndTurn).then(|| crate::extras::suggest_next(&self.messages)).flatten();
+                self.suggestion = matches!(reason, StopReason::EndTurn)
+                    .then(|| crate::extras::suggest_next(&self.messages))
+                    .flatten();
                 if !matches!(reason, StopReason::Cancelled) {
                     self.unseen = true;
                 }
@@ -607,8 +642,14 @@ impl App {
                 self.unseen = true;
                 self.want_attention("the turn failed".into());
                 self.return_queue_to_input();
-                let clean_err = if error.contains("ApiKeyEnvNotFound") || error.contains("NoAuthFound") {
-                    let provider = if error.contains("Anthropic") { "Anthropic" } else { "the configured" };
+                let clean_err = if error.contains("ApiKeyEnvNotFound")
+                    || error.contains("NoAuthFound")
+                {
+                    let provider = if error.contains("Anthropic") {
+                        "Anthropic"
+                    } else {
+                        "the configured"
+                    };
                     format!(
                         "turn failed: missing API key for {provider} model.\n→ Run `make key` in your terminal to save it to macOS Keychain, or export ANTHROPIC_API_KEY."
                     )
@@ -620,8 +661,12 @@ impl App {
             AppEvent::Notice(note) => {
                 self.messages.push(Message::Info(sanitize(&note)));
             }
-            AppEvent::SessionRestored { session_id, entries } => {
-                self.messages.push(Message::Divider(format!("resumed session {session_id}")));
+            AppEvent::SessionRestored {
+                session_id,
+                entries,
+            } => {
+                self.messages
+                    .push(Message::Divider(format!("resumed session {session_id}")));
                 for (ix, entry) in entries.into_iter().enumerate() {
                     self.messages.push(match entry {
                         Restored::User(text) => Message::User(sanitize(&text)),
@@ -636,7 +681,10 @@ impl App {
                             };
                             let raw_input = if name == "run_command" {
                                 Some(serde_json::json!({ "cmd": summary }))
-                            } else if name == "read_file" || name == "code_outline" || kind == ToolKind::Edit {
+                            } else if name == "read_file"
+                                || name == "code_outline"
+                                || kind == ToolKind::Edit
+                            {
                                 Some(serde_json::json!({ "path": summary }))
                             } else if name == "code_search" {
                                 Some(serde_json::json!({ "pattern": summary }))
@@ -771,7 +819,10 @@ impl App {
         }
 
         // An open overlay owns the keyboard (session tabs and the approval below still work from inside it).
-        if self.overlay.is_some() && !(ctrl && matches!(key.code, KeyCode::Char('n' | 'N'))) && !(alt || ctrl && matches!(key.code, KeyCode::Right | KeyCode::Left)) {
+        if self.overlay.is_some()
+            && !(ctrl && matches!(key.code, KeyCode::Char('n' | 'N')))
+            && !(alt || ctrl && matches!(key.code, KeyCode::Right | KeyCode::Left))
+        {
             return self.on_key_overlay(key);
         }
         if self.pending.is_empty() {
@@ -781,7 +832,12 @@ impl App {
             if ctrl && key.code == KeyCode::Char('b') {
                 return self.open_overlay(crate::overlay::Kind::Board);
             }
-            if let KeyCode::F(4) = key.code { return self.open_overlay(crate::overlay::Kind::Review) }
+            if let KeyCode::F(4) = key.code {
+                return self.open_overlay(crate::overlay::Kind::Review);
+            }
+            if let KeyCode::F(2) = key.code {
+                return self.open_overlay(crate::overlay::Kind::Floor);
+            }
         }
 
         // Session tabs work from anywhere — even with an approval open, so a
@@ -871,7 +927,9 @@ impl App {
         }
 
         match key.code {
-            KeyCode::Tab if self.input.is_empty() && self.suggestion.is_some() && self.can_type() => {
+            KeyCode::Tab
+                if self.input.is_empty() && self.suggestion.is_some() && self.can_type() =>
+            {
                 if let Some(text) = self.suggestion.take() {
                     self.input.set_text(&text);
                 }
@@ -917,13 +975,21 @@ impl App {
         self.overlay = (self.overlay_factory)(kind, self);
         match kind {
             crate::overlay::Kind::Review => Some(Effect::Review),
-            crate::overlay::Kind::Board => Some(Effect::Board { run: None, upto: None }),
+            crate::overlay::Kind::Board => Some(Effect::Board {
+                run: None,
+                upto: None,
+            }),
+            crate::overlay::Kind::Floor => Some(Effect::Floor),
             crate::overlay::Kind::Palette => None,
         }
     }
 
     /// Run what an overlay asked for: close it, open the next one, hand the effect on.
-    fn apply_outcome(&mut self, overlay: crate::overlay::Overlay, outcome: crate::overlay::Outcome) -> Option<Effect> {
+    fn apply_outcome(
+        &mut self,
+        overlay: crate::overlay::Overlay,
+        outcome: crate::overlay::Outcome,
+    ) -> Option<Effect> {
         let mut effect = outcome.effect;
         if outcome.close {
             self.overlay = None;
@@ -949,5 +1015,4 @@ impl App {
         let outcome = overlay.on_mouse(self, mouse);
         self.apply_outcome(overlay, outcome)
     }
-
 }

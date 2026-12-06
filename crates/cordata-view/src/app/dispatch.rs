@@ -21,11 +21,23 @@ impl App {
     /// file), or a prompt. While the agent is working, only what would start a turn waits; the rest happens now.
     pub fn run_line(&mut self, text: String) -> Option<Effect> {
         self.opening.get_or_insert(self.messages.len());
-        if let Some(command) = text.strip_prefix('!').map(str::trim).filter(|c| !c.is_empty()) {
-            return Some(Effect::Shell { command: command.to_owned(), share: true, as_diff: false });
+        if let Some(command) = text
+            .strip_prefix('!')
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        {
+            return Some(Effect::Shell {
+                command: command.to_owned(),
+                share: true,
+                as_diff: false,
+            });
         }
         let custom = self.custom_for(&text);
-        let command = if custom.is_some() { None } else { commands::parse(&text) };
+        let command = if custom.is_some() {
+            None
+        } else {
+            commands::parse(&text)
+        };
         let starts_a_turn = custom.is_some()
             || match &command {
                 None => true,
@@ -36,7 +48,10 @@ impl App {
             return None;
         }
         if let Some(custom) = custom {
-            let args = text.trim().split_once(char::is_whitespace).map_or("", |(_, a)| a);
+            let args = text
+                .trim()
+                .split_once(char::is_whitespace)
+                .map_or("", |(_, a)| a);
             let prompt = custom.render(args);
             return self.send_prompt(&text, prompt);
         }
@@ -50,10 +65,16 @@ impl App {
     fn custom_for(&self, text: &str) -> Option<crate::custom::Custom> {
         let rest = text.trim().strip_prefix('/')?;
         let name = rest.split_whitespace().next()?;
-        if !matches!(commands::parse(&format!("/{name}")), Some(Command::Unknown(_))) {
+        if !matches!(
+            commands::parse(&format!("/{name}")),
+            Some(Command::Unknown(_))
+        ) {
             return None;
         }
-        self.custom.iter().find(|c| c.name.eq_ignore_ascii_case(name)).cloned()
+        self.custom
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(name))
+            .cloned()
     }
 
     /// Start a turn. `shown` is what the transcript echoes; `prompt` is what the model gets, with the files named by
@@ -90,7 +111,18 @@ impl App {
                 }
                 return;
             }
-            LocalEvent::ShellDone { command, outcome, share, as_diff } => (command, outcome, share, as_diff),
+            LocalEvent::FloorDone(outcome) => {
+                if let Some(overlay) = self.overlay.as_mut() {
+                    overlay.floor_loaded(&outcome);
+                }
+                return;
+            }
+            LocalEvent::ShellDone {
+                command,
+                outcome,
+                share,
+                as_diff,
+            } => (command, outcome, share, as_diff),
         };
         let status = match (outcome.timed_out, outcome.code) {
             (true, _) => "timed out after 60s".to_owned(),
@@ -108,14 +140,23 @@ impl App {
         text.push_str(&shown_lines[tail_start..].join("\n"));
         text.push_str(&format!("\n[{status}]"));
         if as_diff {
-            self.messages.push(Message::Diff(if output.trim().is_empty() { "no changes".to_owned() } else { output.clone() }));
+            self.messages
+                .push(Message::Diff(if output.trim().is_empty() {
+                    "no changes".to_owned()
+                } else {
+                    output.clone()
+                }));
             return;
         }
         self.messages.push(Message::Info(text));
         if !share {
             return;
         }
-        let cut = if outcome.cut { " (the start was cut)" } else { "" };
+        let cut = if outcome.cut {
+            " (the start was cut)"
+        } else {
+            ""
+        };
         self.shell_context.push(format!(
             "[The user ran `{command}` in their terminal ({status}){cut}. It printed:]\n{}",
             output
@@ -173,12 +214,23 @@ impl App {
 
     /// `/model`: list the known models (the current one marked), or switch to one between turns.
     fn run_model(&mut self, arg: Option<String>) -> Option<Effect> {
-        let current = self.session.as_ref().map(|s| s.model.clone()).unwrap_or_default();
+        let current = self
+            .session
+            .as_ref()
+            .map(|s| s.model.clone())
+            .unwrap_or_default();
         let Some(name) = arg else {
-            let mut lines = vec!["models — /model <name> switches; any genai name works".to_owned()];
+            let mut lines =
+                vec!["models — /model <name> switches; any genai name works".to_owned()];
             for m in crate::models::CATALOG {
                 let mark = if m.id == current { "›" } else { " " };
-                lines.push(format!("{mark} {:<32} {:<18} {} ctx · {}", m.id, m.label, crate::telemetry::tokens(m.window), m.note));
+                lines.push(format!(
+                    "{mark} {:<32} {:<18} {} ctx · {}",
+                    m.id,
+                    m.label,
+                    crate::telemetry::tokens(m.window),
+                    m.note
+                ));
             }
             if !current.is_empty() && crate::models::find(&current).is_none() {
                 lines.push(format!("› {current}"));
@@ -366,9 +418,7 @@ impl App {
         }
         None
     }
-
 }
-
 
 pub(super) fn card_from(info: ToolCallInfo) -> ToolCard {
     ToolCard {
@@ -412,4 +462,3 @@ pub fn sanitize(text: &str) -> String {
     }
     out
 }
-

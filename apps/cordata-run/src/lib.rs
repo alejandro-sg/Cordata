@@ -19,6 +19,7 @@ pub mod roster;
 pub mod routing;
 pub mod serve_ssh;
 pub mod show;
+pub mod live;
 pub mod status;
 
 /// Local `HH:MM` / `HH:MM:SS` for a Unix timestamp, like Python's `time.strftime(..., time.localtime(ts))`.

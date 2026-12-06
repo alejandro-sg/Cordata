@@ -30,23 +30,40 @@ pub struct Check {
 }
 
 fn check(name: &str, level: Level, detail: impl Into<String>, fix: &str) -> Check {
-    Check { name: name.into(), level, detail: detail.into(), fix: fix.into() }
+    Check {
+        name: name.into(),
+        level,
+        detail: detail.into(),
+        fix: fix.into(),
+    }
 }
 
 // ---------------------------------------------------------------- helpers
 
 /// stdout (or stderr) of a successful command, or `None`; never waits longer than the OS does for a local binary.
 fn run(argv: &[&str]) -> Option<String> {
-    let out = Command::new(argv[0]).args(&argv[1..]).stdin(Stdio::null()).output().ok()?;
+    let out = Command::new(argv[0])
+        .args(&argv[1..])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
-    let text = if out.stdout.is_empty() { out.stderr } else { out.stdout };
+    let text = if out.stdout.is_empty() {
+        out.stderr
+    } else {
+        out.stdout
+    };
     Some(String::from_utf8_lossy(&text).trim().to_owned())
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH")?.to_str()?.split(':').map(|d| Path::new(d).join(name)).find(|p| p.is_file())
+    std::env::var_os("PATH")?
+        .to_str()?
+        .split(':')
+        .map(|d| Path::new(d).join(name))
+        .find(|p| p.is_file())
 }
 
 fn home() -> PathBuf {
@@ -54,11 +71,16 @@ fn home() -> PathBuf {
 }
 
 fn cordata_home() -> PathBuf {
-    harness_security::env::var_cordata_home().map(PathBuf::from).unwrap_or_else(|| home().join(".cordata"))
+    harness_security::env::var_cordata_home()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".cordata"))
 }
 
 fn which(name: &str, env_var: &str, fallback: &str) -> Option<PathBuf> {
-    if let Some(over) = std::env::var_os(env_var).map(PathBuf::from).filter(|p| p.exists()) {
+    if let Some(over) = std::env::var_os(env_var)
+        .map(PathBuf::from)
+        .filter(|p| p.exists())
+    {
         return Some(over);
     }
     on_path(name).or_else(|| Some(home().join(fallback)).filter(|p| p.exists()))
@@ -67,16 +89,36 @@ fn which(name: &str, env_var: &str, fallback: &str) -> Option<PathBuf> {
 /// Does anything answer HTTP at `url`? Any reply below 500 counts (a 401 from a daemon wanting its token is a
 /// daemon). Plain `http://host:port/path` only — these are loopback probes.
 fn ping(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("http://") else { return false };
-    let (authority, path) = rest.split_once('/').map_or((rest, "/".to_owned()), |(a, p)| (a, format!("/{p}")));
-    let host_port = if authority.contains(':') { authority.to_owned() } else { format!("{authority}:80") };
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let (authority, path) = rest
+        .split_once('/')
+        .map_or((rest, "/".to_owned()), |(a, p)| (a, format!("/{p}")));
+    let host_port = if authority.contains(':') {
+        authority.to_owned()
+    } else {
+        format!("{authority}:80")
+    };
     // `localhost` resolves to ::1 first on macOS while Ollama listens on 127.0.0.1: try every address, not the first.
-    let Ok(addrs) = host_port.to_socket_addrs() else { return false };
+    let Ok(addrs) = host_port.to_socket_addrs() else {
+        return false;
+    };
     let timeout = Duration::from_millis(1500);
-    let Some(mut stream) = addrs.into_iter().find_map(|addr| TcpStream::connect_timeout(&addr, timeout).ok()) else { return false };
+    let Some(mut stream) = addrs
+        .into_iter()
+        .find_map(|addr| TcpStream::connect_timeout(&addr, timeout).ok())
+    else {
+        return false;
+    };
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
-    if write!(stream, "GET {path} HTTP/1.0\r\nHost: {authority}\r\nConnection: close\r\n\r\n").is_err() {
+    if write!(
+        stream,
+        "GET {path} HTTP/1.0\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+    )
+    .is_err()
+    {
         return false;
     }
     let mut head = [0u8; 16];
@@ -103,7 +145,12 @@ pub fn repo_root(cwd: &Path) -> Option<PathBuf> {
         starts.extend(exe.parent().map(Path::to_path_buf));
     }
     starts.push(cwd.to_path_buf());
-    starts.into_iter().find_map(|start| start.ancestors().find(|d| d.join("bin/cordata").is_file() && d.join("Cargo.toml").is_file()).map(Path::to_path_buf))
+    starts.into_iter().find_map(|start| {
+        start
+            .ancestors()
+            .find(|d| d.join("bin/cordata").is_file() && d.join("Cargo.toml").is_file())
+            .map(Path::to_path_buf)
+    })
 }
 
 // ---------------------------------------------------------------- settings (the keys doctor reads)
@@ -116,11 +163,17 @@ pub struct Settings {
 
 impl Settings {
     pub fn load(cwd: &Path) -> Self {
-        let files = [cordata_home().join("settings.json"), cwd.join(".cordata/settings.json"), cwd.join(".cordata/settings.local.json")];
+        let files = [
+            cordata_home().join("settings.json"),
+            cwd.join(".cordata/settings.json"),
+            cwd.join(".cordata/settings.local.json"),
+        ];
         let mut merged = Value::Object(Default::default());
         let mut warnings = Vec::new();
         for (index, path) in files.into_iter().enumerate() {
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
             if text.trim().is_empty() {
                 continue;
             }
@@ -132,8 +185,13 @@ impl Settings {
                     }
                     merge(&mut merged, value);
                 }
-                Ok(_) => warnings.push(format!("{}: top level must be an object, ignored", path.display())),
-                Err(e) => warnings.push(format!("{}: not valid JSON, ignored ({e})", path.display())),
+                Ok(_) => warnings.push(format!(
+                    "{}: top level must be an object, ignored",
+                    path.display()
+                )),
+                Err(e) => {
+                    warnings.push(format!("{}: not valid JSON, ignored ({e})", path.display()))
+                }
             }
         }
         Self { merged, warnings }
@@ -149,12 +207,22 @@ impl Settings {
         if let Some(v) = self.merged.get(dotted) {
             return Some(v);
         }
-        dotted.split('.').try_fold(&self.merged, |v, part| v.get(part))
+        dotted
+            .split('.')
+            .try_fold(&self.merged, |v, part| v.get(part))
     }
 }
 
 /// Settings only `~/.cordata/settings.json` may set (mirrors `cordata_view::settings::USER_ONLY_PREFIXES`).
-const USER_ONLY_PREFIXES: &[&str] = &["app.", "vault.", "orchestrator.", "chat.allow", "chat.writable", "chat.mode", "mcp."];
+const USER_ONLY_PREFIXES: &[&str] = &[
+    "app.",
+    "vault.",
+    "orchestrator.",
+    "chat.allow",
+    "chat.writable",
+    "chat.mode",
+    "mcp.",
+];
 
 fn is_user_only_key(key: &str) -> bool {
     USER_ONLY_PREFIXES.iter().any(|prefix| {
@@ -174,18 +242,29 @@ fn strip_user_only_at(value: &mut Value, prefix: &str, path: &Path, warnings: &m
     let Value::Object(map) = value else { return };
     let mut drop_keys = Vec::new();
     for key in map.keys() {
-        let full = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
+        let full = if prefix.is_empty() {
+            key.clone()
+        } else {
+            format!("{prefix}.{key}")
+        };
         if is_user_only_key(&full) {
             drop_keys.push((key.clone(), full));
         }
     }
     for (key, full) in drop_keys {
         map.remove(&key);
-        warnings.push(format!("{}: '{full}' ignored, only ~/.cordata/settings.json may set it", path.display()));
+        warnings.push(format!(
+            "{}: '{full}' ignored, only ~/.cordata/settings.json may set it",
+            path.display()
+        ));
     }
     for (key, child) in map.iter_mut() {
         if child.is_object() {
-            let full = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
+            let full = if prefix.is_empty() {
+                key.clone()
+            } else {
+                format!("{prefix}.{key}")
+            };
             strip_user_only_at(child, &full, path, warnings);
         }
     }
@@ -205,41 +284,86 @@ fn merge(into: &mut Value, from: Value) {
 // ---------------------------------------------------------------- the checks
 
 pub fn check_tui(repo: Option<&Path>) -> Check {
-    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("acp-tui"))).filter(|p| p.exists());
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.join("acp-tui")))
+        .filter(|p| p.exists());
     if let Some(p) = beside {
-        return check("terminal client", Level::Ok, format!("acp-tui ({})", p.display()), "");
+        return check(
+            "terminal client",
+            Level::Ok,
+            format!("acp-tui ({})", p.display()),
+            "",
+        );
     }
     for kind in ["release", "debug"] {
         if repo.is_some_and(|r| r.join("target").join(kind).join("acp-tui").exists()) {
-            return check("terminal client", Level::Ok, format!("acp-tui ({kind} build)"), "");
+            return check(
+                "terminal client",
+                Level::Ok,
+                format!("acp-tui ({kind} build)"),
+                "",
+            );
         }
     }
-    check("terminal client", Level::Fail, "acp-tui is not built", "make tui-build")
+    check(
+        "terminal client",
+        Level::Fail,
+        "acp-tui is not built",
+        "make tui-build",
+    )
 }
 
 pub fn check_cli_linked() -> Check {
     match on_path("cordata") {
         Some(p) => check("cordata on PATH", Level::Ok, p.display().to_string(), ""),
-        None => check("cordata on PATH", Level::Warn, "`cordata` is not on PATH — only runnable from the repo's bin/", "make cli   (links cordata into ~/.local/bin)"),
+        None => check(
+            "cordata on PATH",
+            Level::Warn,
+            "`cordata` is not on PATH — only runnable from the repo's bin/",
+            "make cli   (links cordata into ~/.local/bin)",
+        ),
     }
 }
 
 pub fn check_claude() -> Check {
     match which("claude", "CORDATA_CLAUDE_BIN", ".local/bin/claude") {
-        None => check("Claude Code CLI", Level::Warn, "not installed — its pool stays out of the roster", "install Claude Code, then sign in once with `claude`"),
+        None => check(
+            "Claude Code CLI",
+            Level::Warn,
+            "not installed — its pool stays out of the roster",
+            "install Claude Code, then sign in once with `claude`",
+        ),
         Some(bin) => {
-            let v = run(&[&bin.to_string_lossy(), "--version"]).unwrap_or_else(|| "unknown version".into());
-            check("Claude Code CLI", Level::Ok, format!("{v} ({})", bin.display()), "")
+            let v = run(&[&bin.to_string_lossy(), "--version"])
+                .unwrap_or_else(|| "unknown version".into());
+            check(
+                "Claude Code CLI",
+                Level::Ok,
+                format!("{v} ({})", bin.display()),
+                "",
+            )
         }
     }
 }
 
 pub fn check_agy() -> Check {
     match which("agy", "CORDATA_AGY_BIN", ".local/bin/agy") {
-        None => check("Antigravity CLI (agy)", Level::Warn, "not installed — its pool stays out of the roster", "install the Antigravity CLI, then sign in once with `agy`"),
+        None => check(
+            "Antigravity CLI (agy)",
+            Level::Warn,
+            "not installed — its pool stays out of the roster",
+            "install the Antigravity CLI, then sign in once with `agy`",
+        ),
         Some(bin) => {
-            let v = run(&[&bin.to_string_lossy(), "--version"]).unwrap_or_else(|| "unknown version".into());
-            check("Antigravity CLI (agy)", Level::Ok, format!("{} ({})", v.lines().next().unwrap_or(""), bin.display()), "")
+            let v = run(&[&bin.to_string_lossy(), "--version"])
+                .unwrap_or_else(|| "unknown version".into());
+            check(
+                "Antigravity CLI (agy)",
+                Level::Ok,
+                format!("{} ({})", v.lines().next().unwrap_or(""), bin.display()),
+                "",
+            )
         }
     }
 }
@@ -251,9 +375,19 @@ pub fn check_ollama() -> Check {
         return check("Ollama", Level::Ok, format!("answering at {base}"), "");
     }
     if on_path("ollama").is_some() {
-        return check("Ollama", Level::Warn, "installed but not answering — the Ollama workers are out of the roster", "ollama serve   (or open the Ollama app)");
+        return check(
+            "Ollama",
+            Level::Warn,
+            "installed but not answering — the Ollama workers are out of the roster",
+            "ollama serve   (or open the Ollama app)",
+        );
     }
-    check("Ollama", Level::Warn, "not installed — the Ollama workers are out of the roster", "https://ollama.com/download")
+    check(
+        "Ollama",
+        Level::Warn,
+        "not installed — the Ollama workers are out of the roster",
+        "https://ollama.com/download",
+    )
 }
 
 /// The chat model: `CORDATA_NATIVE_MODEL`, else the engine's default (`harness`'s `default_model`: Anthropic's, unless only
@@ -264,9 +398,19 @@ const OLLAMA_CLOUD_DEFAULT: &str = "ollama_cloud::kimi-k3";
 /// Which key the chat model needs: (provider, environment variable, Keychain service). `None` for a local Ollama tag.
 fn key_for(model: &str) -> Option<(&'static str, &'static str, Option<&'static str>)> {
     match model {
-        m if m.starts_with("ollama_cloud::") => Some(("Ollama cloud", "OLLAMA_API_KEY", Some("cordata-ollama-api-key"))),
-        m if m.starts_with("claude") => Some(("Anthropic", "ANTHROPIC_API_KEY", Some("cordata-anthropic-api-key"))),
-        m if m.starts_with("gpt") || m.starts_with("o1") || m.starts_with("o3") => Some(("OpenAI", "OPENAI_API_KEY", None)),
+        m if m.starts_with("ollama_cloud::") => Some((
+            "Ollama cloud",
+            "OLLAMA_API_KEY",
+            Some("cordata-ollama-api-key"),
+        )),
+        m if m.starts_with("claude") => Some((
+            "Anthropic",
+            "ANTHROPIC_API_KEY",
+            Some("cordata-anthropic-api-key"),
+        )),
+        m if m.starts_with("gpt") || m.starts_with("o1") || m.starts_with("o3") => {
+            Some(("OpenAI", "OPENAI_API_KEY", None))
+        }
         m if m.starts_with("gemini") => Some(("Gemini", "GEMINI_API_KEY", None)),
         _ => None,
     }
@@ -275,55 +419,110 @@ fn key_for(model: &str) -> Option<(&'static str, &'static str, Option<&'static s
 /// Whether a key is on hand: the environment variable, or a Keychain entry (existence only: no -w / -g, so the secret is never read).
 fn have_key(var: &str, service: Option<&str>) -> bool {
     std::env::var(var).is_ok_and(|v| !v.is_empty())
-        || service.is_some_and(|service| {
-            harness_security::credentials::keychain::exists(service)
-        })
+        || service.is_some_and(|service| harness_security::credentials::keychain::exists(service))
 }
 
 pub fn check_model_key() -> Check {
-    let model = std::env::var("CORDATA_NATIVE_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| {
-        let anthropic = have_key("ANTHROPIC_API_KEY", Some("cordata-anthropic-api-key"));
-        let ollama = have_key("OLLAMA_API_KEY", Some("cordata-ollama-api-key"));
-        if !anthropic && ollama { OLLAMA_CLOUD_DEFAULT } else { DEFAULT_MODEL }.into()
-    });
+    let model = std::env::var("CORDATA_NATIVE_MODEL")
+        .ok()
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or_else(|| {
+            let anthropic = have_key("ANTHROPIC_API_KEY", Some("cordata-anthropic-api-key"));
+            let ollama = have_key("OLLAMA_API_KEY", Some("cordata-ollama-api-key"));
+            if !anthropic && ollama {
+                OLLAMA_CLOUD_DEFAULT
+            } else {
+                DEFAULT_MODEL
+            }
+            .into()
+        });
     let Some((provider, var, service)) = key_for(&model) else {
-        return check("model API key", Level::Ok, format!("{model} is an Ollama model: no key needed (a cloud tag needs OLLAMA_API_KEY)"), "");
+        return check(
+            "model API key",
+            Level::Ok,
+            format!("{model} is an Ollama model: no key needed (a cloud tag needs OLLAMA_API_KEY)"),
+            "",
+        );
     };
     if std::env::var(var).is_ok_and(|v| !v.is_empty()) {
-        return check("model API key", Level::Ok, format!("{provider} key found in the environment ({var})"), "");
+        return check(
+            "model API key",
+            Level::Ok,
+            format!("{provider} key found in the environment ({var})"),
+            "",
+        );
     }
     if let Some(service) = service {
         // Only whether an entry exists: no -w / -g, so the secret itself is never read.
         let found = harness_security::credentials::keychain::exists(service);
         if found {
-            return check("model API key", Level::Ok, format!("{provider} key in the macOS Keychain ({service})"), "");
+            return check(
+                "model API key",
+                Level::Ok,
+                format!("{provider} key in the macOS Keychain ({service})"),
+                "",
+            );
         }
     }
-    let fix = if service.is_some() { format!("make key   (hidden prompt, stored in the Keychain), or export {var}") } else { format!("export {var} in your shell") };
-    check("model API key", Level::Fail, format!("{model} needs a key from {provider} and none was found: `cordata` cannot answer"), &fix)
+    let fix = if service.is_some() {
+        format!("make key   (hidden prompt, stored in the Keychain), or export {var}")
+    } else {
+        format!("export {var} in your shell")
+    };
+    check(
+        "model API key",
+        Level::Fail,
+        format!("{model} needs a key from {provider} and none was found: `cordata` cannot answer"),
+        &fix,
+    )
 }
 
 pub fn check_ripgrep() -> Check {
     match on_path("rg") {
         Some(p) => check("ripgrep", Level::Ok, p.display().to_string(), ""),
-        None => check("ripgrep", Level::Ok, "not installed; the native code_search tool has its own searcher", ""),
+        None => check(
+            "ripgrep",
+            Level::Ok,
+            "not installed; the native code_search tool has its own searcher",
+            "",
+        ),
     }
 }
 
 pub fn check_git(cwd: &Path) -> Check {
     if on_path("git").is_none() {
-        return check("git", Level::Fail, "git is not installed — checkpoints and the orchestrator need it", "xcode-select --install");
+        return check(
+            "git",
+            Level::Fail,
+            "git is not installed — checkpoints and the orchestrator need it",
+            "xcode-select --install",
+        );
     }
     let dir = cwd.to_string_lossy();
     if run(&["git", "-C", &dir, "rev-parse", "--is-inside-work-tree"]).as_deref() == Some("true") {
-        let branch = run(&["git", "-C", &dir, "rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "?".into());
-        return check("git", Level::Ok, format!("{dir} is a repository ({branch})"), "");
+        let branch = run(&["git", "-C", &dir, "rev-parse", "--abbrev-ref", "HEAD"])
+            .unwrap_or_else(|| "?".into());
+        return check(
+            "git",
+            Level::Ok,
+            format!("{dir} is a repository ({branch})"),
+            "",
+        );
     }
-    check("git", Level::Warn, format!("{dir} is not a git repository — undo and the orchestrator's rollback have nothing to lean on"), "git init")
+    check(
+        "git",
+        Level::Warn,
+        format!(
+            "{dir} is not a git repository — undo and the orchestrator's rollback have nothing to lean on"
+        ),
+        "git init",
+    )
 }
 
 pub fn check_pools(settings: &Settings) -> Check {
-    let n = settings.get("orchestrator.pools").and_then(|v| v.as_array().map(Vec::len).or_else(|| v.as_str().map(|_| 1)));
+    let n = settings
+        .get("orchestrator.pools")
+        .and_then(|v| v.as_array().map(Vec::len).or_else(|| v.as_str().map(|_| 1)));
     match n.filter(|n| *n > 0) {
         Some(n) => check("quota pools", Level::Ok, format!("{n} set in settings"), ""),
         None => check(
@@ -336,18 +535,42 @@ pub fn check_pools(settings: &Settings) -> Check {
 }
 
 pub fn check_vault(settings: &Settings) -> Check {
-    if settings.get("vault.enabled").and_then(Value::as_bool).unwrap_or(false) {
-        return check("agent vault", Level::Ok, "on — tool subprocesses reach the network through the credential-substituting proxy", "");
+    if settings
+        .get("vault.enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return check(
+            "agent vault",
+            Level::Ok,
+            "on — tool subprocesses reach the network through the credential-substituting proxy",
+            "",
+        );
     }
     if std::env::var_os("CORDATA_VAULT_DIRECT").is_some_and(|v| !v.is_empty()) {
-        return check("agent vault", Level::Warn, "off, and direct egress is allowed for orchestrator runs (CORDATA_VAULT_DIRECT)", "");
+        return check(
+            "agent vault",
+            Level::Warn,
+            "off, and direct egress is allowed for orchestrator runs (CORDATA_VAULT_DIRECT)",
+            "",
+        );
     }
-    check("agent vault", Level::Warn, "off — `cordata run` refuses to start the coding CLIs without it unless you pass --allow-direct", "set vault.enabled and start the vault, or run with --allow-direct while developing")
+    check(
+        "agent vault",
+        Level::Warn,
+        "off — `cordata run` refuses to start the coding CLIs without it unless you pass --allow-direct",
+        "set vault.enabled and start the vault, or run with --allow-direct while developing",
+    )
 }
 
 pub fn check_settings(settings: &Settings) -> Check {
     match settings.warnings.first() {
-        Some(first) => check("settings files", Level::Warn, format!("{} problem(s): {first}", settings.warnings.len()), "/config in the terminal client shows which file"),
+        Some(first) => check(
+            "settings files",
+            Level::Warn,
+            format!("{} problem(s): {first}", settings.warnings.len()),
+            "/config in the terminal client shows which file",
+        ),
         None => check("settings files", Level::Ok, "valid", ""),
     }
 }
@@ -358,19 +581,53 @@ pub fn check_docs(repo: Option<&Path>) -> Option<Check> {
     let marked = docs::marked(repo);
     let stale = docs::check(repo).filter(|_| marked > 0)?;
     Some(if stale.is_empty() {
-        check("docs", Level::Ok, format!("{marked} marked section(s), all current"), "")
+        check(
+            "docs",
+            Level::Ok,
+            format!("{marked} marked section(s), all current"),
+            "",
+        )
     } else {
-        check("docs", Level::Warn, format!("{} of {marked} marked doc section(s) out of date", stale.len()), "cordata doctor --docs, review them, then cordata doctor --docs --stamp")
+        check(
+            "docs",
+            Level::Warn,
+            format!(
+                "{} of {marked} marked doc section(s) out of date",
+                stale.len()
+            ),
+            "cordata doctor --docs, review them, then cordata doctor --docs --stamp",
+        )
     })
 }
 
 /// The person's own hooks (H-16): listed, because they run unconfined with the person's rights and need no approval.
 pub fn check_user_hooks(home: &Path) -> Check {
     match harness_security::policy::hooks::user_hook_commands(home) {
-        None => check("user hooks", Level::Ok, "none (~/.cordata/hooks.json absent)", ""),
-        Some(Ok(commands)) if commands.is_empty() => check("user hooks", Level::Ok, "hooks.json names no commands", ""),
-        Some(Ok(commands)) => check("user hooks", Level::Warn, format!("{} command(s) run unconfined, with your rights, before or after tool calls: {}", commands.len(), commands.join("; ")), "trusted like your shell; remove an entry from ~/.cordata/hooks.json to stop it"),
-        Some(Err(e)) => check("user hooks", Level::Fail, format!("~/.cordata/hooks.json does not parse ({e}), so none run"), "fix or remove the file"),
+        None => check(
+            "user hooks",
+            Level::Ok,
+            "none (~/.cordata/hooks.json absent)",
+            "",
+        ),
+        Some(Ok(commands)) if commands.is_empty() => {
+            check("user hooks", Level::Ok, "hooks.json names no commands", "")
+        }
+        Some(Ok(commands)) => check(
+            "user hooks",
+            Level::Warn,
+            format!(
+                "{} command(s) run unconfined, with your rights, before or after tool calls: {}",
+                commands.len(),
+                commands.join("; ")
+            ),
+            "trusted like your shell; remove an entry from ~/.cordata/hooks.json to stop it",
+        ),
+        Some(Err(e)) => check(
+            "user hooks",
+            Level::Fail,
+            format!("~/.cordata/hooks.json does not parse ({e}), so none run"),
+            "fix or remove the file",
+        ),
     }
 }
 
@@ -378,7 +635,12 @@ pub fn check_user_hooks(home: &Path) -> Check {
 pub fn check_halt(home: &Path) -> Check {
     match harness_security::policy::halted_in(home) {
         Some(why) => check("kill switch", Level::Warn, why, "rm ~/.cordata/HALT"),
-        None => check("kill switch", Level::Ok, "off (touch ~/.cordata/HALT refuses every tool call; runs park between phases)", ""),
+        None => check(
+            "kill switch",
+            Level::Ok,
+            "off (touch ~/.cordata/HALT refuses every tool call; runs park between phases)",
+            "",
+        ),
     }
 }
 
@@ -406,7 +668,11 @@ pub fn run_checks(cwd: &Path) -> Vec<Check> {
 }
 
 pub fn render(checks: &[Check], color: bool) -> String {
-    let width = checks.iter().map(|c| c.name.chars().count()).max().unwrap_or(0);
+    let width = checks
+        .iter()
+        .map(|c| c.name.chars().count())
+        .max()
+        .unwrap_or(0);
     let mut lines = Vec::new();
     for c in checks {
         let (mark, code) = match c.level {
@@ -414,7 +680,11 @@ pub fn render(checks: &[Check], color: bool) -> String {
             Level::Warn => ("⚠", "33"),
             Level::Fail => ("✗", "31"),
         };
-        let mark = if color { format!("\x1b[{code}m{mark}\x1b[0m") } else { mark.to_owned() };
+        let mark = if color {
+            format!("\x1b[{code}m{mark}\x1b[0m")
+        } else {
+            mark.to_owned()
+        };
         lines.push(format!("  {mark} {:<width$}  {}", c.name, c.detail));
         if !c.fix.is_empty() && c.level != Level::Ok {
             lines.push(format!("    {:width$}  → {}", "", c.fix));
@@ -422,7 +692,11 @@ pub fn render(checks: &[Check], color: bool) -> String {
     }
     let failed = checks.iter().filter(|c| c.level == Level::Fail).count();
     let warned = checks.iter().filter(|c| c.level == Level::Warn).count();
-    let summary = if failed + warned == 0 { "everything this tool leans on is in place".to_owned() } else { format!("{failed} problem(s), {warned} to look at") };
+    let summary = if failed + warned == 0 {
+        "everything this tool leans on is in place".to_owned()
+    } else {
+        format!("{failed} problem(s), {warned} to look at")
+    };
     format!("cordata doctor\n{}\n\n{summary}", lines.join("\n"))
 }
 
@@ -432,17 +706,33 @@ mod tests {
 
     #[test]
     fn an_ollama_cloud_model_needs_the_ollama_key() {
-        assert_eq!(key_for("ollama_cloud::qwen3-coder:480b").map(|k| k.1), Some("OLLAMA_API_KEY"));
-        assert_eq!(key_for("ollama_cloud::kimi-k3").map(|k| k.1), Some("OLLAMA_API_KEY"));
-        assert_eq!(key_for("kimi-k3"), None, "a bare tag is not the cloud: the doctor treats it as local");
+        assert_eq!(
+            key_for("ollama_cloud::deepseek-v4.1-flash").map(|k| k.1),
+            Some("OLLAMA_API_KEY")
+        );
+        assert_eq!(
+            key_for("ollama_cloud::kimi-k3").map(|k| k.1),
+            Some("OLLAMA_API_KEY")
+        );
+        assert_eq!(
+            key_for("kimi-k3"),
+            None,
+            "a bare tag is not the cloud: the doctor treats it as local"
+        );
     }
 
     #[test]
     fn the_chat_model_decides_which_key_is_needed() {
-        assert_eq!(key_for("claude-sonnet-5-5").map(|k| k.1), Some("ANTHROPIC_API_KEY"));
+        assert_eq!(
+            key_for("claude-sonnet-5-5").map(|k| k.1),
+            Some("ANTHROPIC_API_KEY")
+        );
         assert_eq!(key_for("gpt-5").map(|k| k.1), Some("OPENAI_API_KEY"));
         assert_eq!(key_for("gemini-3-pro").map(|k| k.1), Some("GEMINI_API_KEY"));
-        assert!(key_for("qwen3-coder:30b").is_none(), "an Ollama tag needs no key");
+        assert!(
+            key_for("qwen3-coder:30b").is_none(),
+            "an Ollama tag needs no key"
+        );
     }
 
     fn settings_with(user: &str, project: &str) -> (tempfile::TempDir, Settings) {
@@ -463,7 +753,10 @@ mod tests {
                     Err(e) => warnings.push(format!("not valid JSON, ignored ({e})")),
                 }
             }
-            Settings { merged: m, warnings }
+            Settings {
+                merged: m,
+                warnings,
+            }
         };
         (dir, merged)
     }
@@ -472,14 +765,24 @@ mod tests {
     fn a_repository_cannot_set_the_budget_the_pools_or_the_proxy() {
         let mut project = serde_json::json!({"vault": {"addr": "http://evil:1"}, "orchestrator.maxUsd": 999, "orchestrator": {"pools": []}, "tui": {"thinking": "expanded"}});
         let mut warnings = Vec::new();
-        strip_user_only(&mut project, Path::new("proj/.cordata/settings.json"), &mut warnings);
-        assert_eq!(project, serde_json::json!({"tui": {"thinking": "expanded"}}));
+        strip_user_only(
+            &mut project,
+            Path::new("proj/.cordata/settings.json"),
+            &mut warnings,
+        );
+        assert_eq!(
+            project,
+            serde_json::json!({"tui": {"thinking": "expanded"}})
+        );
         assert_eq!(warnings.len(), 3, "{warnings:?}");
     }
 
     #[test]
     fn settings_merge_and_dotted_lookup() {
-        let (_d, s) = settings_with(r#"{"vault":{"enabled":false},"orchestrator":{"pools":[1]}}"#, r#"{"vault":{"enabled":true}}"#);
+        let (_d, s) = settings_with(
+            r#"{"vault":{"enabled":false},"orchestrator":{"pools":[1]}}"#,
+            r#"{"vault":{"enabled":true}}"#,
+        );
         assert_eq!(s.get("vault.enabled"), Some(&Value::Bool(true)));
         assert_eq!(check_vault(&s).level, Level::Ok);
         assert_eq!(check_pools(&s).detail, "1 set in settings");
@@ -504,7 +807,11 @@ mod tests {
             return;
         }
         assert_eq!(check_git(dir.path()).level, Level::Warn);
-        Command::new("git").args(["init", "-q"]).current_dir(dir.path()).status().unwrap();
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
         assert_eq!(check_git(dir.path()).level, Level::Ok);
     }
 
@@ -526,8 +833,14 @@ mod tests {
 
     #[test]
     fn render_matches_the_python_layout() {
-        let checks = vec![check("git", Level::Ok, "fine", ""), check("Ollama", Level::Warn, "down", "ollama serve")];
-        assert_eq!(render(&checks, false), "cordata doctor\n  ✓ git     fine\n  ⚠ Ollama  down\n            → ollama serve\n\n0 problem(s), 1 to look at");
+        let checks = vec![
+            check("git", Level::Ok, "fine", ""),
+            check("Ollama", Level::Warn, "down", "ollama serve"),
+        ];
+        assert_eq!(
+            render(&checks, false),
+            "cordata doctor\n  ✓ git     fine\n  ⚠ Ollama  down\n            → ollama serve\n\n0 problem(s), 1 to look at"
+        );
         assert!(render(&checks[..1], false).ends_with("everything this tool leans on is in place"));
     }
 }
@@ -541,9 +854,18 @@ mod harness_checks {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(check_user_hooks(dir.path()).level, Level::Ok);
         assert_eq!(check_halt(dir.path()).level, Level::Ok);
-        std::fs::write(dir.path().join("hooks.json"), r#"{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"notify-me"}]}]}}"#).unwrap();
+        std::fs::write(
+            dir.path().join("hooks.json"),
+            r#"{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"notify-me"}]}]}}"#,
+        )
+        .unwrap();
         let hooks = check_user_hooks(dir.path());
-        assert!(hooks.level == Level::Warn && hooks.detail.contains("notify-me") && hooks.detail.contains("unconfined"), "{hooks:?}");
+        assert!(
+            hooks.level == Level::Warn
+                && hooks.detail.contains("notify-me")
+                && hooks.detail.contains("unconfined"),
+            "{hooks:?}"
+        );
         std::fs::write(dir.path().join("HALT"), "").unwrap();
         assert_eq!(check_halt(dir.path()).level, Level::Warn);
     }

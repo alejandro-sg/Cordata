@@ -6,7 +6,10 @@ use cordata_run::cli::{self, RunArgs};
 use cordata_run::{detach, show};
 
 #[derive(Parser)]
-#[command(name = "cordata-run", about = "run, inspect and resume orchestrated coding tasks (native)")]
+#[command(
+    name = "cordata-run",
+    about = "run, inspect and resume orchestrated coding tasks (native)"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -74,6 +77,9 @@ enum Command {
     Status {
         #[arg(long)]
         json: bool,
+        /// read each pool's signal now (`agy usage`, the Ollama balance) and record it first
+        #[arg(long)]
+        live: bool,
     },
     /// show one run's plan, history, audit, or a step's live tape
     Show {
@@ -247,13 +253,39 @@ async fn main() -> ExitCode {
     // `-cordata-run` for an interactive login: both go to the allowlist, before anything else is parsed.
     let argv: Vec<String> = std::env::args().collect();
     if argv.len() == 3 && argv[1] == "-c" {
-        return ExitCode::from(u8::try_from(cordata_run::serve_ssh::serve_ssh_cmd(Some(&argv[2]))).unwrap_or(1));
+        return ExitCode::from(
+            u8::try_from(cordata_run::serve_ssh::serve_ssh_cmd(Some(&argv[2]))).unwrap_or(1),
+        );
     }
     if argv.first().is_some_and(|a| a.starts_with('-')) {
-        return ExitCode::from(u8::try_from(cordata_run::serve_ssh::serve_ssh_cmd(None)).unwrap_or(1));
+        return ExitCode::from(
+            u8::try_from(cordata_run::serve_ssh::serve_ssh_cmd(None)).unwrap_or(1),
+        );
     }
     let code = match Cli::parse().command {
-        Command::Run { remote: Some(host), goal, cwd, run_id, workers, dispatch, allow_direct, max_usd, max_rounds, max_parallel, no_harden, review_plan, no_research, no_conformance, no_tier2, no_step_check, no_screen, json, land, detach, .. } => {
+        Command::Run {
+            remote: Some(host),
+            goal,
+            cwd,
+            run_id,
+            workers,
+            dispatch,
+            allow_direct,
+            max_usd,
+            max_rounds,
+            max_parallel,
+            no_harden,
+            review_plan,
+            no_research,
+            no_conformance,
+            no_tier2,
+            no_step_check,
+            no_screen,
+            json,
+            land,
+            detach,
+            ..
+        } => {
             let ignored: Vec<&str> = [
                 (workers.is_some(), "--workers"),
                 (dispatch.is_some(), "--dispatch"),
@@ -276,41 +308,89 @@ async fn main() -> ExitCode {
             .filter_map(|(set, flag)| set.then_some(flag))
             .collect();
             if !ignored.is_empty() {
-                eprintln!("cordata run --remote: note: {} apply to local runs only and are ignored on the box", ignored.join(", "));
+                eprintln!(
+                    "cordata run --remote: note: {} apply to local runs only and are ignored on the box",
+                    ignored.join(", ")
+                );
             }
-            let cwd = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-            let id = run_id.unwrap_or_else(|| format!("run-{}", cordata_orchestrator::machine::short_id()));
-            match cordata_run::remote_run::send(&cordata_run::remote_run::Ssh::default(), &host, &cwd, &goal, &id) {
+            let cwd = cwd
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let id = run_id
+                .unwrap_or_else(|| format!("run-{}", cordata_orchestrator::machine::short_id()));
+            match cordata_run::remote_run::send(
+                &cordata_run::remote_run::Ssh::default(),
+                &host,
+                &cwd,
+                &goal,
+                &id,
+            ) {
                 Ok(sent) => {
                     println!("{} started on {host} from {}", sent.run, sent.commit);
                     if !sent.left_behind.is_empty() {
                         println!("  Left on this machine: {}", sent.left_behind.join(", "));
                     }
                     println!("  ssh {host} -- attach {}   watch it", sent.run);
-                    println!("  cordata remote pull {} --name {host}   its result, as the branch cordata/{}", sent.run, sent.run);
+                    println!(
+                        "  cordata remote pull {} --name {host}   its result, as the branch cordata/{}",
+                        sent.run, sent.run
+                    );
                     0
                 }
                 Err(e) => {
-                    eprintln!("cordata run --remote: {e} (is the box up? `cordata remote start --name {host}`)");
+                    eprintln!(
+                        "cordata run --remote: {e} (is the box up? `cordata remote start --name {host}`)"
+                    );
                     1
                 }
             }
         }
-        Command::Run { goal, cwd, workers, dispatch, allow_direct, max_usd, max_rounds, max_parallel, no_harden, review_plan, no_research, research, no_conformance, no_tier2, no_step_check, no_screen, json, run_id, session_id, land, detach, remote: None } => {
+        Command::Run {
+            goal,
+            cwd,
+            workers,
+            dispatch,
+            allow_direct,
+            max_usd,
+            max_rounds,
+            max_parallel,
+            no_harden,
+            review_plan,
+            no_research,
+            research,
+            no_conformance,
+            no_tier2,
+            no_step_check,
+            no_screen,
+            json,
+            run_id,
+            session_id,
+            land,
+            detach,
+            remote: None,
+        } => {
             if detach {
                 #[cfg(unix)]
                 {
                     use std::os::unix::process::CommandExt;
-                    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cordata-run"));
+                    let exe =
+                        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cordata-run"));
                     let mut cmd = std::process::Command::new(exe);
                     harness_security::env::for_child(&mut cmd);
                     // The run needs a known id before it starts, or the person cannot find it again.
-                    let id = run_id.clone().unwrap_or_else(|| format!("run-{}", cordata_orchestrator::machine::short_id()));
+                    let id = run_id.clone().unwrap_or_else(|| {
+                        format!("run-{}", cordata_orchestrator::machine::short_id())
+                    });
                     let args: Vec<String> = std::env::args().skip(1).collect();
-                    cmd.args(detach::reexec_args(&args, run_id.is_none().then_some(id.as_str())));
+                    cmd.args(detach::reexec_args(
+                        &args,
+                        run_id.is_none().then_some(id.as_str()),
+                    ));
                     let home = cli::cordata_home(&harness_security::env::vars());
                     let log = detach::log_path(&home, &id);
-                    let log_file = log.parent().and_then(|dir| std::fs::create_dir_all(dir).ok()).and_then(|()| std::fs::File::create(&log).ok());
+                    let log_file = log
+                        .parent()
+                        .and_then(|dir| std::fs::create_dir_all(dir).ok())
+                        .and_then(|()| std::fs::File::create(&log).ok());
                     unsafe {
                         cmd.pre_exec(|| {
                             libc::setsid();
@@ -333,7 +413,9 @@ async fn main() -> ExitCode {
                         Ok(child) => {
                             detach::keep_awake(child.id());
                             println!("Detached run {id} started with PID {}", child.id());
-                            println!("  cordata attach {id}   watch it; a notification says when it finishes or needs you");
+                            println!(
+                                "  cordata attach {id}   watch it; a notification says when it finishes or needs you"
+                            );
                             return ExitCode::from(0);
                         }
                         Err(e) => {
@@ -343,11 +425,42 @@ async fn main() -> ExitCode {
                     }
                 }
             }
-            let cwd = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-            cli::run(RunArgs { goal, cwd, workers, dispatch, allow_direct, max_usd, max_rounds, max_parallel, no_harden, review_plan, no_research, research, no_conformance, no_tier2, no_step_check, no_screen, json, run_id, session_id, land, detach }).await
+            let cwd = cwd
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            cli::run(RunArgs {
+                goal,
+                cwd,
+                workers,
+                dispatch,
+                allow_direct,
+                max_usd,
+                max_rounds,
+                max_parallel,
+                no_harden,
+                review_plan,
+                no_research,
+                research,
+                no_conformance,
+                no_tier2,
+                no_step_check,
+                no_screen,
+                json,
+                run_id,
+                session_id,
+                land,
+                detach,
+            })
+            .await
         }
-        Command::Status { json } => cli::status_cmd(json),
-        Command::Show { run_id, json, step, attempt, follow, timeline } => show::show_cmd(&run_id, json, step.as_deref(), attempt, follow, timeline),
+        Command::Status { json, live } => cli::status_cmd(json, live),
+        Command::Show {
+            run_id,
+            json,
+            step,
+            attempt,
+            follow,
+            timeline,
+        } => show::show_cmd(&run_id, json, step.as_deref(), attempt, follow, timeline),
         Command::Attach { run_id, json } => {
             if json {
                 detach::attach_json(&run_id).await
@@ -362,7 +475,17 @@ async fn main() -> ExitCode {
         Command::Remote { command } => cordata_run::remote::remote_cmd(command).await,
         Command::Export { run_id, otlp } => show::export_cmd(&run_id, otlp),
         Command::Board { run_id, upto, json } => cordata_run::board::board_cmd(&run_id, upto, json),
-        Command::Resume { run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json, foreground } => {
+        Command::Resume {
+            run_id,
+            workers,
+            allow_direct,
+            max_usd,
+            allow_weaker_guards,
+            direction,
+            redo_step,
+            json,
+            foreground,
+        } => {
             if foreground && let Some(socket) = remote_ssh::notify::socket_from_env() {
                 // READY means the process is up with valid arguments; a run that fails to load exits non-zero, which
                 // systemd sees and restarts.
@@ -374,16 +497,21 @@ async fn main() -> ExitCode {
                     let start = std::time::Instant::now();
                     let beater = beat.clone();
                     tokio::spawn(async move {
-                        let mut tick = tokio::time::interval(std::time::Duration::from_secs(5).min(every));
+                        let mut tick =
+                            tokio::time::interval(std::time::Duration::from_secs(5).min(every));
                         loop {
                             tick.tick().await;
-                            beater.store(start.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+                            beater.store(
+                                start.elapsed().as_millis() as u64,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
                         }
                     });
                     std::thread::spawn(move || {
                         loop {
                             std::thread::sleep(every);
-                            let age = start.elapsed().as_millis() as u64 - beat.load(std::sync::atomic::Ordering::Relaxed);
+                            let age = start.elapsed().as_millis() as u64
+                                - beat.load(std::sync::atomic::Ordering::Relaxed);
                             if age < every.as_millis() as u64 + 5_000 {
                                 let _ = remote_ssh::notify::alive(&socket);
                             }
@@ -391,15 +519,71 @@ async fn main() -> ExitCode {
                     });
                 }
             }
-            cli::resume(&run_id, workers, allow_direct, max_usd, allow_weaker_guards, direction, redo_step, json, foreground).await
+            cli::resume(
+                &run_id,
+                workers,
+                allow_direct,
+                max_usd,
+                allow_weaker_guards,
+                direction,
+                redo_step,
+                json,
+                foreground,
+            )
+            .await
         }
         Command::ServeSsh { command } => cordata_run::serve_ssh::serve_ssh_cmd(command.as_deref()),
-        Command::IdleCheck { idle_min, parked_min, decide_only: _ } => cordata_run::idle::idle_check_cmd(cordata_run::idle::IdleConfig { idle_min: f64::from(idle_min), parked_min: f64::from(parked_min) }),
-        Command::InstallBox { idle_min, system_dir, user_dir, cordata_run } => cordata_run::idle::install_box_cmd(idle_min, &system_dir, &user_dir, &cordata_run),
+        Command::IdleCheck {
+            idle_min,
+            parked_min,
+            decide_only: _,
+        } => cordata_run::idle::idle_check_cmd(cordata_run::idle::IdleConfig {
+            idle_min: f64::from(idle_min),
+            parked_min: f64::from(parked_min),
+        }),
+        Command::InstallBox {
+            idle_min,
+            system_dir,
+            user_dir,
+            cordata_run,
+        } => cordata_run::idle::install_box_cmd(idle_min, &system_dir, &user_dir, &cordata_run),
         Command::Pause { run_id } => control_cmd(&run_id, "pause"),
         Command::Stop { run_id } => control_cmd(&run_id, "cancel"),
-        Command::Answer { run_id, text } => cli::resume(&run_id, None, false, None, false, Some(text), None, false, false).await,
-        Command::Evolve { target, threshold, dry_run, mutate, propose, propose_usd, propose_workers, cwd, json } => show::evolve_cmd(&target, threshold, dry_run, json, cwd, mutate, propose, propose_usd, propose_workers),
+        Command::Answer { run_id, text } => {
+            cli::resume(
+                &run_id,
+                None,
+                false,
+                None,
+                false,
+                Some(text),
+                None,
+                false,
+                false,
+            )
+            .await
+        }
+        Command::Evolve {
+            target,
+            threshold,
+            dry_run,
+            mutate,
+            propose,
+            propose_usd,
+            propose_workers,
+            cwd,
+            json,
+        } => show::evolve_cmd(
+            &target,
+            threshold,
+            dry_run,
+            json,
+            cwd,
+            mutate,
+            propose,
+            propose_usd,
+            propose_workers,
+        ),
     };
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
@@ -407,7 +591,11 @@ async fn main() -> ExitCode {
 /// A run id names a directory under `~/.cordata/orchestrator`: letters, digits, `-` and `_` only, so it cannot
 /// point anywhere else.
 fn run_id_arg(id: &str) -> Result<String, String> {
-    if cordata_run::serve_ssh::valid_run_id(id) { Ok(id.to_owned()) } else { Err("a run id uses only letters, digits, '-' and '_'".into()) }
+    if cordata_run::serve_ssh::valid_run_id(id) {
+        Ok(id.to_owned())
+    } else {
+        Err("a run id uses only letters, digits, '-' and '_'".into())
+    }
 }
 
 /// `cordata pause|stop RUN`: one control line for a run that exists and has not ended. A typo writes nothing (no new
@@ -416,21 +604,33 @@ fn control_cmd(run_id: &str, kind: &str) -> i32 {
     let verb = if kind == "pause" { "pause" } else { "stop" };
     let ledger = match cordata_quota::Ledger::open_default(Vec::new()) {
         Ok(l) => l,
-        Err(e) => { eprintln!("cordata {verb}: cannot open the ledger: {e}"); return 2; }
+        Err(e) => {
+            eprintln!("cordata {verb}: cannot open the ledger: {e}");
+            return 2;
+        }
     };
     let Some(record) = cordata_orchestrator::machine::load(ledger.store(), run_id) else {
         eprintln!("cordata {verb}: no run {run_id}");
         return 2;
     };
     if cordata_orchestrator::machine::TERMINAL.contains(&record.state.as_str()) {
-        eprintln!("cordata {verb}: {run_id} has already ended ({})", record.state);
+        eprintln!(
+            "cordata {verb}: {run_id} has already ended ({})",
+            record.state
+        );
         return 1;
     }
     let home = cli::cordata_home(&harness_security::env::vars());
     let dir = cordata_orchestrator::machine::artifacts_dir(&home, run_id);
     match cordata_run::controls::request(&dir, kind, false, false, "cli") {
-        Ok(()) => { println!("{verb} requested for {run_id}"); 0 }
-        Err(e) => { eprintln!("cordata {verb}: {e}"); 1 }
+        Ok(()) => {
+            println!("{verb} requested for {run_id}");
+            0
+        }
+        Err(e) => {
+            eprintln!("cordata {verb}: {e}");
+            1
+        }
     }
 }
 
@@ -441,8 +641,25 @@ mod tests {
     /// `/run` passes the goal after `--` (B6): a goal that starts with `-` is the goal, not a flag.
     #[test]
     fn a_goal_after_the_separator_is_never_a_flag() {
-        let cli = Cli::try_parse_from(["cordata-run", "run", "--detach", "--cwd", "/p", "--", "--publish $(id)"]).expect("parses");
-        let Command::Run { goal, cwd, detach, .. } = cli.command else { panic!("a run") };
-        assert_eq!((goal.as_str(), cwd.as_deref(), detach), ("--publish $(id)", Some(std::path::Path::new("/p")), true));
+        let cli = Cli::try_parse_from([
+            "cordata-run",
+            "run",
+            "--detach",
+            "--cwd",
+            "/p",
+            "--",
+            "--publish $(id)",
+        ])
+        .expect("parses");
+        let Command::Run {
+            goal, cwd, detach, ..
+        } = cli.command
+        else {
+            panic!("a run")
+        };
+        assert_eq!(
+            (goal.as_str(), cwd.as_deref(), detach),
+            ("--publish $(id)", Some(std::path::Path::new("/p")), true)
+        );
     }
 }

@@ -30,6 +30,7 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("Up / Down", "earlier / later prompts"),
     ("? / F1", "this help"),
+    ("F2", "the floor: pools, attention, and the shunt policy"),
     ("Ctrl+Q", "quit"),
 ];
 

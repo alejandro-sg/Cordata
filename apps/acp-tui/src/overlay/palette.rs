@@ -56,13 +56,25 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(app: &App) -> Self {
-        let mut palette = Self { query: String::new(), entries: entries(app), rows: Vec::new(), selected: 0, scroll: 0, hits: Vec::new(), list_height: 10 };
+        let mut palette = Self {
+            query: String::new(),
+            entries: entries(app),
+            rows: Vec::new(),
+            selected: 0,
+            scroll: 0,
+            hits: Vec::new(),
+            list_height: 10,
+        };
         palette.refilter();
         palette
     }
 
     fn refilter(&mut self) {
-        let words: Vec<String> = self.query.split_whitespace().map(str::to_lowercase).collect();
+        let words: Vec<String> = self
+            .query
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
         self.rows.clear();
         if words.is_empty() {
             let mut last = "";
@@ -74,9 +86,15 @@ impl Palette {
                 self.rows.push(Row::Item(index));
             }
         } else {
-            let mut scored: Vec<(i32, usize)> = self.entries.iter().enumerate().filter_map(|(index, entry)| score(&words, entry).map(|s| (s, index))).collect();
+            let mut scored: Vec<(i32, usize)> = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter_map(|(index, entry)| score(&words, entry).map(|s| (s, index)))
+                .collect();
             scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-            self.rows.extend(scored.into_iter().map(|(_, index)| Row::Item(index)));
+            self.rows
+                .extend(scored.into_iter().map(|(_, index)| Row::Item(index)));
         }
         self.selected = self.first_item().unwrap_or(0);
         self.scroll = 0;
@@ -128,7 +146,9 @@ impl Palette {
                 Outcome::close(None)
             }
             Action::Open(kind) => Outcome::switch(kind),
-            Action::Switch(number) => Outcome::close(Some(Effect::SwitchSession(SwitchTarget::Slot(number)))),
+            Action::Switch(number) => {
+                Outcome::close(Some(Effect::SwitchSession(SwitchTarget::Slot(number))))
+            }
             Action::NewSession => Outcome::close(Some(Effect::NewSession)),
         }
     }
@@ -214,35 +234,64 @@ impl Palette {
     }
 
     fn hit(&self, column: u16, row: u16) -> Option<usize> {
-        self.hits.iter().find(|(rect, _)| contains(*rect, column, row)).map(|(_, index)| *index)
+        self.hits
+            .iter()
+            .find(|(rect, _)| contains(*rect, column, row))
+            .map(|(_, index)| *index)
     }
 
     pub fn render(&mut self, app: &App, buffer: &mut Buffer, area: Rect) {
-        let body = chrome(buffer, area, app, "COMMAND DECK", "↑↓ move · Enter run · Esc close · type to filter · click or wheel");
+        let body = chrome(
+            buffer,
+            area,
+            app,
+            "COMMAND DECK",
+            "↑↓ move · Enter run · Esc close · type to filter · click or wheel",
+        );
         let width = body.width as usize;
 
         // The query line.
-        let count = self.rows.iter().filter(|row| matches!(row, Row::Item(_))).count();
+        let count = self
+            .rows
+            .iter()
+            .filter(|row| matches!(row, Row::Item(_)))
+            .count();
         let found = format!("{count} {}", if count == 1 { "entry" } else { "entries" });
         let prompt_cap = width.saturating_sub(display_width(&found) + 6);
         let mut line = vec![
-            Span::styled(" › ", Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                " › ",
+                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
             Span::raw(truncate(&self.query, prompt_cap)),
             Span::styled("▏", Style::new().fg(Color::Cyan)),
         ];
         let used = 3 + display_width(&truncate(&self.query, prompt_cap)) + 1;
         if used + display_width(&found) + 1 < width {
-            line.push(Span::raw(" ".repeat(width - used - display_width(&found) - 1)));
+            line.push(Span::raw(
+                " ".repeat(width - used - display_width(&found) - 1),
+            ));
             line.push(Span::styled(found, dim()));
         }
         put(buffer, body.x, body.y, line, body.width);
         rule(buffer, body.y + 1, body);
 
-        let list = Rect::new(body.x, body.y + 2, body.width, body.height.saturating_sub(2));
+        let list = Rect::new(
+            body.x,
+            body.y + 2,
+            body.width,
+            body.height.saturating_sub(2),
+        );
         self.list_height = list.height as usize;
         self.hits.clear();
         if self.rows.is_empty() || count == 0 {
-            put(buffer, list.x, list.y, vec![Span::styled("   nothing matches — Esc closes", dim())], list.width);
+            put(
+                buffer,
+                list.x,
+                list.y,
+                vec![Span::styled("   nothing matches — Esc closes", dim())],
+                list.width,
+            );
             return;
         }
 
@@ -257,25 +306,46 @@ impl Palette {
             self.scroll = self.selected + 1 - height;
         }
 
-        let label_width = self.entries.iter().map(|e| display_width(&e.label)).max().unwrap_or(8).clamp(8, 26);
+        let label_width = self
+            .entries
+            .iter()
+            .map(|e| display_width(&e.label))
+            .max()
+            .unwrap_or(8)
+            .clamp(8, 26);
         for (offset, row) in self.rows.iter().enumerate().skip(self.scroll).take(height) {
             let y = list.y + (offset - self.scroll) as u16;
             match row {
                 Row::Header(group) => {
-                    put(buffer, list.x, y, vec![Span::styled(format!(" ╴// {group}"), Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD))], list.width);
+                    put(
+                        buffer,
+                        list.x,
+                        y,
+                        vec![Span::styled(
+                            format!(" ╴// {group}"),
+                            Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD),
+                        )],
+                        list.width,
+                    );
                 }
                 Row::Item(index) => {
                     let entry = &self.entries[*index];
                     let selected = offset == self.selected;
                     let marker = if selected { " ▸ " } else { "   " };
                     let label_style = if selected {
-                        Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD | Modifier::REVERSED)
+                        Style::new()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD | Modifier::REVERSED)
                     } else {
                         Style::new().fg(Color::White)
                     };
                     let label = truncate(&entry.label, label_width);
                     let pad = " ".repeat(label_width.saturating_sub(display_width(&label)) + 2);
-                    let tag = if self.query.is_empty() { String::new() } else { format!("  [{}]", entry.group.to_lowercase()) };
+                    let tag = if self.query.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  [{}]", entry.group.to_lowercase())
+                    };
                     let current = if entry.current { " ◉ " } else { "   " };
                     let room = width.saturating_sub(3 + label_width + 2 + 3 + display_width(&tag));
                     let mut spans = vec![
@@ -291,7 +361,8 @@ impl Palette {
                         spans.push(Span::styled(current, Style::new().fg(Color::Green)));
                     }
                     put(buffer, list.x, y, spans, list.width);
-                    self.hits.push((Rect::new(list.x, y, list.width, 1), offset));
+                    self.hits
+                        .push((Rect::new(list.x, y, list.width, 1), offset));
                 }
             }
         }
@@ -334,27 +405,77 @@ fn is_subsequence(needle: &str, haystack: &str) -> bool {
 
 fn entries(app: &App) -> Vec<Entry> {
     let mut out = Vec::new();
-    let mut add = |group: &'static str, label: &str, detail: &str, current: bool, action: Action| {
-        out.push(Entry { group, label: label.to_owned(), detail: detail.to_owned(), current, action });
-    };
+    let mut add =
+        |group: &'static str, label: &str, detail: &str, current: bool, action: Action| {
+            out.push(Entry {
+                group,
+                label: label.to_owned(),
+                detail: detail.to_owned(),
+                current,
+                action,
+            });
+        };
 
-    add("VIEW", "diffview", "the working tree's changes: files, hunks, mouse (F4)", false, Action::Open(Kind::Review));
+    add(
+        "VIEW",
+        "diffview",
+        "the working tree's changes: files, hunks, mouse (F4)",
+        false,
+        Action::Open(Kind::Review),
+    );
+    add(
+        "VIEW",
+        "floor",
+        "pools, attention, and the shunt policy (F2)",
+        false,
+        Action::Open(Kind::Floor),
+    );
     if app.tabs.len() > 1 {
         for tab in &app.tabs {
-            add("SESSION", &format!("session {}", tab.number), if tab.active { "shown now" } else { "switch to it" }, tab.active, Action::Switch(tab.number));
+            add(
+                "SESSION",
+                &format!("session {}", tab.number),
+                if tab.active {
+                    "shown now"
+                } else {
+                    "switch to it"
+                },
+                tab.active,
+                Action::Switch(tab.number),
+            );
         }
     }
-    add("SESSION", "new session", "another session in this project (Ctrl+N)", false, Action::NewSession);
+    add(
+        "SESSION",
+        "new session",
+        "another session in this project (Ctrl+N)",
+        false,
+        Action::NewSession,
+    );
 
     for (usage, detail) in commands::HELP {
         let (label, hint) = usage.split_once(' ').map_or((*usage, ""), |(l, h)| (l, h));
         let needs_args = crate::menu::requires_argument(hint);
-        let action = if needs_args { Action::Insert(format!("{label} ")) } else { Action::Run(label.to_owned()) };
-        let shown = if hint.is_empty() { (*detail).to_owned() } else { format!("{hint}  {detail}") };
+        let action = if needs_args {
+            Action::Insert(format!("{label} "))
+        } else {
+            Action::Run(label.to_owned())
+        };
+        let shown = if hint.is_empty() {
+            (*detail).to_owned()
+        } else {
+            format!("{hint}  {detail}")
+        };
         add("COMMAND", label, &shown, false, action);
     }
     for custom in &app.custom {
-        add("COMMAND", &format!("/{}", custom.name), "custom command", false, Action::Insert(format!("/{} ", custom.name)));
+        add(
+            "COMMAND",
+            &format!("/{}", custom.name),
+            "custom command",
+            false,
+            Action::Insert(format!("/{} ", custom.name)),
+        );
     }
     out
 }
@@ -373,7 +494,13 @@ mod tests {
     fn it_lists_views_and_commands_grouped() {
         let app = app();
         let shown = text(&Overlay::Palette(open(&app)).render(&app, 100, 90));
-        for needle in ["COMMAND DECK", "╴// VIEW", "diffview", "╴// COMMAND", "/diff"] {
+        for needle in [
+            "COMMAND DECK",
+            "╴// VIEW",
+            "diffview",
+            "╴// COMMAND",
+            "/diff",
+        ] {
             assert!(shown.contains(needle), "missing {needle:?} in\n{shown}");
         }
     }
@@ -386,11 +513,17 @@ mod tests {
             palette.on_key(&mut app, k);
         }
         let first = palette.selected_entry().expect("a match");
-        assert_eq!(first.label, "/diff", "the label that starts with the word wins");
+        assert_eq!(
+            first.label, "/diff",
+            "the label that starts with the word wins"
+        );
         for k in typed(" zzzz") {
             palette.on_key(&mut app, k);
         }
-        assert!(palette.selected_entry().is_none(), "a word nothing contains matches nothing");
+        assert!(
+            palette.selected_entry().is_none(),
+            "a word nothing contains matches nothing"
+        );
         let shown = text(&Overlay::Palette(palette).render(&app, 100, 20));
         assert!(shown.contains("nothing matches"), "{shown}");
     }
@@ -403,7 +536,10 @@ mod tests {
             palette.on_key(&mut app, k);
         }
         let outcome = palette.on_key(&mut app, key(KeyCode::Enter));
-        assert!(outcome.close && outcome.open == Some(Kind::Review), "a view");
+        assert!(
+            outcome.close && outcome.open == Some(Kind::Review),
+            "a view"
+        );
 
         let mut palette = open(&app);
         for k in typed("/tools") {
@@ -424,7 +560,10 @@ mod tests {
         let hover = overlay.on_mouse(&mut app, mouse(MouseEventKind::Moved, column, row));
         assert!(!hover.close, "hovering never runs anything");
         let after = text(&overlay.render(&app, 100, 40));
-        assert!(after.lines().nth(row as usize).unwrap().contains('▸'), "the hovered row is the selected one:\n{after}");
+        assert!(
+            after.lines().nth(row as usize).unwrap().contains('▸'),
+            "the hovered row is the selected one:\n{after}"
+        );
 
         let outcome = overlay.on_mouse(&mut app, click(column, row));
         assert!(outcome.close && app.expand_tools, "a click runs the row");
@@ -435,7 +574,10 @@ mod tests {
         let scrolled = text(&overlay.render(&app, 100, 40));
         assert_ne!(before, scrolled, "the wheel moves the selection");
         let nothing = overlay.on_mouse(&mut app, click(0, 0));
-        assert!(!nothing.close && nothing.effect.is_none(), "a click on the chrome does nothing");
+        assert!(
+            !nothing.close && nothing.effect.is_none(),
+            "a click on the chrome does nothing"
+        );
     }
 
     #[test]
@@ -447,12 +589,18 @@ mod tests {
             overlay.on_key(&mut app, key(KeyCode::Down));
         }
         let shown = text(&overlay.render(&app, 100, 14));
-        assert!(shown.contains('▸'), "the selection is on screen after moving far down:\n{shown}");
+        assert!(
+            shown.contains('▸'),
+            "the selection is on screen after moving far down:\n{shown}"
+        );
         for _ in 0..80 {
             overlay.on_key(&mut app, key(KeyCode::Up));
         }
         let top = text(&overlay.render(&app, 100, 14));
-        assert!(top.contains("╴// VIEW"), "…and back at the top the first group header shows again:\n{top}");
+        assert!(
+            top.contains("╴// VIEW"),
+            "…and back at the top the first group header shows again:\n{top}"
+        );
     }
 
     #[test]

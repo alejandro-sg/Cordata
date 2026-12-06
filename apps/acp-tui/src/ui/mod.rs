@@ -45,21 +45,41 @@ pub fn welcome_lines(info: &SessionInfo, width: u16) -> Vec<Line<'static>> {
     title.push(Span::styled("  ░▒▓  ", Style::new().fg(Color::Cyan)));
     title.push(Span::styled(session, Style::new().fg(Color::Cyan)));
 
-    let mut place = vec![Span::styled(" ▌ ", rail), Span::styled(cwd, Style::new().fg(Color::Gray))];
+    let mut place = vec![
+        Span::styled(" ▌ ", rail),
+        Span::styled(cwd, Style::new().fg(Color::Gray)),
+    ];
     if let Some(branch) = crate::extras::git_branch(std::path::Path::new(&info.cwd)) {
-        place.push(Span::styled(format!("  ⎇ {branch}"), Style::new().fg(Color::Gray)));
+        place.push(Span::styled(
+            format!("  ⎇ {branch}"),
+            Style::new().fg(Color::Gray),
+        ));
     }
 
     let model = Some(info.model.clone()).filter(|name| !name.is_empty());
-    let keys = ["/  commands", "@  files", "!  shell", "Ctrl+K  palette", "?  help"].join("   ");
+    let keys = [
+        "/  commands",
+        "@  files",
+        "!  shell",
+        "F2  floor",
+        "Ctrl+K  palette",
+        "?  help",
+    ]
+    .join("   ");
 
     let mut lines = vec![Line::from(title), Line::from(place)];
     if let Some(model) = model {
-        lines.push(Line::from(vec![Span::styled(" ▌ ", rail), Span::styled(model, Style::new().fg(Color::Magenta))]));
+        lines.push(Line::from(vec![
+            Span::styled(" ▌ ", rail),
+            Span::styled(model, Style::new().fg(Color::Magenta)),
+        ]));
     }
     lines.push(Line::from(vec![
         Span::styled(" ╴ ", dim),
-        Span::styled(text::truncate(&keys, (width as usize).saturating_sub(4)), dim),
+        Span::styled(
+            text::truncate(&keys, (width as usize).saturating_sub(4)),
+            dim,
+        ),
     ]));
     lines
 }
@@ -86,11 +106,17 @@ where
         };
         spans.push(Span::styled(
             node,
-            Style::new().fg(color).add_modifier(if active { ratatui::style::Modifier::BOLD } else { ratatui::style::Modifier::empty() }),
+            Style::new().fg(color).add_modifier(if active {
+                ratatui::style::Modifier::BOLD
+            } else {
+                ratatui::style::Modifier::empty()
+            }),
         ));
         spans.push(Span::raw(" "));
         let style = if active {
-            Style::new().fg(Color::White).add_modifier(ratatui::style::Modifier::BOLD)
+            Style::new()
+                .fg(Color::White)
+                .add_modifier(ratatui::style::Modifier::BOLD)
         } else {
             Style::new().fg(Color::Gray)
         };
@@ -101,7 +127,10 @@ where
     let total_w = width as usize;
     if total_w > current_w {
         let fill = total_w - current_w;
-        spans.push(Span::styled("─".repeat(fill), Style::new().fg(Color::DarkGray)));
+        spans.push(Span::styled(
+            "─".repeat(fill),
+            Style::new().fg(Color::DarkGray),
+        ));
     }
     Line::from(spans)
 }
@@ -122,7 +151,8 @@ pub fn render_live(app: &App, width: u16, max_rows: u16) -> LiveFrame {
     if panel.is_none() {
         pinned.extend(menu::lines(app, width));
     }
-    let available = max_rows.saturating_sub(bottom_height + footer_height + pinned.len() as u16) as usize;
+    let available =
+        max_rows.saturating_sub(bottom_height + footer_height + pinned.len() as u16) as usize;
 
     let mut content = transcript::live_lines(app, width);
     if content.len() > available {
@@ -198,7 +228,12 @@ mod tests {
 
     fn connected() -> App {
         let mut app = crate::overlay::new_app();
-        app.on_event(AppEvent::Connected(SessionInfo { session_id: "abcdef12-3456".into(), cwd: "/proj".into(), model: "m1".into(), transport: "native".into() }));
+        app.on_event(AppEvent::Connected(SessionInfo {
+            session_id: "abcdef12-3456".into(),
+            cwd: "/proj".into(),
+            model: "m1".into(),
+            transport: "native".into(),
+        }));
         app
     }
 
@@ -240,13 +275,18 @@ mod tests {
     /// `CORDATA_DUMP_DIR=… cargo test dump_inline -- --ignored`: the inline views as ANSI, for looking at.
     #[test]
     fn any_approval_can_be_refused_with_a_reason() {
-        use harness::ApprovalDecision::Say;
         use cordata_view::key::{KeyCode, KeyEvent, KeyModifiers};
+        use harness::ApprovalDecision::Say;
         let mut app = connected();
         let mut rx = ask(&mut app, "t1");
         let shown = screen(&mut app, 110, 30);
         assert!(shown.contains("Reject, saying why"), "{shown}");
-        for code in [KeyCode::Char('w'), KeyCode::Char('n'), KeyCode::Char('o'), KeyCode::Enter] {
+        for code in [
+            KeyCode::Char('w'),
+            KeyCode::Char('n'),
+            KeyCode::Char('o'),
+            KeyCode::Enter,
+        ] {
             app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
         }
         assert_eq!(rx.try_recv().unwrap(), Say("no".into()));
@@ -320,7 +360,12 @@ mod tests {
         app.input.set_text("/c");
         app.refresh_menu();
         let shown = screen(&mut app, 90, 24);
-        for needle in ["▸ /close", "/copy", "↑↓ choose · tab complete · enter run", "› /c"] {
+        for needle in [
+            "▸ /close",
+            "/copy",
+            "↑↓ choose · tab complete · enter run",
+            "› /c",
+        ] {
             assert!(shown.contains(needle), "missing {needle:?} in\n{shown}");
         }
         let rows: Vec<&str> = shown.lines().collect();
@@ -334,7 +379,11 @@ mod tests {
         busy.queue.push_back("then run the tests".into());
         busy.queue.push_back("and commit".into());
         let shown = screen(&mut busy, 90, 24);
-        assert!(shown.contains("⏵ next  then run the tests") && shown.contains("working — enter queues"), "{shown}");
+        assert!(
+            shown.contains("⏵ next  then run the tests")
+                && shown.contains("working — enter queues"),
+            "{shown}"
+        );
         eprintln!("{shown}");
     }
 
@@ -343,14 +392,21 @@ mod tests {
         let mut app = connected();
         app.suggestion = Some("run the tests and show me the result".into());
         let shown = screen(&mut app, 90, 20);
-        assert!(shown.contains("› run the tests and show me the result") && shown.contains("tab ⇥"), "{shown}");
-        app.on_key(cordata_view::key::KeyEvent::from(cordata_view::key::KeyCode::Tab));
+        assert!(
+            shown.contains("› run the tests and show me the result") && shown.contains("tab ⇥"),
+            "{shown}"
+        );
+        app.on_key(cordata_view::key::KeyEvent::from(
+            cordata_view::key::KeyCode::Tab,
+        ));
         assert_eq!(app.input.text(), "run the tests and show me the result");
         assert!(app.suggestion.is_none());
         // Typing instead throws it away.
         let mut other = connected();
         other.suggestion = Some("commit".into());
-        other.on_key(cordata_view::key::KeyEvent::from(cordata_view::key::KeyCode::Char('x')));
+        other.on_key(cordata_view::key::KeyEvent::from(
+            cordata_view::key::KeyCode::Char('x'),
+        ));
         assert!(other.suggestion.is_none() && other.input.text() == "x");
     }
 
@@ -359,14 +415,24 @@ mod tests {
         let mut app = connected();
         app.on_local(crate::app::LocalEvent::ShellDone {
             command: "git diff".into(),
-            outcome: crate::shell::Outcome { output: "diff --git a/x b/x\n@@ -1 +1 @@\n-old\n+new\n".into(), code: Some(0), timed_out: false, cut: false },
+            outcome: crate::shell::Outcome {
+                output: "diff --git a/x b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
+                code: Some(0),
+                timed_out: false,
+                cut: false,
+            },
             share: false,
             as_diff: true,
         });
         let shown = screen(&mut app, 80, 20);
-        assert!(shown.contains("-old") && shown.contains("+new") && !shown.contains("$ git diff"), "{shown}");
-        assert!(app.shell_context.is_empty(), "/diff is for the person, not sent to the agent");
-
+        assert!(
+            shown.contains("-old") && shown.contains("+new") && !shown.contains("$ git diff"),
+            "{shown}"
+        );
+        assert!(
+            app.shell_context.is_empty(),
+            "/diff is for the person, not sent to the agent"
+        );
     }
 
     #[test]
@@ -634,7 +700,10 @@ mod tests {
         let line = rope_header(threads, 80);
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(text.starts_with("── "), "{text}");
-        assert!(text.contains("fix-tests") && text.contains("docs") && text.contains("refactor"), "{text}");
+        assert!(
+            text.contains("fix-tests") && text.contains("docs") && text.contains("refactor"),
+            "{text}"
+        );
         assert!(text.contains("────"), "{text}");
     }
 }

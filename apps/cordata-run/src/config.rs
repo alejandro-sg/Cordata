@@ -21,33 +21,116 @@ pub const KNOWN_FAMILIES: [&str; 3] = ["claude_code", "antigravity", "ollama"];
 /// Families this binary can run.
 pub const NATIVE_FAMILIES: [&str; 3] = ["claude_code", "antigravity", "ollama"];
 
-type Row = (&'static str, &'static str, Option<&'static str>, &'static str, f64, Option<&'static [&'static str]>);
+type Row = (
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    &'static str,
+    f64,
+    Option<&'static [&'static str]>,
+);
 
-/// family, model, effort, tier, price, roles (`None` = every role). Checked 2026-11-03 against the providers' docs:
+/// family, model, effort, tier, price, roles (`None` = every role). Checked 2026-12-05 against the providers' docs.
 /// Anthropic recommends one strong model tuned by effort over splitting work across models, so Claude Code is listed
 /// at two efforts per model and the bandit learns which earns its price per role. Claude Code's own default is
-/// `medium`; Haiku at `low` skips checks on long agent prompts, so it runs at `medium`. agy bakes effort into the
-/// model id (`agy models`), and ids the installed CLI does not list are dropped at run time (`live_specs`). Ollama
-/// Cloud ids are the bare API names from `ollama.com/api/tags`.
-pub const ROSTER: [Row; 19] = [
+/// `medium`; Haiku at `low` skips checks on long agent prompts, so it runs at `medium`. `fable` is not a default: on
+/// Pro it bills usage credits, and `orchestrator.allowFable` opts in. agy bakes effort into the model id. The rows
+/// below are the public Pro slugs (Neon, Carbon is unused here, Hydrogen, Claude). Ids the installed CLI does not
+/// list are dropped at run time (`live_specs`). Ollama Cloud ids are the bare API names from the pricing page.
+pub const ROSTER: [Row; 17] = [
     ("claude_code", "haiku", Some("medium"), "fast", 0.10, None),
-    ("claude_code", "sonnet", Some("medium"), "standard", 0.35, None),
-    ("claude_code", "sonnet", Some("high"), "standard", 0.45, None),
+    (
+        "claude_code",
+        "sonnet",
+        Some("medium"),
+        "standard",
+        0.35,
+        None,
+    ),
+    (
+        "claude_code",
+        "sonnet",
+        Some("high"),
+        "standard",
+        0.45,
+        None,
+    ),
     ("claude_code", "opus", Some("medium"), "strong", 1.00, None),
     ("claude_code", "opus", Some("high"), "strong", 1.30, None),
-    ("claude_code", "fable", Some("high"), "strong", 2.00, Some(&["plan", "research", "conformance"])),
-    ("antigravity", "gemini-3.8-flash-medium", None, "fast", 0.05, None),
-    ("antigravity", "claude-sonnet-5-5-medium", None, "standard", 0.30, None),
-    ("antigravity", "gpt-oss-120b-medium", None, "standard", 0.10, Some(&["plan", "audit"])),
-    ("antigravity", "claude-opus-5-5-high", None, "strong", 0.70, None),
-    ("antigravity", "gemini-4-argon-high", None, "strong", 0.60, None),
-    ("ollama", "deepseek-v4.1-flash", None, "fast", 0.02, Some(&["execute", "harden", "audit"])),
-    ("ollama", "glm-5.3-flash", None, "fast", 0.03, Some(&["plan", "execute", "audit"])),
-    ("ollama", "minimax-m3.1-flash", None, "fast", 0.02, Some(&["execute", "audit"])),
+    (
+        "antigravity",
+        "gemini-4-hydrogen-medium",
+        None,
+        "fast",
+        0.05,
+        Some(&["execute", "harden", "audit"]),
+    ),
+    (
+        "antigravity",
+        "claude-sonnet-5-5-medium",
+        None,
+        "standard",
+        0.30,
+        None,
+    ),
+    (
+        "antigravity",
+        "claude-opus-5-5-high",
+        None,
+        "strong",
+        0.70,
+        None,
+    ),
+    (
+        "antigravity",
+        "gemini-4-neon-high",
+        None,
+        "strong",
+        0.60,
+        None,
+    ),
+    (
+        "ollama",
+        "deepseek-v4.1-flash",
+        None,
+        "fast",
+        0.02,
+        Some(&["execute", "harden", "audit"]),
+    ),
+    (
+        "ollama",
+        "glm-5.3-flash",
+        None,
+        "fast",
+        0.03,
+        Some(&["plan", "execute", "audit"]),
+    ),
+    (
+        "ollama",
+        "minimax-m3.1-flash",
+        None,
+        "fast",
+        0.02,
+        Some(&["execute", "audit"]),
+    ),
     ("ollama", "kimi-k3", None, "standard", 0.05, None),
-    ("ollama", "gpt-oss:120b", Some("medium"), "standard", 0.04, Some(&["plan", "audit"])),
+    (
+        "ollama",
+        "gpt-oss:120b",
+        Some("medium"),
+        "standard",
+        0.04,
+        Some(&["plan", "audit"]),
+    ),
     ("ollama", "glm-5.3", None, "strong", 0.08, None),
-    ("ollama", "kimi-k2.7-code", None, "strong", 0.08, Some(&["execute", "harden"])),
+    (
+        "ollama",
+        "kimi-k2.7-code",
+        None,
+        "strong",
+        0.08,
+        Some(&["execute", "harden"]),
+    ),
     ("ollama", "deepseek-v4-pro:0813", None, "strong", 0.10, None),
 ];
 
@@ -59,22 +142,40 @@ pub fn setting<'a>(settings: &'a Settings, key: &str) -> Option<&'a Value> {
 /// `None` when routing is off, the default.
 pub fn route(settings: &Settings) -> Result<Option<harness_orchestra::executor::Route>, String> {
     let ceiling = setting(settings, "orchestrator.routeCeiling").and_then(Value::as_str);
-    let fallbacks: Vec<String> = setting(settings, "orchestrator.routeFallbacks").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+    let fallbacks: Vec<String> = setting(settings, "orchestrator.routeFallbacks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
     crate::routing::route(ceiling, &fallbacks)
 }
 
 pub fn setting_f64(settings: &Settings, key: &str, default: f64) -> f64 {
-    setting(settings, key).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(default)
+    setting(settings, key)
+        .and_then(|v| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+        .unwrap_or(default)
 }
 
 pub fn setting_bool(settings: &Settings, key: &str, default: bool) -> bool {
-    setting(settings, key).and_then(Value::as_bool).unwrap_or(default)
+    setting(settings, key)
+        .and_then(Value::as_bool)
+        .unwrap_or(default)
 }
 
 /// `orchestrator.workers` (comma-separated), restricted to known families.
 pub fn enabled_families(settings: &Settings) -> Vec<String> {
-    let raw = setting(settings, "orchestrator.workers").and_then(Value::as_str).map_or_else(|| DEFAULT_WORKERS.join(","), str::to_owned);
-    raw.split(',').map(str::trim).filter(|f| KNOWN_FAMILIES.contains(f)).map(str::to_owned).collect()
+    let raw = setting(settings, "orchestrator.workers")
+        .and_then(Value::as_str)
+        .map_or_else(|| DEFAULT_WORKERS.join(","), str::to_owned);
+    raw.split(',')
+        .map(str::trim)
+        .filter(|f| KNOWN_FAMILIES.contains(f))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Is the family's CLI installed (`$CORDATA_*_BIN`, on `PATH`, or `~/.local/bin`)?
@@ -85,15 +186,24 @@ pub fn family_available(family: &str, environ: &HashMap<String, String>) -> bool
         // Ollama Cloud runs in Cordata's own engine: it needs a key, not a CLI. The Keychain is asked for the
         // account in `environ` (none, as in the hermetic tests, means no Keychain).
         "ollama" => {
-            return environ.get("OLLAMA_API_KEY").is_some_and(|k| !k.trim().is_empty())
-                || (environ.get("USER").is_some_and(|u| !u.is_empty()) && harness::native::key_present("ollama_cloud"));
+            return environ
+                .get("OLLAMA_API_KEY")
+                .is_some_and(|k| !k.trim().is_empty())
+                || (environ.get("USER").is_some_and(|u| !u.is_empty())
+                    && harness::native::key_present("ollama_cloud"));
         }
         _ => return false,
     };
     // A `$CORDATA_*_BIN` override counts only when it names a file that exists: a stale one must not hide the fallback.
-    environ.get(env_var).is_some_and(|v| !v.is_empty() && Path::new(v).exists())
-        || environ.get("PATH").is_some_and(|p| p.split(':').any(|d| Path::new(d).join(bin).is_file()))
-        || environ.get("HOME").is_some_and(|h| Path::new(h).join(".local/bin").join(bin).exists())
+    environ
+        .get(env_var)
+        .is_some_and(|v| !v.is_empty() && Path::new(v).exists())
+        || environ
+            .get("PATH")
+            .is_some_and(|p| p.split(':').any(|d| Path::new(d).join(bin).is_file()))
+        || environ
+            .get("HOME")
+            .is_some_and(|h| Path::new(h).join(".local/bin").join(bin).exists())
 }
 
 pub fn run_config(settings: &Settings) -> RunConfig {
@@ -121,7 +231,9 @@ pub fn pools(settings: &Settings) -> Vec<cordata_quota::Pool> {
 pub fn specs(families: &[String]) -> Vec<Spec> {
     ROSTER
         .iter()
-        .filter(|(family, ..)| families.iter().any(|f| f == family) && NATIVE_FAMILIES.contains(family))
+        .filter(|(family, ..)| {
+            families.iter().any(|f| f == family) && NATIVE_FAMILIES.contains(family)
+        })
         .map(|(family, model, effort, tier, price, roles)| {
             let candidate = Candidate {
                 worker_id: (*family).into(),
@@ -144,31 +256,68 @@ pub fn specs(families: &[String]) -> Vec<Spec> {
 /// ones; a family with none named keeps its whole roster. This is how a person keeps a run on the one model of a
 /// family that still has quota.
 pub fn only_models(specs: Vec<Spec>, settings: &Settings) -> Vec<Spec> {
-    let named: Vec<&str> = setting(settings, "orchestrator.models").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    let named: Vec<&str> = setting(settings, "orchestrator.models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     narrow_models(specs, &named)
 }
 
 fn narrow_models(specs: Vec<Spec>, named: &[&str]) -> Vec<Spec> {
-    let is_named = |s: &Spec| s.candidate.model.as_deref().is_some_and(|m| named.contains(&m));
-    let narrowed: HashSet<String> = specs.iter().filter(|s| is_named(s)).map(|s| s.candidate.family.clone()).collect();
-    specs.into_iter().filter(|s| !narrowed.contains(&s.candidate.family) || is_named(s)).collect()
+    let is_named = |s: &Spec| {
+        s.candidate
+            .model
+            .as_deref()
+            .is_some_and(|m| named.contains(&m))
+    };
+    let narrowed: HashSet<String> = specs
+        .iter()
+        .filter(|s| is_named(s))
+        .map(|s| s.candidate.family.clone())
+        .collect();
+    specs
+        .into_iter()
+        .filter(|s| !narrowed.contains(&s.candidate.family) || is_named(s))
+        .collect()
 }
 
 /// The ready workers by family id, sharing one egress policy built from the settings.
-pub fn workers(settings: &Settings, environ: &HashMap<String, String>, egress: Option<Arc<dyn Egress>>) -> HashMap<String, Arc<dyn Worker>> {
+pub fn workers(
+    settings: &Settings,
+    environ: &HashMap<String, String>,
+    egress: Option<Arc<dyn Egress>>,
+) -> HashMap<String, Arc<dyn Worker>> {
     let has_egress_rules = egress.is_some();
-    let egress: Arc<dyn Egress> = egress.unwrap_or_else(|| Arc::new(VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone())));
+    let egress: Arc<dyn Egress> = egress.unwrap_or_else(|| {
+        Arc::new(VaultEgress::new(
+            JsonPrefs(settings.merged().clone()),
+            environ.clone(),
+        ))
+    });
     let mut out: HashMap<String, Arc<dyn Worker>> = HashMap::new();
-    out.insert("claude_code".into(), Arc::new(claude::worker(egress.clone()).environ(environ.clone())));
-    out.insert("antigravity".into(), Arc::new(agy::worker(egress).environ(environ.clone())));
+    let mut claude_worker = claude::worker(egress.clone()).environ(environ.clone());
+    if setting_bool(settings, "orchestrator.allowFable", false) {
+        claude_worker = claude_worker.allow_fable(true);
+    }
+    out.insert("claude_code".into(), Arc::new(claude_worker));
+    out.insert(
+        "antigravity".into(),
+        Arc::new(agy::worker(egress).environ(environ.clone())),
+    );
     let mut ollama = crate::native_worker::NativeWorker::ollama_cloud();
     if has_egress_rules {
-        ollama = ollama.with_egress_refusal("worker-native (ollama) cannot enforce orchestrator.egress rules yet");
+        ollama = ollama.with_egress_refusal(
+            "worker-native (ollama) cannot enforce orchestrator.egress rules yet",
+        );
     }
     out.insert("ollama".into(), Arc::new(ollama));
     let mut ollama_local = crate::native_worker::NativeWorker::ollama_local();
     if has_egress_rules {
-        ollama_local = ollama_local.with_egress_refusal("worker-native (ollama_local) cannot enforce orchestrator.egress rules yet");
+        ollama_local = ollama_local.with_egress_refusal(
+            "worker-native (ollama_local) cannot enforce orchestrator.egress rules yet",
+        );
     }
     out.insert("ollama_local".into(), Arc::new(ollama_local));
     out
@@ -176,35 +325,71 @@ pub fn workers(settings: &Settings, environ: &HashMap<String, String>, egress: O
 
 /// `orchestrator.egress`: allow rules for the coding CLIs (empty: the Vault switch decides, as before).
 pub fn egress_rules(settings: &Settings) -> Vec<String> {
-    setting(settings, "orchestrator.egress").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+    setting(settings, "orchestrator.egress")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
 }
 
 /// The coding CLIs' egress, decided once before a run spends anything: with `orchestrator.egress` rules, this run's
 /// proxy (kept alive by the returned handle); else the Vault switch. `Err` is the refusal every worker would hit.
-pub fn egress(settings: &Settings, environ: &HashMap<String, String>) -> Result<Option<crate::egress::RunProxy>, String> {
+pub fn egress(
+    settings: &Settings,
+    environ: &HashMap<String, String>,
+) -> Result<Option<crate::egress::RunProxy>, String> {
     let rules = egress_rules(settings);
     if !rules.is_empty() {
         return crate::egress::start(&rules).map(Some);
     }
-    VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone()).env().map(|_| None)
+    VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone())
+        .env()
+        .map(|_| None)
 }
 
 /// `specs` without the agy models the installed CLI does not offer (`agy models`), and a note naming them. When the
 /// CLI cannot be asked, nothing is dropped: a wrong guess fails one step, a missing worker fails the run.
-pub fn live_specs(specs: Vec<Spec>, environ: &HashMap<String, String>) -> (Vec<Spec>, Option<String>) {
-    if !specs.iter().any(|s| s.candidate.family == "antigravity") || !family_available("antigravity", environ) {
+pub fn live_specs(
+    specs: Vec<Spec>,
+    environ: &HashMap<String, String>,
+) -> (Vec<Spec>, Option<String>) {
+    if !specs.iter().any(|s| s.candidate.family == "antigravity")
+        || !family_available("antigravity", environ)
+    {
         return (specs, None);
     }
-    let Some(offered) = agy::live_models(environ) else { return (specs, None) };
-    let (kept, dropped): (Vec<Spec>, Vec<Spec>) = specs.into_iter().partition(|s| s.candidate.family != "antigravity" || s.candidate.model.as_ref().is_some_and(|m| offered.contains(m)));
-    let note = (!dropped.is_empty()).then(|| format!("agy does not offer {}; left out of this run", dropped.iter().filter_map(|s| s.candidate.model.clone()).collect::<Vec<_>>().join(", ")));
+    let Some(offered) = agy::live_models(environ) else {
+        return (specs, None);
+    };
+    let (kept, dropped): (Vec<Spec>, Vec<Spec>) = specs.into_iter().partition(|s| {
+        s.candidate.family != "antigravity"
+            || s.candidate
+                .model
+                .as_ref()
+                .is_some_and(|m| offered.contains(m))
+    });
+    let note = (!dropped.is_empty()).then(|| {
+        format!(
+            "agy does not offer {}; left out of this run",
+            dropped
+                .iter()
+                .filter_map(|s| s.candidate.model.clone())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    });
     (kept, note)
 }
 
 /// Which of the named families are dropped and why (for a warning).
 pub fn unsupported(families: &[String]) -> Vec<String> {
     let native: HashSet<&str> = NATIVE_FAMILIES.into_iter().collect();
-    families.iter().filter(|f| !native.contains(f.as_str())).cloned().collect()
+    families
+        .iter()
+        .filter(|f| !native.contains(f.as_str()))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
@@ -214,11 +399,52 @@ mod tests {
     #[test]
     fn naming_a_model_narrows_only_its_own_family() {
         let all = specs(&["antigravity".to_owned(), "ollama".to_owned()]);
-        let ollama = all.iter().filter(|s| s.candidate.family == "ollama").count();
-        let kept = narrow_models(all.clone(), &["gemini-3.8-flash-medium", "no-such-model"]);
-        let agy: Vec<_> = kept.iter().filter(|s| s.candidate.family == "antigravity").filter_map(|s| s.candidate.model.clone()).collect();
-        assert_eq!(agy, ["gemini-3.8-flash-medium"]);
-        assert_eq!(kept.iter().filter(|s| s.candidate.family == "ollama").count(), ollama, "a family with no model named keeps its roster");
+        let ollama = all
+            .iter()
+            .filter(|s| s.candidate.family == "ollama")
+            .count();
+        let kept = narrow_models(all.clone(), &["gemini-4-hydrogen-medium", "no-such-model"]);
+        let agy: Vec<_> = kept
+            .iter()
+            .filter(|s| s.candidate.family == "antigravity")
+            .filter_map(|s| s.candidate.model.clone())
+            .collect();
+        assert_eq!(agy, ["gemini-4-hydrogen-medium"]);
+        assert_eq!(
+            kept.iter()
+                .filter(|s| s.candidate.family == "ollama")
+                .count(),
+            ollama,
+            "a family with no model named keeps its roster"
+        );
         assert_eq!(narrow_models(all.clone(), &[]).len(), all.len());
+    }
+
+    /// S0b: every antigravity roster slug is one `agy models` listed on this machine (agy 1.5.25).
+    #[test]
+    fn antigravity_rows_are_slugs_the_installed_cli_lists() {
+        let listed: Vec<&str> = include_str!("../../cordata-quota/tests/fixtures/agy_models.txt")
+            .lines()
+            .filter_map(|line| line.split('\t').next())
+            .collect();
+        for (family, model, ..) in ROSTER.iter() {
+            if *family == "antigravity" {
+                assert!(listed.contains(model), "{model} is not in agy models");
+            }
+        }
+    }
+
+    #[test]
+    fn fable_and_the_dropped_slugs_are_not_default_rows() {
+        let models: Vec<_> = ROSTER.iter().map(|(_, model, ..)| *model).collect();
+        for gone in [
+            "fable",
+            "gemini-3.8-flash-medium",
+            "gpt-oss-120b-medium",
+            "gemini-4-argon-high",
+            "qwen3-coder:480b",
+        ] {
+            assert!(!models.contains(&gone), "{gone}");
+        }
     }
 }

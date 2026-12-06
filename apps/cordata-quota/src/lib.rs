@@ -7,15 +7,22 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use harness_orchestra::{Allowance, EnvelopeState, Headroom, PoolState, QuotaLedger, Unit, UsageOutcome as Outcome};
+pub use harness_orchestra::{
+    Allowance, EnvelopeState, Headroom, PoolState, QuotaLedger, Unit, UsageOutcome as Outcome,
+};
 use regex::Regex;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use store_sqlite::SqliteStore;
 
+pub mod signals;
+
 pub const FIVE_HOURS: i64 = 5 * 3600;
 pub const WEEK: f64 = 7.0 * 24.0 * 3600.0;
+/// A 30-day meter for Ollama's monthly dollar allowance. The balance route's `included.period` is the vendor clock;
+/// this window is what the ledger uses until a parser stores that period.
+pub const THIRTY_DAYS: i64 = 30 * 24 * 3600;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -52,6 +59,9 @@ pub struct Pool {
     pub hard_threshold_pct: f64,
     #[serde(default)]
     pub weekly_limit: Option<f64>,
+    /// Simultaneous requests the vendor allows. `None` means the ledger does not know.
+    #[serde(default)]
+    pub concurrency: Option<u32>,
 }
 
 fn any() -> String {
@@ -82,6 +92,7 @@ impl Pool {
             soft_threshold_pct: 0.80,
             hard_threshold_pct: 0.95,
             weekly_limit: None,
+            concurrency: None,
         }
     }
 
@@ -105,22 +116,44 @@ impl Pool {
         self.weekly_limit = Some(limit);
         self
     }
+    pub fn concurrency(mut self, n: u32) -> Self {
+        self.concurrency = Some(n);
+        self
+    }
 
     /// Family equal and the model regex matching the *whole* model name (Python's `re.fullmatch`).
     pub fn matches(&self, family: &str, model: Option<&str>) -> bool {
         self.family == family
-            && Regex::new(&format!("^(?:{})$", self.model_regex)).is_ok_and(|re| re.is_match(model.unwrap_or("")))
+            && Regex::new(&format!("^(?:{})$", self.model_regex))
+                .is_ok_and(|re| re.is_match(model.unwrap_or("")))
     }
 }
 
-/// Conservative defaults, identical to the original ledger.
+/// Meters the vendors actually publish. A pool with no `window_limit` has no remaining-quota percentage: `pool_pct`
+/// stays 0 until a parser stores a utilization the signal carried. That 0 is "no reading", and the dispatcher formula
+/// is unchanged until a reading exists.
 pub fn default_pools() -> Vec<Pool> {
     vec![
-        Pool::new("claude_code", "claude_code").unit(Unit::Usd).limit(20.0).weekly(150.0),
-        Pool::new("antigravity_claude", "antigravity").model("claude-.*").limit(3_000_000.0),
-        Pool::new("antigravity", "antigravity").limit(8_000_000.0),
-        Pool::new("ollama_local", "ollama").model(r".*:local|local/.*").unit(Unit::Requests),
-        Pool::new("ollama_cloud", "ollama").unit(Unit::Requests).limit(600.0).window(3600),
+        Pool::new("claude_code", "claude_code")
+            .unit(Unit::Usd)
+            .limit(20.0)
+            .weekly(150.0),
+        // Claude and Gemini are separate Antigravity groups. No token cap is published, and there is no GPT group.
+        Pool::new("antigravity_claude", "antigravity").model("claude-.*"),
+        Pool::new("antigravity", "antigravity").model("gemini-.*"),
+        Pool::new("ollama_local", "ollama")
+            .model(r".*:local|local/.*")
+            .unit(Unit::Requests),
+        // Current Pro: $60 of monthly credit, concurrency 3, no five-hour or weekly window.
+        Pool::new("ollama_cloud", "ollama")
+            .unit(Unit::Usd)
+            .limit(60.0)
+            .window(THIRTY_DAYS)
+            .concurrency(3),
+        // Weekly pool, size unpublished. Scarcity stays unknown.
+        Pool::new("grok_build", "grok_build")
+            .unit(Unit::Usd)
+            .window(7 * 24 * 3600),
     ]
 }
 
@@ -149,7 +182,11 @@ pub fn pools_from_settings(raw: Option<&Value>) -> Vec<Pool> {
                 .collect()
         })
         .unwrap_or_default();
-    if pools.is_empty() { default_pools() } else { pools }
+    if pools.is_empty() {
+        default_pools()
+    } else {
+        pools
+    }
 }
 
 pub fn bad_pool_regexes(raw: Option<&Value>) -> Vec<String> {
@@ -411,6 +448,41 @@ impl Ledger {
         })
     }
 
+    /// The newest reading of each provider window still in force: `{window, utilization, resets_at, ts}`, sorted by
+    /// window name. What the floor draws one bar per window from.
+    pub fn provider_windows(&self, pool: &Pool) -> Vec<Value> {
+        let now = (self.clock)();
+        self.store
+            .with_conn(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT window, utilization, resets_at, ts FROM quota_signals WHERE pool_id = ? AND ts > ? ORDER BY ts DESC, id DESC")
+                    .ok()?;
+                let rows = stmt
+                    .query_map(params![pool.pool_id, now - WEEK], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, Option<f64>>(2)?, r.get::<_, f64>(3)?))
+                    })
+                    .ok()?;
+                let mut latest: BTreeMap<String, Value> = BTreeMap::new();
+                for (window, utilization, resets_at, ts) in rows.flatten() {
+                    if latest.contains_key(&window) {
+                        continue;
+                    }
+                    let fresh = match resets_at {
+                        Some(reset) => reset > now,
+                        None => ts > now - pool.window_seconds.max(FIVE_HOURS) as f64,
+                    };
+                    let value = if fresh {
+                        json!({"window": window, "utilization": utilization, "resets_at": resets_at, "ts": ts})
+                    } else {
+                        Value::Null
+                    };
+                    latest.insert(window, value);
+                }
+                Some(latest.into_values().filter(|v| !v.is_null()).collect())
+            })
+            .unwrap_or_default()
+    }
+
     fn provider_reset(&self, pool: &Pool, now: f64) -> Option<f64> {
         self.store.with_conn(|conn| {
             conn.query_row(
@@ -450,7 +522,10 @@ impl Ledger {
             step_id: step_id.map(Into::into),
             is_error_limit: outcome.rate_limited,
             reset_ts: if outcome.rate_limited {
-                outcome.provider_quota.get("resets_at").and_then(Value::as_f64)
+                outcome
+                    .provider_quota
+                    .get("resets_at")
+                    .and_then(Value::as_f64)
             } else {
                 None
             },
@@ -459,7 +534,10 @@ impl Ledger {
             worker: worker.map(Into::into),
         };
         if self.record(&row).is_err() && self.record(&row).is_err() {
-            self.unrecorded.lock().unwrap_or_else(|e| e.into_inner()).push(row.clone());
+            self.unrecorded
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(row.clone());
         }
         row
     }
@@ -483,7 +561,11 @@ impl Ledger {
 
     pub fn state(&self, pool: &Pool) -> PoolState {
         let now = (self.clock)();
-        let horizon = (pool.window_seconds as f64).max(if pool.weekly_limit.is_some() { WEEK } else { 0.0 });
+        let horizon = (pool.window_seconds as f64).max(if pool.weekly_limit.is_some() {
+            WEEK
+        } else {
+            0.0
+        });
         let rows = self.usage_rows(&pool.pool_id, now - horizon);
         let Ok(rows) = rows else {
             return PoolState {
@@ -511,7 +593,12 @@ impl Ledger {
             Unit::Tokens => (r.tokens_in + r.tokens_out) as f64,
             Unit::Requests => r.requests as f64,
         };
-        let used: f64 = rows.iter().filter(|r| r.ts > window_start).map(&amount).sum::<f64>() + 0.0;
+        let used: f64 = rows
+            .iter()
+            .filter(|r| r.ts > window_start)
+            .map(&amount)
+            .sum::<f64>()
+            + 0.0;
         let weekly: f64 = if pool.weekly_limit.is_some() {
             rows.iter().map(&amount).sum::<f64>() + 0.0
         } else {
@@ -519,7 +606,10 @@ impl Ledger {
         };
         let mut limited_until: Option<f64> = None;
         for r in rows.iter().filter(|r| r.is_error_limit) {
-            let until = r.reset_ts.filter(|t| *t != 0.0).unwrap_or(r.ts + pool.window_seconds as f64);
+            // Only a reset the signal reported. Inventing `ts + window` marks the pool exhausted on a guess.
+            let Some(until) = r.reset_ts.filter(|t| *t != 0.0) else {
+                continue;
+            };
             if until > now {
                 limited_until = Some(limited_until.unwrap_or(0.0).max(until));
             }
@@ -531,7 +621,11 @@ impl Ledger {
         }
         let provider = self.provider_reading(pool);
         let mut pct = provider.map_or(metered, |p| metered.max(p));
-        let source = if provider.is_some_and(|p| p >= metered) { "provider" } else { "meter" };
+        let source = if provider.is_some_and(|p| p >= metered) {
+            "provider"
+        } else {
+            "meter"
+        };
         let level = if limited_until.is_some() {
             pct = pct.max(1.0);
             "exhausted"
@@ -556,7 +650,11 @@ impl Ledger {
         if let (Some(p), Some(l)) = (provider, limit)
             && p > metered
         {
-            to_hard = Some(to_hard.unwrap_or(f64::INFINITY).min(((pool.hard_threshold_pct - p) * l).max(0.0)));
+            to_hard = Some(
+                to_hard
+                    .unwrap_or(f64::INFINITY)
+                    .min(((pool.hard_threshold_pct - p) * l).max(0.0)),
+            );
             to_soft = Some(((pool.soft_threshold_pct - p) * l).max(0.0));
         }
         if level == "exhausted" {
@@ -652,11 +750,17 @@ impl Ledger {
     pub fn hold_back(&self, session_id: &str, budget: Option<f64>) -> Option<f64> {
         let per_request = "MAX(cost_usd / MAX(requests, 1))";
         let largest = self.store.with_conn(|conn| {
-            let costliest = |sql: &str, args: &[&dyn rusqlite::ToSql]| conn.query_row(sql, args, |r| r.get::<_, Option<f64>>(0));
-            let in_run = costliest(&format!("SELECT {per_request} FROM quota_usage WHERE session_id = ?"), &[&session_id]);
+            let costliest = |sql: &str, args: &[&dyn rusqlite::ToSql]| {
+                conn.query_row(sql, args, |r| r.get::<_, Option<f64>>(0))
+            };
+            let in_run = costliest(
+                &format!("SELECT {per_request} FROM quota_usage WHERE session_id = ?"),
+                &[&session_id],
+            );
             match in_run {
                 Ok(Some(v)) => Ok(v),
-                Ok(None) => costliest(&format!("SELECT {per_request} FROM quota_usage"), &[]).map(|v| v.unwrap_or(0.0)),
+                Ok(None) => costliest(&format!("SELECT {per_request} FROM quota_usage"), &[])
+                    .map(|v| v.unwrap_or(0.0)),
                 Err(e) => Err(e),
             }
         });
@@ -667,10 +771,19 @@ impl Ledger {
             .iter()
             .map(|r| r.cost_usd / r.requests.max(1) as f64)
             .fold(0.0, f64::max);
-        budget.map(|b| b - largest.map_or(b / 2.0, |l| (2.0 * l.max(unrecorded)).max(b / 10.0)).min(b / 2.0))
+        budget.map(|b| {
+            b - largest
+                .map_or(b / 2.0, |l| (2.0 * l.max(unrecorded)).max(b / 10.0))
+                .min(b / 2.0)
+        })
     }
 
-    pub fn envelope(&self, session_id: &str, max_usd: Option<f64>, max_tokens: Option<i64>) -> EnvelopeState {
+    pub fn envelope(
+        &self,
+        session_id: &str,
+        max_usd: Option<f64>,
+        max_tokens: Option<i64>,
+    ) -> EnvelopeState {
         let sums = self.store.with_conn(|conn| {
             conn.query_row(
                 "SELECT COALESCE(SUM(cost_usd),0), COALESCE(SUM(tokens_in+tokens_out),0) FROM quota_usage WHERE session_id = ?",
@@ -684,7 +797,9 @@ impl Ledger {
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .filter(|u| u.session_id == session_id)
-            .fold((0.0, 0), |(u, t), r| (u + r.cost_usd, t + r.tokens_in + r.tokens_out));
+            .fold((0.0, 0), |(u, t), r| {
+                (u + r.cost_usd, t + r.tokens_in + r.tokens_out)
+            });
         let sums = sums.map(|(u, t)| (u + lost.0, t + lost.1));
         let Ok((usd, tok)) = sums else {
             return EnvelopeState {
@@ -737,13 +852,15 @@ impl Ledger {
         });
         let mut groups: BTreeMap<(String, String), (i64, i64, i64, f64)> = BTreeMap::new();
         for (step, pool, model, role, worker, requests, tin, tout, cost) in rows {
-            let role = role.filter(|r| !r.is_empty()).unwrap_or_else(|| match step.as_deref().unwrap_or("") {
-                s @ ("plan" | "research" | "conformance" | "harden" | "audit") => s.to_owned(),
-                _ => "execute".to_owned(),
+            let role = role.filter(|r| !r.is_empty()).unwrap_or_else(|| {
+                match step.as_deref().unwrap_or("") {
+                    s @ ("plan" | "research" | "conformance" | "harden" | "audit") => s.to_owned(),
+                    _ => "execute".to_owned(),
+                }
             });
-            let worker = worker
-                .filter(|w| !w.is_empty())
-                .unwrap_or_else(|| format!("{}:{}", pool.unwrap_or_default(), model.unwrap_or_default()));
+            let worker = worker.filter(|w| !w.is_empty()).unwrap_or_else(|| {
+                format!("{}:{}", pool.unwrap_or_default(), model.unwrap_or_default())
+            });
             let entry = groups.entry((role, worker)).or_default();
             entry.0 += requests.unwrap_or(1);
             entry.1 += tin.unwrap_or(0);
@@ -825,7 +942,12 @@ impl QuotaLedger for Ledger {
         Ledger::hold_back(self, session_id, budget)
     }
 
-    fn envelope(&self, session_id: &str, max_usd: Option<f64>, max_tokens: Option<i64>) -> EnvelopeState {
+    fn envelope(
+        &self,
+        session_id: &str,
+        max_usd: Option<f64>,
+        max_tokens: Option<i64>,
+    ) -> EnvelopeState {
         Ledger::envelope(self, session_id, max_usd, max_tokens)
     }
 
@@ -839,7 +961,10 @@ impl QuotaLedger for Ledger {
         role: Option<&str>,
         worker: Option<&str>,
     ) -> String {
-        Ledger::record_result(self, session_id, step_id, family, model, outcome, role, worker).pool_id
+        Ledger::record_result(
+            self, session_id, step_id, family, model, outcome, role, worker,
+        )
+        .pool_id
     }
 
     fn run_usage(&self, run_id: &str) -> Vec<Value> {
@@ -864,7 +989,10 @@ fn add_columns(conn: &Connection) -> std::result::Result<(), rusqlite::Error> {
         .collect::<std::result::Result<_, _>>()?;
     for column in ["role", "worker"] {
         if !have.iter().any(|c| c == column) {
-            let _ = conn.execute(&format!("ALTER TABLE quota_usage ADD COLUMN {column} TEXT"), []);
+            let _ = conn.execute(
+                &format!("ALTER TABLE quota_usage ADD COLUMN {column} TEXT"),
+                [],
+            );
         }
     }
     Ok(())

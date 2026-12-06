@@ -28,7 +28,9 @@ use tokio::process::Command;
 
 use super::vault::Egress;
 use super::{prompting, scope as seatbelt_scope, tree};
-use harness_orchestra::worker::{EventSink, GAVE_UP, TaskPacket, Worker, WorkerEvent, WorkerResult};
+use harness_orchestra::worker::{
+    EventSink, GAVE_UP, TaskPacket, Worker, WorkerEvent, WorkerResult,
+};
 use harness_orchestra::{Role, scope};
 use harness_security::redact;
 
@@ -37,16 +39,33 @@ pub const MAX_OUTPUT_CHARS: usize = 60_000;
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 const SEATBELT_ENV: &str = "CORDATA_SANDBOX_SEATBELT";
-const ENV_ALLOW: [&str; 13] = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "LANG", "TZ", "LC_ALL", "LC_CTYPE", "COLORTERM", "NO_COLOR"];
+const ENV_ALLOW: [&str; 13] = [
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "TERM",
+    "LANG",
+    "TZ",
+    "LC_ALL",
+    "LC_CTYPE",
+    "COLORTERM",
+    "NO_COLOR",
+];
 
 /// Provider wording for "you are out of quota", across Anthropic, Google and OpenAI-compatible errors.
 pub fn rate_limit(text: &str) -> bool {
-    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)usage limit|rate[ _-]?limit|too many requests|\b429\b|quota|resource[_ ]exhausted|limit reached|overloaded").expect("static"));
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)usage limit|rate[ _-]?limit|too many requests|\b429\b|quota|resource[_ ]exhausted|limit reached|overloaded").expect("static")
+    });
     RE.is_match(text)
 }
 
 fn model_name_ok(model: &str) -> bool {
-    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,80}$").expect("static"));
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,80}$").expect("static"));
     RE.is_match(model)
 }
 
@@ -81,7 +100,9 @@ impl ParserState {
 
     fn parse_line(line: &[u8]) -> Option<Value> {
         let text = String::from_utf8_lossy(line);
-        serde_json::from_str::<Value>(text.trim()).ok().filter(Value::is_object)
+        serde_json::from_str::<Value>(text.trim())
+            .ok()
+            .filter(Value::is_object)
     }
 
     /// Complete JSON-object lines in `chunk` (partial trailing data is kept for the next call).
@@ -126,7 +147,13 @@ pub trait Dialect: Send + Sync {
     fn home_rules(&self, _home: &str) -> Vec<String> {
         Vec::new()
     }
-    fn build_argv(&self, binary: &str, task: &TaskPacket, resume: Option<&str>, model: Option<&str>) -> Vec<String>;
+    fn build_argv(
+        &self,
+        binary: &str,
+        task: &TaskPacket,
+        resume: Option<&str>,
+        model: Option<&str>,
+    ) -> Vec<String>;
     fn build_stdin(&self, task: &TaskPacket, prompt: &str) -> Option<String>;
     fn new_parser(&self) -> Box<dyn LineParser>;
 }
@@ -176,6 +203,7 @@ pub struct CliWorker {
     extra_env: Vec<(String, String)>,
     seatbelt: Seatbelt,
     default_model: Option<String>,
+    allow_fable: bool,
     running: Mutex<HashMap<String, Running>>,
     last_quota: Mutex<Value>,
 }
@@ -199,6 +227,7 @@ impl CliWorker {
             extra_env: Vec::new(),
             seatbelt: Seatbelt::Auto,
             default_model: None,
+            allow_fable: false,
             running: Mutex::new(HashMap::new()),
             last_quota: Mutex::new(Value::Null),
         }
@@ -213,7 +242,10 @@ impl CliWorker {
         self
     }
     pub fn extra_env(mut self, env: &[(&str, &str)]) -> Self {
-        self.extra_env = env.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
+        self.extra_env = env
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect();
         self
     }
     pub fn seatbelt(mut self, mode: Seatbelt) -> Self {
@@ -224,6 +256,11 @@ impl CliWorker {
         self.default_model = Some(model.into());
         self
     }
+    /// Lets a subscription Claude worker pass `fable`. Off unless `orchestrator.allowFable` is set.
+    pub fn allow_fable(mut self, allow: bool) -> Self {
+        self.allow_fable = allow;
+        self
+    }
 
     /// `quota` events seen so far (the provider's own window readings).
     pub fn last_quota(&self) -> Value {
@@ -231,12 +268,34 @@ impl CliWorker {
     }
 
     pub fn find_binary(&self) -> Option<String> {
-        let from_env = self.environ.get(self.dialect.binary_env()).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+        let from_env = self
+            .environ
+            .get(self.dialect.binary_env())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
         let on_path = || {
-            self.environ.get("PATH").and_then(|p| p.split(':').map(|d| Path::new(d).join(self.dialect.binary_name())).find(|c| c.is_file()))
+            self.environ.get("PATH").and_then(|p| {
+                p.split(':')
+                    .map(|d| Path::new(d).join(self.dialect.binary_name()))
+                    .find(|c| c.is_file())
+            })
         };
-        let fallback = || self.environ.get("HOME").map(|h| Path::new(h).join(".local/bin").join(self.dialect.binary_name())).filter(|p| p.exists());
-        let candidate = self.binary.clone().or(from_env).or_else(|| on_path().map(|p| p.to_string_lossy().into_owned())).or_else(|| fallback().map(|p| p.to_string_lossy().into_owned()))?;
+        let fallback = || {
+            self.environ
+                .get("HOME")
+                .map(|h| {
+                    Path::new(h)
+                        .join(".local/bin")
+                        .join(self.dialect.binary_name())
+                })
+                .filter(|p| p.exists())
+        };
+        let candidate = self
+            .binary
+            .clone()
+            .or(from_env)
+            .or_else(|| on_path().map(|p| p.to_string_lossy().into_owned()))
+            .or_else(|| fallback().map(|p| p.to_string_lossy().into_owned()))?;
         Path::new(&candidate).exists().then_some(candidate)
     }
 
@@ -244,22 +303,76 @@ impl CliWorker {
         task.model.clone().or_else(|| self.default_model.clone())
     }
 
+    /// `CORDATA_CLAUDE_VERSION`, or `claude --version` when the task asks for `best`. Other models do not spawn.
+    fn claude_version_text(&self, model: Option<&str>) -> Option<String> {
+        if self.dialect.family() != "claude_code" {
+            return None;
+        }
+        if let Some(v) = self
+            .environ
+            .get("CORDATA_CLAUDE_VERSION")
+            .filter(|s| !s.trim().is_empty())
+        {
+            return Some(v.clone());
+        }
+        if !model.is_some_and(|m| m.eq_ignore_ascii_case("best")) {
+            return None;
+        }
+        let binary = self.find_binary()?;
+        let out = std::process::Command::new(binary)
+            .arg("--version")
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let text = if text.trim().is_empty() {
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        } else {
+            text.into_owned()
+        };
+        (!text.trim().is_empty()).then_some(text)
+    }
+
     pub fn validate(&self, task: &TaskPacket) -> Option<String> {
-        if !matches!(task.role, Role::Plan | Role::Execute | Role::Harden | Role::Audit) {
-            return Some(format!("unknown role {}", scope::py_repr(task.role.as_str())));
+        if !matches!(
+            task.role,
+            Role::Plan | Role::Execute | Role::Harden | Role::Audit
+        ) {
+            return Some(format!(
+                "unknown role {}",
+                scope::py_repr(task.role.as_str())
+            ));
         }
         if task.prompt.trim().is_empty() {
             return Some("the task has no prompt".into());
         }
         let len = task.prompt.chars().count();
         if len > MAX_PROMPT_CHARS {
-            return Some(format!("the prompt is {len} characters; the limit is {MAX_PROMPT_CHARS}"));
+            return Some(format!(
+                "the prompt is {len} characters; the limit is {MAX_PROMPT_CHARS}"
+            ));
         }
         if let Some(model) = self.model(task).filter(|m| !model_name_ok(m)) {
-            return Some(format!("{} is not a valid model name", scope::py_repr(&model)));
+            return Some(format!(
+                "{} is not a valid model name",
+                scope::py_repr(&model)
+            ));
+        }
+        if self.dialect.family() == "claude_code" {
+            let model = self.model(task);
+            if let Some(why) = crate::claude::subscription_block(
+                model.as_deref(),
+                self.allow_fable,
+                self.claude_version_text(model.as_deref()).as_deref(),
+            ) {
+                return Some(why);
+            }
         }
         if let Some(effort) = task.effort.as_deref().filter(|e| !EFFORTS.contains(e)) {
-            return Some(format!("{} is not an effort level ({})", scope::py_repr(effort), EFFORTS.join(", ")));
+            return Some(format!(
+                "{} is not an effort level ({})",
+                scope::py_repr(effort),
+                EFFORTS.join(", ")
+            ));
         }
         if !Path::new(&task.cwd).is_dir() {
             return Some(format!("{} is not a directory", scope::py_repr(&task.cwd)));
@@ -269,7 +382,10 @@ impl CliWorker {
 
     fn over_budget(task: &TaskPacket, st: &ParserState) -> String {
         if let Some(usd) = task.budget_usd.filter(|b| st.cost_usd > *b) {
-            return format!("spent ${:.4}, over the task budget of ${usd:.4}", st.cost_usd);
+            return format!(
+                "spent ${:.4}, over the task budget of ${usd:.4}",
+                st.cost_usd
+            );
         }
         let used = st.tokens_in + st.tokens_out;
         if let Some(limit) = task.budget_tokens.filter(|b| used > *b) {
@@ -278,7 +394,13 @@ impl CliWorker {
         String::new()
     }
 
-    fn failed(&self, task: &TaskPacket, started: Instant, status: &str, error: &str) -> WorkerResult {
+    fn failed(
+        &self,
+        task: &TaskPacket,
+        started: Instant,
+        status: &str,
+        error: &str,
+    ) -> WorkerResult {
         let mut r = WorkerResult::new(&self.worker_id, status);
         r.duration_s = (started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
         r.error_message = Some(error.to_owned());
@@ -289,7 +411,12 @@ impl CliWorker {
     }
 
     fn confinement_ok(&self) -> Result<bool, String> {
-        let mode = match self.environ.get(SEATBELT_ENV).map(|s| s.trim().to_lowercase()).as_deref() {
+        let mode = match self
+            .environ
+            .get(SEATBELT_ENV)
+            .map(|s| s.trim().to_lowercase())
+            .as_deref()
+        {
             Some("on") => Seatbelt::On,
             Some("off") => Seatbelt::Off,
             Some("auto") => Seatbelt::Auto,
@@ -310,33 +437,69 @@ impl CliWorker {
     ///
     /// A CLI that cannot run commands (agy) still sometimes asks to, is refused, and ends its turn with nothing done
     /// (`worker::GAVE_UP`). Its conversation is resumed once with a note saying so, before the result counts as a failure.
-    pub async fn execute(&self, task: TaskPacket, resume: Option<&str>, events: EventSink) -> WorkerResult {
-        let first = self.attempt(task.clone(), resume, events.clone(), None).await;
-        let gave_up = first.status == "failed" && first.error_message.as_deref().is_some_and(|e| e.starts_with(GAVE_UP));
+    pub async fn execute(
+        &self,
+        task: TaskPacket,
+        resume: Option<&str>,
+        events: EventSink,
+    ) -> WorkerResult {
+        let first = self
+            .attempt(task.clone(), resume, events.clone(), None)
+            .await;
+        let gave_up = first.status == "failed"
+            && first
+                .error_message
+                .as_deref()
+                .is_some_and(|e| e.starts_with(GAVE_UP));
         let handle = first.session_handle.clone().filter(|_| gave_up);
         let result = match handle {
             Some(handle) => {
-                events(WorkerEvent { event_type: "progress".into(), payload: json!({"phase": "nudge", "denied": first.denied}) });
+                events(WorkerEvent {
+                    event_type: "progress".into(),
+                    payload: json!({"phase": "nudge", "denied": first.denied}),
+                });
                 let nudge = prompting::gave_up_nudge(&first.denied);
-                let second = self.attempt(task, Some(&handle), events.clone(), Some(&nudge)).await;
+                let second = self
+                    .attempt(task, Some(&handle), events.clone(), Some(&nudge))
+                    .await;
                 combine(first, second)
             }
             None => first,
         };
         if result.status != "completed" {
-            events(WorkerEvent { event_type: "error".into(), payload: json!({"message": result.error_message.clone().unwrap_or_else(|| result.status.clone())}) });
+            events(WorkerEvent {
+                event_type: "error".into(),
+                payload: json!({"message": result.error_message.clone().unwrap_or_else(|| result.status.clone())}),
+            });
         }
-        events(WorkerEvent { event_type: "done".into(), payload: serde_json::to_value(&result).unwrap_or(Value::Null) });
+        events(WorkerEvent {
+            event_type: "done".into(),
+            payload: serde_json::to_value(&result).unwrap_or(Value::Null),
+        });
         result
     }
 
     /// One CLI call. `nudge`, on a resumed conversation, is sent as the whole message instead of the composed prompt.
-    async fn attempt(&self, task: TaskPacket, resume: Option<&str>, events: EventSink, nudge: Option<&str>) -> WorkerResult {
+    async fn attempt(
+        &self,
+        task: TaskPacket,
+        resume: Option<&str>,
+        events: EventSink,
+        nudge: Option<&str>,
+    ) -> WorkerResult {
         let started = Instant::now();
         let mut problem = self.validate(&task);
-        let binary = if problem.is_none() { self.find_binary() } else { None };
+        let binary = if problem.is_none() {
+            self.find_binary()
+        } else {
+            None
+        };
         if problem.is_none() && binary.is_none() {
-            problem = Some(format!("the {} CLI was not found (set {} to its path)", self.dialect.binary_name(), self.dialect.binary_env()));
+            problem = Some(format!(
+                "the {} CLI was not found (set {} to its path)",
+                self.dialect.binary_name(),
+                self.dialect.binary_env()
+            ));
         }
         let mut env = Vec::new();
         if problem.is_none() {
@@ -354,9 +517,20 @@ impl CliWorker {
         let root = std::fs::canonicalize(&task.cwd).unwrap_or_else(|_| PathBuf::from(&task.cwd));
         let root_str = root.to_string_lossy().into_owned();
         let writable = task.writable_scope();
-        let prompt = nudge.map_or_else(|| prompting::compose(&task, self.dialect.native_schema(), self.dialect.can_run_commands()), str::to_owned);
+        let prompt = nudge.map_or_else(
+            || {
+                prompting::compose(
+                    &task,
+                    self.dialect.native_schema(),
+                    self.dialect.can_run_commands(),
+                )
+            },
+            str::to_owned,
+        );
         let model = self.model(&task);
-        let argv = self.dialect.build_argv(&binary, &task, resume, model.as_deref());
+        let argv = self
+            .dialect
+            .build_argv(&binary, &task, resume, model.as_deref());
         let stdin = self.dialect.build_stdin(&task, &prompt);
         let mut parser = self.dialect.new_parser();
         let mut outcome = Outcome::default();
@@ -365,7 +539,8 @@ impl CliWorker {
         let confined = match self.confinement_ok() {
             // Egress rules are enforced by the profile: unconfined, the CLI would have a direct route out.
             Ok(false) if !self.egress.profile_lines().is_empty() => {
-                outcome.spawn_error = "egress rules need the Seatbelt sandbox, which is off or unavailable".into();
+                outcome.spawn_error =
+                    "egress rules need the Seatbelt sandbox, which is off or unavailable".into();
                 None
             }
             Ok(c) => Some(c),
@@ -380,14 +555,41 @@ impl CliWorker {
                             "confinement": if confined == Some(true) { "seatbelt" } else { "none" }}),
         });
         if let Some(confined) = confined {
-            self.stream(&task, &root, &root_str, &writable, &argv, stdin, env, confined, &mut *parser, &mut outcome, &events).await;
+            self.stream(
+                &task,
+                &root,
+                &root_str,
+                &writable,
+                &argv,
+                stdin,
+                env,
+                confined,
+                &mut *parser,
+                &mut outcome,
+                &events,
+            )
+            .await;
         }
 
-        let cancelled = self.running.lock().unwrap().remove(&task.task_id).is_some_and(|r| r.cancelled);
+        let cancelled = self
+            .running
+            .lock()
+            .unwrap()
+            .remove(&task.task_id)
+            .is_some_and(|r| r.cancelled);
         let after = tree::snapshot(&root);
         let changes = tree::changed(before.as_ref(), after.as_ref());
         let changed = changes.clone().unwrap_or_default();
-        let mut result = self.finish(&task, started, parser.st(), &outcome, cancelled, changed, &root, &root_str);
+        let mut result = self.finish(
+            &task,
+            started,
+            parser.st(),
+            &outcome,
+            cancelled,
+            changed,
+            &root,
+            &root_str,
+        );
         if changes.is_none() {
             let note = "the project is too large to list what changed";
             result.error_message = Some(match result.error_message.take() {
@@ -415,26 +617,63 @@ impl CliWorker {
     ) {
         let wrapped: Vec<String> = if confined {
             // Seatbelt matches resolved paths: a symlinked HOME would make every home deny miss.
-            let home = self.environ.get("HOME").map(|h| std::fs::canonicalize(h).map_or_else(|_| h.clone(), |p| p.to_string_lossy().into_owned())).unwrap_or_default();
-            let bus = task.extensions.get::<peer_bus::BusGrant>().map(|b| b.socket.display().to_string());
-            let mut profile = seatbelt_scope::scoped_profile_with_bus(root_str, writable, &home, bus.as_deref());
+            let home = self
+                .environ
+                .get("HOME")
+                .map(|h| {
+                    std::fs::canonicalize(h)
+                        .map_or_else(|_| h.clone(), |p| p.to_string_lossy().into_owned())
+                })
+                .unwrap_or_default();
+            let bus = task
+                .extensions
+                .get::<peer_bus::BusGrant>()
+                .map(|b| b.socket.display().to_string());
+            let mut profile =
+                seatbelt_scope::scoped_profile_with_bus(root_str, writable, &home, bus.as_deref());
             let egress = self.egress.profile_lines();
-            let sockets = if egress.is_empty() { Vec::new() } else { sandbox_seatbelt::worker::egress_socket_lines(root_str, bus.as_deref()) };
-            for rule in self.dialect.home_rules(&home).into_iter().chain(egress).chain(sockets) {
+            let sockets = if egress.is_empty() {
+                Vec::new()
+            } else {
+                sandbox_seatbelt::worker::egress_socket_lines(root_str, bus.as_deref())
+            };
+            for rule in self
+                .dialect
+                .home_rules(&home)
+                .into_iter()
+                .chain(egress)
+                .chain(sockets)
+            {
                 profile.push_str(&rule);
                 profile.push('\n');
             }
-            [SANDBOX_EXEC.to_owned(), "-p".into(), profile].into_iter().chain(argv.iter().cloned()).collect()
+            [SANDBOX_EXEC.to_owned(), "-p".into(), profile]
+                .into_iter()
+                .chain(argv.iter().cloned())
+                .collect()
         } else {
             argv.to_vec()
         };
-        let mut child_env: Vec<(String, String)> = ENV_ALLOW.iter().filter_map(|k| self.environ.get(*k).map(|v| ((*k).to_owned(), v.clone()))).collect();
+        let mut child_env: Vec<(String, String)> = ENV_ALLOW
+            .iter()
+            .filter_map(|k| self.environ.get(*k).map(|v| ((*k).to_owned(), v.clone())))
+            .collect();
         if !child_env.iter().any(|(k, _)| k == "PATH") {
-            child_env.push(("PATH".into(), "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin".into()));
+            child_env.push((
+                "PATH".into(),
+                "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin".into(),
+            ));
         }
-        let bus_env = task.extensions.get::<peer_bus::BusGrant>().map(peer_bus::BusGrant::env).unwrap_or_default();
+        let bus_env = task
+            .extensions
+            .get::<peer_bus::BusGrant>()
+            .map(peer_bus::BusGrant::env)
+            .unwrap_or_default();
         for (k, v) in env.into_iter().chain(bus_env) {
-            if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !k.starts_with(|c: char| c.is_ascii_digit()) {
+            if !k.is_empty()
+                && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !k.starts_with(|c: char| c.is_ascii_digit())
+            {
                 child_env.retain(|(existing, _)| *existing != k);
                 child_env.push((k, v));
             }
@@ -445,7 +684,11 @@ impl CliWorker {
             .env_clear()
             .envs(child_env)
             .current_dir(root)
-            .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0)
@@ -467,7 +710,14 @@ impl CliWorker {
         if let (Some(bus), Some(pid)) = (task.extensions.get::<peer_bus::BusGrant>(), pid) {
             bus.pid.set(pid);
         }
-        self.running.lock().unwrap().insert(task.task_id.clone(), Running { pid, cancelled: false, stdin_tx: None });
+        self.running.lock().unwrap().insert(
+            task.task_id.clone(),
+            Running {
+                pid,
+                cancelled: false,
+                stdin_tx: None,
+            },
+        );
         if let (Some(mut pipe), Some(text)) = (child.stdin.take(), stdin) {
             tokio::spawn(async move {
                 // The child may exit before reading its prompt; its exit code says why.
@@ -478,7 +728,10 @@ impl CliWorker {
         let mut stderr_pipe = child.stderr.take().expect("piped");
         let stderr_task = tokio::spawn(async move {
             let mut buf = Vec::new();
-            let _ = (&mut stderr_pipe).take(2_000_000).read_to_end(&mut buf).await;
+            let _ = (&mut stderr_pipe)
+                .take(2_000_000)
+                .read_to_end(&mut buf)
+                .await;
             // Keep draining so a chatty child never blocks on a full pipe.
             let _ = tokio::io::copy(&mut stderr_pipe, &mut tokio::io::sink()).await;
             String::from_utf8_lossy(&buf).into_owned()
@@ -537,14 +790,28 @@ impl CliWorker {
             let _ = child.wait().await;
         } else if let Ok(status) = child.wait().await {
             use std::os::unix::process::ExitStatusExt;
-            outcome.exit_code = Some(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)));
+            outcome.exit_code = Some(
+                status
+                    .code()
+                    .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
+            );
         }
         outcome.stderr = stderr_task.await.unwrap_or_default();
         kill_group(pid); // grandchildren that outlived the CLI
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn finish(&self, task: &TaskPacket, started: Instant, st: &mut ParserState, outcome: &Outcome, cancelled: bool, changed: Vec<String>, root: &Path, root_str: &str) -> WorkerResult {
+    fn finish(
+        &self,
+        task: &TaskPacket,
+        started: Instant,
+        st: &mut ParserState,
+        outcome: &Outcome,
+        cancelled: bool,
+        changed: Vec<String>,
+        root: &Path,
+        root_str: &str,
+    ) -> WorkerResult {
         let text = redact::scrub(st.text.trim()).0;
         let mut structured = st.structured.clone();
         if task.json_schema.is_some() && structured.is_none() {
@@ -561,12 +828,28 @@ impl CliWorker {
         } else if !outcome.spawn_error.is_empty() {
             (status, error) = ("failed", Some(outcome.spawn_error.clone()));
         } else if !outcome.budget_reason.is_empty() || st.budget_exhausted {
-            let why = if outcome.budget_reason.is_empty() { st.error.clone().unwrap_or_else(|| "the task budget was exhausted".into()) } else { outcome.budget_reason.clone() };
+            let why = if outcome.budget_reason.is_empty() {
+                st.error
+                    .clone()
+                    .unwrap_or_else(|| "the task budget was exhausted".into())
+            } else {
+                outcome.budget_reason.clone()
+            };
             (status, error) = ("quota_limit", Some(why));
         } else if st.rate_limited {
-            (status, error) = ("quota_limit", Some(st.error.clone().unwrap_or_else(|| "the provider's usage limit was reached".into())));
+            (status, error) = (
+                "quota_limit",
+                Some(
+                    st.error
+                        .clone()
+                        .unwrap_or_else(|| "the provider's usage limit was reached".into()),
+                ),
+            );
         } else if outcome.timed_out {
-            (status, error) = ("failed", Some(format!("timed out after {}s", task.timeout_s)));
+            (status, error) = (
+                "failed",
+                Some(format!("timed out after {}s", task.timeout_s)),
+            );
         } else if outcome.exit_code == Some(0) && st.ok != Some(false) {
             status = "completed";
         } else {
@@ -576,8 +859,19 @@ impl CliWorker {
                 let start = trimmed.char_indices().rev().nth(1499).map_or(0, |(i, _)| i);
                 redact::scrub(&trimmed[start..]).0
             };
-            let code = outcome.exit_code.map_or("None".to_owned(), |c| c.to_string());
-            error = Some(st.error.clone().unwrap_or_else(|| format!("the CLI exited {code}{}", if stderr_tail.is_empty() { String::new() } else { format!(": {stderr_tail}") })));
+            let code = outcome
+                .exit_code
+                .map_or("None".to_owned(), |c| c.to_string());
+            error = Some(st.error.clone().unwrap_or_else(|| {
+                format!(
+                    "the CLI exited {code}{}",
+                    if stderr_tail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {stderr_tail}")
+                    }
+                )
+            }));
             if rate_limit(&stderr_tail) {
                 status = "quota_limit";
                 st.rate_limited = true;
@@ -585,17 +879,36 @@ impl CliWorker {
         }
         if status == "completed"
             && let Some(schema) = &task.json_schema
-                && let Some(problem) = schema_problem(structured.as_ref(), schema) {
-                    (status, error) = ("failed", Some(format!("the answer does not match the schema: {problem}")));
-                }
-        if status == "completed" && !task.writable_scope().is_empty() && changed.is_empty() && !st.denied.is_empty() {
+            && let Some(problem) = schema_problem(structured.as_ref(), schema)
+        {
+            (status, error) = (
+                "failed",
+                Some(format!("the answer does not match the schema: {problem}")),
+            );
+        }
+        if status == "completed"
+            && !task.writable_scope().is_empty()
+            && changed.is_empty()
+            && !st.denied.is_empty()
+        {
             // The CLI said "success", changed nothing, and was refused something it asked for: it gave up, not finished.
             status = "failed";
-            error = Some(format!("{} {}: it stopped instead of finishing the step", GAVE_UP, st.denied.iter().take(3).cloned().collect::<Vec<_>>().join(", ")));
+            error = Some(format!(
+                "{} {}: it stopped instead of finishing the step",
+                GAVE_UP,
+                st.denied
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
         let out_of_scope = scope::out_of_scope(&changed, &task.writable_scope(), root_str);
         let mut r = WorkerResult::new(&self.worker_id, status);
-        r.exit_code = outcome.exit_code.unwrap_or(if outcome.timed_out { 124 } else { 1 });
+        r.exit_code = outcome
+            .exit_code
+            .unwrap_or(if outcome.timed_out { 124 } else { 1 });
         r.duration_s = (started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
         r.cost_usd = (st.cost_usd * 1e6).round() / 1e6;
         r.tokens_in = st.tokens_in;
@@ -635,13 +948,22 @@ fn combine(first: WorkerResult, mut second: WorkerResult) -> WorkerResult {
 
 /// Why `value` does not satisfy `schema`, or `None`.
 pub fn schema_problem(value: Option<&Value>, schema: &Value) -> Option<String> {
-    let Some(value) = value else { return Some("no JSON object in the answer".into()) };
+    let Some(value) = value else {
+        return Some("no JSON object in the answer".into());
+    };
     match jsonschema::validate(schema, value) {
         Ok(()) => None,
         Err(e) => {
             let path = e.instance_path.to_string();
-            let where_ = if path.is_empty() { "(root)".to_owned() } else { path.trim_start_matches('/').to_owned() };
-            Some(format!("{where_}: {}", e.to_string().chars().take(300).collect::<String>()))
+            let where_ = if path.is_empty() {
+                "(root)".to_owned()
+            } else {
+                path.trim_start_matches('/').to_owned()
+            };
+            Some(format!(
+                "{where_}: {}",
+                e.to_string().chars().take(300).collect::<String>()
+            ))
         }
     }
 }
@@ -658,7 +980,9 @@ impl Worker for CliWorker {
     fn cancel<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async move {
             let mut running = self.running.lock().unwrap();
-            let Some(r) = running.get_mut(task_id) else { return false };
+            let Some(r) = running.get_mut(task_id) else {
+                return false;
+            };
             r.cancelled = true;
             kill_group(r.pid);
             true
@@ -667,7 +991,9 @@ impl Worker for CliWorker {
 
     fn send_input(&self, task_id: &str, text: &str) -> bool {
         let running = self.running.lock().unwrap();
-        let Some(r) = running.get(task_id) else { return false };
+        let Some(r) = running.get(task_id) else {
+            return false;
+        };
         let Some(tx) = &r.stdin_tx else { return false };
         let formatted = if self.dialect.family() == "claude_code" {
             if text.trim_start().starts_with('{') {
@@ -683,7 +1009,11 @@ impl Worker for CliWorker {
                 format!("{}\n", msg)
             }
         } else {
-            if text.ends_with('\n') { text.to_owned() } else { format!("{text}\n") }
+            if text.ends_with('\n') {
+                text.to_owned()
+            } else {
+                format!("{text}\n")
+            }
         };
         tx.send(formatted).is_ok()
     }

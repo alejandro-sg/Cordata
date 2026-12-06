@@ -26,7 +26,10 @@ pub fn short_path(path: &str) -> String {
 /// leaves room for the model. The working variants lead with the scanning light.
 fn right_variants(app: &App) -> Vec<Vec<Span<'static>>> {
     if let Some(hint) = &app.hint {
-        return vec![vec![Span::styled(hint.clone(), Style::new().fg(Color::Yellow))]];
+        return vec![vec![Span::styled(
+            hint.clone(),
+            Style::new().fg(Color::Yellow),
+        )]];
     }
     if app.turn_active {
         let elapsed = app
@@ -50,8 +53,14 @@ fn right_variants(app: &App) -> Vec<Vec<Span<'static>>> {
             working(6, format!(" {elapsed}s")),
         ];
     }
-    let hint = |text: &str| vec![Span::styled(text.to_owned(), Style::new().fg(Color::DarkGray))];
+    let hint = |text: &str| {
+        vec![Span::styled(
+            text.to_owned(),
+            Style::new().fg(Color::DarkGray),
+        )]
+    };
     vec![
+        hint("? help · F2 floor · Ctrl+K palette · Ctrl+Q quit"),
         hint("? help · Ctrl+K palette · Ctrl+Q quit"),
         hint("? help · Ctrl+Q quit"),
         hint("? help"),
@@ -62,13 +71,17 @@ fn right_variants(app: &App) -> Vec<Vec<Span<'static>>> {
 fn activity(app: &App) -> Option<String> {
     use harness::{ToolKind, ToolStatus};
     app.messages.iter().rev().find_map(|message| match message {
-        crate::app::Message::Tool(card) if matches!(card.status, ToolStatus::Pending | ToolStatus::InProgress) => Some(match card.kind {
-            ToolKind::Execute => format!("running {}", card.name),
-            ToolKind::Edit => format!("editing · {}", card.name),
-            ToolKind::Read => format!("reading · {}", card.name),
-            ToolKind::Search => format!("searching · {}", card.name),
-            _ => card.name.clone(),
-        }),
+        crate::app::Message::Tool(card)
+            if matches!(card.status, ToolStatus::Pending | ToolStatus::InProgress) =>
+        {
+            Some(match card.kind {
+                ToolKind::Execute => format!("running {}", card.name),
+                ToolKind::Edit => format!("editing · {}", card.name),
+                ToolKind::Read => format!("reading · {}", card.name),
+                ToolKind::Search => format!("searching · {}", card.name),
+                _ => card.name.clone(),
+            })
+        }
         _ => None,
     })
 }
@@ -116,12 +129,18 @@ pub fn line(app: &App, width: u16) -> Line<'static> {
     // Auto mode is in the head, so it shows at any width: calls the judge clears run without a card.
     if app.mode == harness::Mode::Auto {
         head.push(Span::raw(" "));
-        head.push(Span::styled("auto", Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
+        head.push(Span::styled(
+            "auto",
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        ));
     }
     // Optional segments in the order they are worth keeping on a narrow terminal: the model, then where we are. Each is a few spans and its width.
     let mut segments: Vec<(Vec<Span<'static>>, usize)> = Vec::new();
     let mut add = |spans: Vec<Span<'static>>| {
-        let w = spans.iter().map(|s| display_width(&s.content)).sum::<usize>();
+        let w = spans
+            .iter()
+            .map(|s| display_width(&s.content))
+            .sum::<usize>();
         segments.push((spans, w));
     };
     if let Some(session) = &app.session
@@ -137,7 +156,10 @@ pub fn line(app: &App, width: u16) -> Line<'static> {
     if !cwd.is_empty() {
         let mut spans = vec![Span::styled(cwd, dim)];
         if let Some(branch) = &app.branch {
-            spans.push(Span::styled(format!(" ⎇ {branch}"), Style::new().fg(Color::Gray)));
+            spans.push(Span::styled(
+                format!(" ⎇ {branch}"),
+                Style::new().fg(Color::Gray),
+            ));
         }
         add(spans);
     }
@@ -151,7 +173,11 @@ pub fn line(app: &App, width: u16) -> Line<'static> {
     };
     let (count, variant) = (0..=segments.len())
         .rev()
-        .find_map(|count| (0..variants.len()).find(|&v| fits(count, v)).map(|v| (count, v)))
+        .find_map(|count| {
+            (0..variants.len())
+                .find(|&v| fits(count, v))
+                .map(|v| (count, v))
+        })
         .unwrap_or((0, variants.len() - 1));
     let right = variants[variant].clone();
     let right_width = spans_width(&right);
@@ -191,6 +217,9 @@ mod tests {
         assert!(!text(&line(&app, 80)).contains("auto"));
         app.mode = harness::Mode::Auto;
         assert!(text(&line(&app, 80)).contains(" auto"));
-        assert!(text(&line(&app, 12)).contains("auto"), "kept on a narrow terminal");
+        assert!(
+            text(&line(&app, 12)).contains("auto"),
+            "kept on a narrow terminal"
+        );
     }
 }

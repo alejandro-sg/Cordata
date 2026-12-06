@@ -14,15 +14,15 @@ use std::panic;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use harness::{AppEvent, SessionHandle, SessionOptions};
 use anyhow::{Context, Result};
 use clap::Parser;
+use harness::{AppEvent, SessionHandle, SessionOptions};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
-    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event,
-    EventStream,
+    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+    EnableFocusChange, EnableMouseCapture, Event, EventStream,
 };
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{execute, terminal};
@@ -171,7 +171,9 @@ impl Workspace {
                 match app::attention_index(&states, self.active) {
                     Some(index) => index,
                     None => {
-                        self.app().messages.push(Message::Info("no session is waiting for you".into()));
+                        self.app()
+                            .messages
+                            .push(Message::Info("no session is waiting for you".into()));
                         return false;
                     }
                 }
@@ -192,7 +194,6 @@ impl Workspace {
         self.active = next;
         changed
     }
-
 }
 
 #[tokio::main]
@@ -282,13 +283,23 @@ fn enter_overlay_screen() -> io::Result<()> {
 
 fn leave_overlay_screen() {
     if OVERLAY_SCREEN.swap(false, Ordering::SeqCst) {
-        let _ = execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen, Show);
+        let _ = execute!(
+            io::stdout(),
+            DisableMouseCapture,
+            LeaveAlternateScreen,
+            Show
+        );
     }
 }
 
 fn restore_terminal() {
     leave_overlay_screen();
-    let _ = execute!(io::stdout(), DisableBracketedPaste, DisableFocusChange, Show);
+    let _ = execute!(
+        io::stdout(),
+        DisableBracketedPaste,
+        DisableFocusChange,
+        Show
+    );
     if let Some(caps) = CAPS.get() {
         write_raw(&signals::restore(caps));
     }
@@ -366,10 +377,7 @@ fn draw_overlay(app: &mut App, last: &mut Option<Frame>) -> io::Result<()> {
     let buffer = overlay.render(app, width, height);
     app.overlay = Some(boxed);
     let rows = term::buffer_to_ansi_rows(&buffer);
-    let frame = Frame {
-        rows,
-        cursor: None,
-    };
+    let frame = Frame { rows, cursor: None };
     if last.as_ref() == Some(&frame) {
         return Ok(());
     }
@@ -401,7 +409,10 @@ async fn run(
     herdr: Option<&herdr::Herdr>,
 ) -> Result<()> {
     let mut keys = EventStream::new();
-    let caps = CAPS.get().copied().unwrap_or_else(|| signals::Caps::detect(|name| std::env::var(name).ok()));
+    let caps = CAPS
+        .get()
+        .copied()
+        .unwrap_or_else(|| signals::Caps::detect(|name| std::env::var(name).ok()));
     let mut shown = signals::Shown::default();
     // Terminals that do not report focus never send FocusLost, so this stays true there.
     let mut focused = true;
@@ -460,6 +471,7 @@ async fn run(
                 for slot in &mut workspace.slots {
                     slot.app.tick();
                 }
+                effects.extend(workspace.app().overlay_tick());
             }
         }
 
@@ -508,28 +520,51 @@ async fn run(
                     last = None;
                     Ok(())
                 }
-                Effect::Shell { command, share, as_diff } => {
+                Effect::Shell {
+                    command,
+                    share,
+                    as_diff,
+                } => {
                     let slot = &workspace.slots[workspace.active];
-                    let (number, cwd, tx) = (slot.number, slot.app.project_dir(), workspace.local.clone());
+                    let (number, cwd, tx) =
+                        (slot.number, slot.app.project_dir(), workspace.local.clone());
                     tokio::task::spawn_blocking(move || {
                         let outcome = shell::run(&command, &cwd, shell::TIMEOUT);
-                        let _ = tx.send((number, LocalEvent::ShellDone { command, outcome, share, as_diff }));
+                        let _ = tx.send((
+                            number,
+                            LocalEvent::ShellDone {
+                                command,
+                                outcome,
+                                share,
+                                as_diff,
+                            },
+                        ));
                     });
                     Ok(())
                 }
                 Effect::Exec { program, args } => {
                     let slot = &workspace.slots[workspace.active];
-                    let (number, cwd, tx) = (slot.number, slot.app.project_dir(), workspace.local.clone());
+                    let (number, cwd, tx) =
+                        (slot.number, slot.app.project_dir(), workspace.local.clone());
                     tokio::task::spawn_blocking(move || {
                         let outcome = shell::run_argv(&program, &args, &cwd, shell::TIMEOUT);
                         let command = shell::display_argv(&program, &args);
-                        let _ = tx.send((number, LocalEvent::ShellDone { command, outcome, share: false, as_diff: false }));
+                        let _ = tx.send((
+                            number,
+                            LocalEvent::ShellDone {
+                                command,
+                                outcome,
+                                share: false,
+                                as_diff: false,
+                            },
+                        ));
                     });
                     Ok(())
                 }
                 Effect::Review => {
                     let slot = &workspace.slots[workspace.active];
-                    let (number, cwd, tx) = (slot.number, slot.app.project_dir(), workspace.local.clone());
+                    let (number, cwd, tx) =
+                        (slot.number, slot.app.project_dir(), workspace.local.clone());
                     tokio::task::spawn_blocking(move || {
                         let diff = "(git --no-pager diff HEAD --unified=3 --no-color || git --no-pager diff --unified=3 --no-color); git ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do [ -f \"$f\" ] && git --no-pager diff --no-index --unified=3 --no-color -- /dev/null \"$f\" || true; done; true";
                         let outcome = shell::run_keeping(diff, &cwd, shell::TIMEOUT, 400 * 1024);
@@ -539,9 +574,25 @@ async fn run(
                 }
                 Effect::Board { run, upto } => {
                     let slot = &workspace.slots[workspace.active];
-                    let (number, cwd, tx) = (slot.number, slot.app.project_dir(), workspace.local.clone());
+                    let (number, cwd, tx) =
+                        (slot.number, slot.app.project_dir(), workspace.local.clone());
                     tokio::task::spawn_blocking(move || {
-                        let _ = tx.send((number, LocalEvent::BoardDone { upto, outcome: board_json(&cwd, run, upto) }));
+                        let _ = tx.send((
+                            number,
+                            LocalEvent::BoardDone {
+                                upto,
+                                outcome: board_json(&cwd, run, upto),
+                            },
+                        ));
+                    });
+                    Ok(())
+                }
+                Effect::Floor => {
+                    let slot = &workspace.slots[workspace.active];
+                    let (number, cwd, tx) =
+                        (slot.number, slot.app.project_dir(), workspace.local.clone());
+                    tokio::task::spawn_blocking(move || {
+                        let _ = tx.send((number, LocalEvent::FloorDone(status_json(&cwd))));
                     });
                     Ok(())
                 }
@@ -556,7 +607,11 @@ async fn run(
                 Effect::SetMode(mode) => with_handle(workspace, |h| h.set_mode(mode)),
                 Effect::SetScope(scope) => with_handle(workspace, |h| h.set_scope(scope)),
                 // Every open session stops saving, or one of them would write the folder back.
-                Effect::Forget => workspace.slots.iter().filter_map(|slot| slot.handle.as_ref()).try_for_each(SessionHandle::forget),
+                Effect::Forget => workspace
+                    .slots
+                    .iter()
+                    .filter_map(|slot| slot.handle.as_ref())
+                    .try_for_each(SessionHandle::forget),
             };
             if let Err(error) = outcome {
                 workspace
@@ -570,7 +625,13 @@ async fn run(
 
 /// Tells the world outside the conversation what the sessions are doing: a bell, and a desktop notification for one
 /// the person cannot see, when a session wants them; the title and progress bar; and herdr, when Cordata runs in it.
-fn signal(workspace: &mut Workspace, caps: &signals::Caps, shown: &mut signals::Shown, herdr: Option<&herdr::Herdr>, focused: bool) {
+fn signal(
+    workspace: &mut Workspace,
+    caps: &signals::Caps,
+    shown: &mut signals::Shown,
+    herdr: Option<&herdr::Herdr>,
+    focused: bool,
+) {
     let active = workspace.active;
     let mut out = String::new();
     let mut ring = false;
@@ -582,8 +643,16 @@ fn signal(workspace: &mut Workspace, caps: &signals::Caps, shown: &mut signals::
         }
         ring = true;
         if !focused || index != active {
-            let reason = slot.app.attention_reason.clone().unwrap_or_else(|| "wants you".into());
-            let title = if many { format!("Cordata · session {}", slot.number) } else { "Cordata".into() };
+            let reason = slot
+                .app
+                .attention_reason
+                .clone()
+                .unwrap_or_else(|| "wants you".into());
+            let title = if many {
+                format!("Cordata · session {}", slot.number)
+            } else {
+                "Cordata".into()
+            };
             out.extend(signals::notification(caps.notify, &title, &reason));
         }
     }
@@ -591,20 +660,35 @@ fn signal(workspace: &mut Workspace, caps: &signals::Caps, shown: &mut signals::
         // The dock icon bounces / the tab lights up, in the terminals that do either.
         out.push('\x07');
     }
-    let states: Vec<_> = workspace.slots.iter().map(|slot| slot.app.tab_state()).collect();
+    let states: Vec<_> = workspace
+        .slots
+        .iter()
+        .map(|slot| slot.app.tab_state())
+        .collect();
     let state = signals::overall(&states);
     let app = &workspace.slots[active].app;
     out.push_str(&shown.update(caps, state, app.spinner, &app.title()));
     write_raw(&out);
 
     if let Some(herdr) = herdr {
-        let blocked = workspace.slots.iter().find_map(|slot| slot.app.pending.front().map(|p| p.info.title.clone()));
+        let blocked = workspace
+            .slots
+            .iter()
+            .find_map(|slot| slot.app.pending.front().map(|p| p.info.title.clone()));
         let lifecycle = match state.lifecycle() {
             "done" => "idle",
             other => other,
         };
-        let session = workspace.slots[active].app.session.as_ref().map(|s| s.session_id.clone());
-        herdr.report(herdr::Report { state: lifecycle, message: blocked.filter(|_| lifecycle == "blocked"), session });
+        let session = workspace.slots[active]
+            .app
+            .session
+            .as_ref()
+            .map(|s| s.session_id.clone());
+        herdr.report(herdr::Report {
+            state: lifecycle,
+            message: blocked.filter(|_| lifecycle == "blocked"),
+            session,
+        });
     }
 }
 
@@ -622,12 +706,25 @@ fn with_handle(
 /// project (`cordata status --json`, picked as the window picks). Argument vectors only, never a shell.
 fn board_json(cwd: &std::path::Path, run: Option<String>, upto: Option<u64>) -> shell::Outcome {
     let cordata = extras::cordata_bin();
-    let failed = |why: &str| shell::Outcome { output: why.to_owned(), code: Some(1), timed_out: false, cut: false };
+    let failed = |why: &str| shell::Outcome {
+        output: why.to_owned(),
+        code: Some(1),
+        timed_out: false,
+        cut: false,
+    };
     let run = match run {
         Some(run) => run,
         None => {
-            let status = shell::run_argv_keeping(&cordata, &["status".into(), "--json".into()], cwd, shell::TIMEOUT, 1 << 20);
-            let Ok(status) = serde_json::from_str::<serde_json::Value>(status.output.trim()) else { return failed("cordata status did not read") };
+            let status = shell::run_argv_keeping(
+                &cordata,
+                &["status".into(), "--json".into()],
+                cwd,
+                shell::TIMEOUT,
+                1 << 20,
+            );
+            let Ok(status) = serde_json::from_str::<serde_json::Value>(status.output.trim()) else {
+                return failed("cordata status did not read");
+            };
             match cordata_view::runs::pick(&status, cwd).into_iter().next() {
                 Some(run) => run,
                 None => return failed("no run in this project"),
@@ -642,13 +739,36 @@ fn board_json(cwd: &std::path::Path, run: Option<String>, upto: Option<u64>) -> 
     shell::run_argv_keeping(&cordata, &args, cwd, shell::TIMEOUT, 4 << 20)
 }
 
+/// The floor overlay's pool meters (S10): `cordata status --json --live` reads `agy usage` and the Ollama balance
+/// first. Argument vector only, never a shell.
+fn status_json(cwd: &std::path::Path) -> shell::Outcome {
+    let cordata = extras::cordata_bin();
+    shell::run_argv_keeping(
+        &cordata,
+        &["status".into(), "--json".into(), "--live".into()],
+        cwd,
+        shell::TIMEOUT,
+        1 << 20,
+    )
+}
+
 /// The system clipboard: `pbcopy` on macOS, `wl-copy` / `xclip` elsewhere, and the terminal's own OSC 52 when none of
 /// those exist (works over SSH in most modern terminals).
 fn copy_to_clipboard(text: &str) {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    for (program, args) in [("pbcopy", vec![]), ("wl-copy", vec![]), ("xclip", vec!["-selection", "clipboard"])] {
-        if let Ok(mut child) = Command::new(program).args(&args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+    for (program, args) in [
+        ("pbcopy", vec![]),
+        ("wl-copy", vec![]),
+        ("xclip", vec!["-selection", "clipboard"]),
+    ] {
+        if let Ok(mut child) = Command::new(program)
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(text.as_bytes());
             }
@@ -666,11 +786,21 @@ fn base64_encode(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
         out.push(TABLE[(n >> 18) as usize & 63] as char);
         out.push(TABLE[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { TABLE[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { TABLE[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
