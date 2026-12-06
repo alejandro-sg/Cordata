@@ -75,14 +75,15 @@ pub const CATALOG: &[Model] = &[
         id: "ollama_cloud::deepseek-v4.1-flash",
         label: "DeepSeek V4.1 Flash",
         provider: "ollama_cloud",
-        window: 160_000,
+        // Ollama pricing page, fetched 2026-12-05 (docs/shunt-orchestrator.md, Catalog).
+        window: 1_000_000,
         note: "cost-effective",
     },
     Model {
         id: "ollama_cloud::glm-5.3-flash",
         label: "GLM 5.3 Flash",
         provider: "ollama_cloud",
-        window: 131_072,
+        window: 1_000_000,
         note: "fastest",
     },
 ];
@@ -133,8 +134,9 @@ mod tests {
         assert_eq!(window("claude-3-7-sonnet-latest"), Some(200_000));
         assert_eq!(window("ollama_cloud::kimi-k3"), Some(262_144));
         assert_eq!(window("ollama_cloud::qwen3-coder"), Some(262_144));
-        assert_eq!(window("ollama_cloud::deepseek-v4.1-flash"), Some(160_000));
-        assert_eq!(window("ollama_cloud::glm-5.3-flash"), Some(131_072));
+        assert_eq!(window("ollama_cloud::deepseek-v4.1-flash"), Some(1_000_000));
+        assert_eq!(window("ollama_cloud::deepseek-v3"), Some(160_000), "the family default stays conservative");
+        assert_eq!(window("ollama_cloud::glm-5.3-flash"), Some(1_000_000));
         assert_eq!(window("llama3.2:3b"), None, "a local tag: unknown");
         assert_eq!(
             (provider("gpt-5"), provider("llama3.2:3b")),

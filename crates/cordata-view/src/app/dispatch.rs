@@ -222,10 +222,12 @@ impl App {
         let Some(name) = arg else {
             let mut lines =
                 vec!["models — /model <name> switches; any genai name works".to_owned()];
+            let id_w = crate::models::CATALOG.iter().map(|m| m.id.len()).max().unwrap_or(0);
+            let label_w = crate::models::CATALOG.iter().map(|m| m.label.len()).max().unwrap_or(0);
             for m in crate::models::CATALOG {
                 let mark = if m.id == current { "›" } else { " " };
                 lines.push(format!(
-                    "{mark} {:<32} {:<18} {} ctx · {}",
+                    "{mark} {:<id_w$}  {:<label_w$}  {} ctx · {}",
                     m.id,
                     m.label,
                     crate::telemetry::tokens(m.window),
