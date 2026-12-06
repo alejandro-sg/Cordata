@@ -11,8 +11,8 @@
   "refused_secret": 1,
   "worker_input_tokens": 267281,
   "worker_output_tokens": 33,
-  "deny_reason_tokens": 2252,
-  "subscription_tokens_avoided_est": 264683,
+  "deny_reason_tokens": 2309,
+  "subscription_tokens_avoided_est": 264626,
   "per_task": [
     {
       "name": "claude-read-large-source",

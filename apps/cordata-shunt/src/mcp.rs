@@ -156,7 +156,17 @@ impl<A: Answerer> Server<A> {
 
     fn ask(&self, tool: &str, args: &Value) -> Result<String, String> {
         let mode = self.config.mode_for_tool(tool).ok_or_else(|| format!("no such tool: {tool}"))?;
-        let paths: Vec<&str> = args.get("paths").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        // `paths` per the schema; a model that has not loaded the schema yet often sends `path` (one string), so take
+        // either spelling, as a list or a single string, rather than spend a round trip on the error.
+        let paths: Vec<&str> = ["paths", "path", "files", "file_path"]
+            .iter()
+            .find_map(|k| args.get(*k))
+            .map(|v| match v {
+                Value::String(s) => vec![s.as_str()],
+                Value::Array(a) => a.iter().filter_map(Value::as_str).collect(),
+                _ => Vec::new(),
+            })
+            .unwrap_or_default();
         if paths.is_empty() {
             return Err(format!("{tool} needs paths: the files to read here instead of in your context"));
         }
@@ -247,6 +257,8 @@ mod tests {
         assert!(ledger::recent(&dir.path().join("home"), 1)[0].avoided_est > 0, "the answer keeps its own estimate");
         assert_eq!(totals["avoided_est"], 0, "the totals count denies only");
 
+        let singular = call(&s, "bulk_read", json!({"question": "what is RETRY_LIMIT?", "path": "cfg.rs"}));
+        assert_eq!(singular["isError"], false, "a lone `path` string is taken too: {singular}");
         assert_eq!(call(&s, "bulk_read", json!({"paths": [".env"]}))["isError"], true);
         assert_eq!(call(&s, "bulk_read", json!({"paths": ["/etc/hosts"]}))["isError"], true);
         assert!(call(&s, "outline", json!({"path": "cfg.rs"}))["content"][0]["text"].as_str().unwrap().contains("pub fn a"));

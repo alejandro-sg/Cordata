@@ -286,7 +286,7 @@ fn deny_reason(policy: Policy, path: &str, size: Measurement, outline: Option<St
     };
     let mut reason = format!(
         "{path} is {what}. Read only the part you need with offset and limit (that is always allowed), or ask the \
-         cordata_shunt MCP tool bulk_read a question about it."
+         cordata_shunt MCP tool bulk_read a question about it: {{\"question\": \"…\", \"paths\": [{path:?}]}}."
     );
     if let Some(outline) = outline.filter(|o| !o.trim().is_empty()) {
         reason.push_str("\nOutline (line number, definition):\n");
