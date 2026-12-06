@@ -121,6 +121,17 @@ pub fn relay_context(packet: &handoff::HandoffPacket, extract: &Extract) -> Valu
     if let Some(reply) = &extract.last_reply {
         obj.insert("last_reply".into(), json!(reply));
     }
+    // Bookkeeping the next CLI cannot use, and empty fields: tokens for nothing.
+    for key in ["plan_id", "step_id", "step_index"] {
+        obj.remove(key);
+    }
+    obj.retain(|_, v| match v {
+        Value::Null => false,
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        _ => true,
+    });
     if obj.get("diff_patch").and_then(Value::as_str).is_some_and(|p| p.chars().count() > BRIEF_PATCH) {
         let cut: String = obj["diff_patch"].as_str().unwrap_or("").chars().take(BRIEF_PATCH).collect();
         obj.insert("diff_patch".into(), json!(cut + "\n… (cut: run `git diff` against checkpoint_hash for the rest)\n"));
@@ -284,5 +295,9 @@ mod tests {
         let context = relay_context(&packet, &Extract::default());
         let cut = context["diff_patch"].as_str().unwrap();
         assert!(cut.chars().count() < BRIEF_PATCH + 200 && cut.contains("git diff"));
+        for gone in ["plan_id", "step_index", "failed_attempts", "verifier_results", "user_requests", "diff_stat"] {
+            assert!(context.get(gone).is_none(), "{gone} is empty or bookkeeping");
+        }
+        assert_eq!(context["reason"], "quota_soft_limit_reached");
     }
 }
