@@ -221,6 +221,8 @@ pub struct CodingPipeline<'a> {
     step_check_command: Option<Option<String>>,
     screened: audit::Screen,
     bus: Option<Arc<dyn PeerBus>>,
+    /// What the plan's command checks said before any step ran; `None` until then.
+    baseline: Option<crate::baseline::Baseline>,
 }
 
 impl<'a> CodingPipeline<'a> {
@@ -236,6 +238,7 @@ impl<'a> CodingPipeline<'a> {
             step_check_command: None,
             screened: audit::Screen::default(),
             bus: None,
+            baseline: None,
         }
     }
 
@@ -599,6 +602,9 @@ impl<'a> CodingPipeline<'a> {
         let guard = audit::ScreenedGuard { base: self.audit_env.guard, screen: &screen };
         let screened_env = AuditEnv { checkpoints: self.audit_env.checkpoints, guard: &guard, environ: self.audit_env.environ.clone() };
         let mut report = audit::tier1_with_linter(&plan, &kernel.project, start.as_deref(), &screened_env, self.linter).await;
+        if let Some(baseline) = self.baseline.as_ref().filter(|b| !b.failing.is_empty()) {
+            crate::baseline::excuse(&mut report, &plan, baseline, &kernel.project, &screened_env).await;
+        }
         report.screen_notes = screen.notes.clone();
         report.screened_out = audit::audit_commands(&plan)
             .into_iter()
@@ -784,7 +790,26 @@ impl<'a> CodingPipeline<'a> {
         }
     }
 
+    /// Runs the plan's command checks once on the untouched project, through the same screen the audit uses, so a
+    /// test that already fails is not taken for the workers' drift. Skipped once any step has run.
+    async fn take_baseline(&mut self, kernel: &mut Kernel<'_>) {
+        let Some(plan) = kernel.plan.clone() else { return };
+        if self.baseline.is_some() || plan.steps.iter().any(|s| s.status != "pending") || audit::audit_commands(&plan).is_empty() {
+            return;
+        }
+        let screen = self.screen_commands(kernel, &plan).await;
+        let guard = audit::ScreenedGuard { base: self.audit_env.guard, screen: &screen };
+        let env = AuditEnv { checkpoints: self.audit_env.checkpoints, guard: &guard, environ: self.audit_env.environ.clone() };
+        let baseline = crate::baseline::run(&plan, &kernel.project, &env).await;
+        for (command, names) in &baseline.failing {
+            let names = names.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+            kernel.record.warnings.push(format!("before the work, `{command}` already fails: {names}"));
+        }
+        self.baseline = Some(baseline);
+    }
+
     async fn execute_state(&mut self, kernel: &mut Kernel<'_>, feedback: &mut Vec<String>) {
+        self.take_baseline(kernel).await;
         let result = self.execute_phase(kernel, "", None).await;
         let cancel_now = kernel.controls.as_ref().and_then(|c| c.pending());
         if result.status == "completed" && !result.harvested.is_empty() {

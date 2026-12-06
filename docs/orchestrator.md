@@ -150,8 +150,10 @@ Other `orchestrator.*` settings are in [`settings.md`](settings.md).
 5. **Audit.** First a reviewer model (not the planner, when another worker has quota) screens every command the audit is
    about to run and scores its risk; a command at 0.8 or above is refused. Its score is combined with a pattern guard's
    by taking the higher, so the model can refuse more but never less. Commands are screened once per run. Tier 1 is
-   deterministic: scope, criteria, verifier commands run with no network and no project writes. Tier 2 has the planner
-   compare the result with its plan.
+   deterministic: scope, criteria, verifier commands run with no network and no project writes. Before the first step
+   the same screened commands run once on the untouched project (a plain `cargo test` with `--no-fail-fast`); a check
+   that fails after the work only on tests that already failed before is passed with a warning instead of sent back as
+   drift. Tier 2 has the planner compare the result with its plan.
 6. **Conformance.** The planner judges the final diff against its own brief: `accept`, `gaps` or `replan`.
 
 After each step the sandboxed output is checked (syntax of changed Python, JSON, TOML and YAML files, and imports between
