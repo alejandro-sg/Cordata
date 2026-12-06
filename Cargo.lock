@@ -1779,6 +1779,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "cordata-relay"
+version = "0.5.0"
+dependencies = [
+ "cordata-doctor",
+ "cordata-orchestrator",
+ "cordata-quota",
+ "cordata-shunt",
+ "harness-checkpoints",
+ "harness-notify",
+ "harness-security",
+ "harness-ui-model",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "worker-cli",
+]
+
+[[package]]
 name = "cordata-run"
 version = "0.5.0"
 dependencies = [
@@ -1787,6 +1806,7 @@ dependencies = [
  "cordata-evolve",
  "cordata-orchestrator",
  "cordata-quota",
+ "cordata-relay",
  "cordata-shunt",
  "futures",
  "harness",
@@ -1810,7 +1830,6 @@ dependencies = [
  "store-sqlite",
  "tempfile",
  "tokio",
- "worker-cli",
  "worker-native",
 ]
 

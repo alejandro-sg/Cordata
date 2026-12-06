@@ -39,6 +39,7 @@ process.
 | `crates/harness-orchestra`, `crates/pipeline-coding` | L2: the orchestrator kernel (plan DAG, executor, tape, handoff, recovery); L3: the coding phases (research, audit, conformance) (harness RFC M6a–c) |
 | `crates/worker-cli`, `crates/worker-native`, `crates/isolation-cow` | the `claude` and `agy` workers and the vault gate; the Ollama Cloud worker; the APFS clonefile waves (M6d) |
 | `crates/cordata-orchestrator` | plan → dispatch → execute → harden → audit, the dispatcher and bandit, knowledge, the synthesizer, and compatibility re-exports of `harness-orchestra`, `pipeline-coding` and `worker-cli` |
+| `apps/cordata-relay` | the subscription relay (S13): Claude status-line meter and notices, `relay install`, the brief and hand-off to agy/grok (`relay.targets`); also the bounded child-process runner `proc` that `cordata-run` re-exports |
 | `apps/cordata-run` | the `cordata run` / `status` / `show` / `resume` / `attach` / `export` / `evolve` command |
 | `apps/cordata-evolve` | the frozen self-improvement cycle and taste evaluator behind `cordata evolve` (M6c) |
 | `crates/peer-bus` | the per-run message bus workers use to talk to each other; its binary is `cordata-bus` (`cordata-bus mcp` is the shim a worker's CLI starts; M6d) |

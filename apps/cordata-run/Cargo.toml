@@ -19,6 +19,8 @@ path = "src/main.rs"
 aws = ["remote-ec2/aws"]
 
 [dependencies]
+# The relay (statusline, install, handoff) and the bounded child-process runner, re-exported as `relay` and `proc`.
+cordata-relay = { path = "../cordata-relay" }
 harness-notify = { path = "../../crates/harness-notify" }
 harness-ui-model = { path = "../../crates/harness-ui-model" }
 harness-security = { path = "../../crates/harness-security" }
@@ -45,8 +47,6 @@ harness-protocol = { path = "../../crates/harness-protocol" }
 harness-store = { path = "../../crates/harness-store" }
 store-sqlite = { path = "../../crates/store-sqlite" }
 worker-native = { path = "../../crates/worker-native" }
-# The relay renders its brief with the workers' untrusted-data fence.
-worker-cli = { path = "../../crates/worker-cli" }
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -9,6 +9,8 @@
 //!
 //! State lives in `<cordata home>/relay/`: `sessions/<id>.json`, `notified.json`, `chain.json`.
 
+pub mod proc;
+
 pub mod handoff;
 pub mod install;
 pub mod statusline;

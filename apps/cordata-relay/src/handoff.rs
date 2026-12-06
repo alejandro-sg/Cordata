@@ -337,7 +337,7 @@ mod tests {
         Session { session_id: "s1".into(), cwd: "/r".into(), base_head: Some("0123456789abcdef".into()), model: "claude-opus-5-5".into(), ..Default::default() }
     }
 
-    fn name_of<'a>(t: Option<&'a Target>) -> Option<&'a str> {
+    fn name_of(t: Option<&Target>) -> Option<&str> {
         t.map(|t| t.name.as_str())
     }
 
