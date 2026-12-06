@@ -101,6 +101,16 @@ pub const BUS_READ_TOOLS: [&str; 3] = [
     "mcp__cordata_bus__peers",
 ];
 
+/// `schema` without a top-level `$schema`. The CLI's validator knows no 2020-12 meta-schema and exits 1 on that key
+/// ("no schema with key or ref"), which silently cost every Claude research call.
+fn without_dialect(schema: &Value) -> Value {
+    let mut schema = schema.clone();
+    if let Some(obj) = schema.as_object_mut() {
+        obj.remove("$schema");
+    }
+    schema
+}
+
 /// The shunt's tools (`cordata_shunt`), allowed only when the worker was given the shunt (shunt plan S8).
 pub const SHUNT_TOOLS: [&str; 6] = [
     "mcp__cordata_shunt__outline",
@@ -810,7 +820,7 @@ impl Dialect for ClaudeDialect {
         if let Some(schema) = &task.json_schema {
             argv.extend([
                 "--json-schema".into(),
-                super::prompting::py_json_compact(schema),
+                super::prompting::py_json_compact(&without_dialect(schema)),
             ]);
         }
         if let Some(session) = resume {
@@ -935,6 +945,15 @@ mod tests {
             parse_claude_version("2.1.334 (Claude Code)"),
             Some((2, 1, 334))
         );
+    }
+
+    #[test]
+    fn a_schema_dialect_never_reaches_the_cli() {
+        let mut task = TaskPacket::new("t", harness_orchestra::Role::Plan, "plan", "/tmp");
+        task.json_schema = Some(json!({"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object"}));
+        let argv = ClaudeDialect.build_argv("claude", &task, None, None);
+        let schema = argv.windows(2).find(|w| w[0] == "--json-schema").map(|w| w[1].clone()).unwrap();
+        assert!(!schema.contains("$schema") && schema.contains("object"), "{schema}");
     }
 
     #[test]

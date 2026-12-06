@@ -32,7 +32,7 @@ pub const RESEARCH_BRIEF: &str = "You are a research worker exploring the reposi
 /// The schema a research worker answers against.
 pub fn research_schema() -> Value {
     json!({
-        "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "ResearchBrief", "type": "object", "required": ["findings"],
+        "title": "ResearchBrief", "type": "object", "required": ["findings"],
         "properties": {
             "findings": {"type": "array", "items": {"type": "object", "required": ["id", "claim", "evidence"], "properties": {
                 "id": {"type": "string"}, "claim": {"type": "string"},
