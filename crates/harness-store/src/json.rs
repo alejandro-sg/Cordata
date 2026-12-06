@@ -35,14 +35,11 @@ fn private_dir(dir: &Path) -> Result<()> {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(io)
 }
 
+/// The shared atomic write, with the store's owner-only folder first and its io error mapped onto [`StoreError`].
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
     let dir = path.parent().ok_or_else(|| StoreError::Invalid(path.display().to_string()))?;
     private_dir(dir)?;
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(io)?;
-    file.write_all(bytes).and_then(|()| file.sync_all()).map_err(io)?;
-    std::fs::rename(&tmp, path).map_err(io)
+    crate::fsio::write_atomic(path, bytes).map_err(io)
 }
 
 fn read_json(path: &Path, what: &str) -> Result<Value> {

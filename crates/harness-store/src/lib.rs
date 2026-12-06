@@ -8,6 +8,7 @@
 //! * [`UsageMeter`]    what each quota pool has spent.
 //! * [`ReceiptStore`]  approval receipts: durable and single-use (H-06); a replay is [`StoreError::Conflict`].
 
+pub mod fsio;
 pub mod json;
 
 use serde::{Deserialize, Serialize};

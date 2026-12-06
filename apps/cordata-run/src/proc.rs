@@ -4,7 +4,8 @@
 //! * The child gets its own process group; on timeout the whole group is killed, so a grandchild cannot outlive it.
 //! * Stdin is written from its own thread, so a child that never reads cannot block us before the clock starts.
 //! * Stdout is read on a thread and handed over a channel with the time left: a grandchild that inherited the pipe
-//!   and keeps it open cannot hold us after the child exits. At most `max_bytes` are kept.
+//!   and keeps it open cannot hold us after the child exits. At most `max_bytes` are kept. Stderr goes the same way
+//!   (at most 4 KiB) so a non-zero exit can say what the child complained about.
 
 use std::io::{Read as _, Write as _};
 use std::os::unix::process::CommandExt as _;
@@ -32,13 +33,14 @@ fn kill_group(pid: u32) {
     }
 }
 
-/// Run `command` with `stdin`, stdout kept up to `max_bytes`, stderr dropped. `Ok(stdout)` on exit 0 within
-/// `timeout`; otherwise an error saying why.
+/// Run `command` with `stdin`, stdout kept up to `max_bytes` and stderr up to 4 KiB. `Ok(stdout)` on exit 0 within
+/// `timeout`; on a non-zero exit the error is `exit N: <stderr>` (just `exit N` when the child said nothing), and any
+/// other failure is an error saying why.
 pub fn run(command: &mut Command, stdin: Option<Vec<u8>>, timeout: Duration, max_bytes: u64) -> Result<String, String> {
     let mut child = command
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .process_group(0)
         .spawn()
         .map_err(|e| format!("could not start: {e}"))?;
@@ -48,12 +50,21 @@ pub fn run(command: &mut Command, stdin: Option<Vec<u8>>, timeout: Duration, max
             let _ = pipe.write_all(&bytes);
         });
     }
+    // Both pipes drain on their own thread, each into its own channel, so the child cannot stall against a full
+    // stderr buffer and a grandchild holding either pipe cannot hold us once the child is gone.
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = stdout.take(max_bytes).read_to_end(&mut bytes);
         let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+    });
+    let stderr = child.stderr.take().ok_or("no stderr")?;
+    let (etx, erx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr.take(4 << 10).read_to_end(&mut bytes);
+        let _ = etx.send(String::from_utf8_lossy(&bytes).into_owned());
     });
     let started = Instant::now();
     let status = loop {
@@ -77,7 +88,22 @@ pub fn run(command: &mut Command, stdin: Option<Vec<u8>>, timeout: Duration, max
             return Err("its output stayed open past the deadline".into());
         }
     };
-    if status.success() { Ok(text) } else { Err(format!("exit {}", status.code().unwrap_or(-1))) }
+    if status.success() {
+        return Ok(text);
+    }
+    // The child failed; its stderr is what it died of. Wait only for the time left, as for stdout.
+    let left = timeout.saturating_sub(started.elapsed()).max(Duration::from_millis(50));
+    let detail = match erx.recv_timeout(left) {
+        Ok(detail) => detail.trim().to_owned(),
+        Err(_) => String::new(),
+    };
+    let code = status.code().unwrap_or(-1);
+    Err(if detail.is_empty() { format!("exit {code}") } else { format!("exit {code}: {detail}") })
+}
+
+/// `git -C cwd args…` with stdin null, stdout kept up to 4 MiB, through [`run`].
+pub fn git(cwd: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    run(Command::new("git").arg("-C").arg(cwd).args(args), None, timeout, 4 << 20)
 }
 
 #[cfg(test)]
@@ -96,8 +122,30 @@ mod tests {
     fn output_and_exit_status() {
         assert_eq!(run(&mut sh("printf hi"), None, T, 1024).unwrap(), "hi");
         assert_eq!(run(&mut sh("exit 3"), None, T, 1024).unwrap_err(), "exit 3");
+        assert_eq!(run(&mut sh("printf no-such-path >&2; exit 1"), None, T, 1024).unwrap_err(), "exit 1: no-such-path");
         assert_eq!(run(&mut sh("cat | wc -c | tr -d ' '"), Some(b"abcd".to_vec()), T, 1024).unwrap().trim(), "4");
         assert_eq!(run(&mut sh("printf 0123456789"), None, T, 4).unwrap(), "0123");
+    }
+
+    #[test]
+    fn stderr_is_capped_but_a_failing_child_still_reports() {
+        let err = run(&mut sh("yes x >&2; exit 2"), None, T, 1024).unwrap_err();
+        assert!(err.starts_with("exit 2: x"));
+        assert!(err.len() < (4 << 10) + 20, "{err}");
+        // Lots of stderr is no deadlock either: the pipe drains on its thread.
+        assert_eq!(run(&mut sh("yes y >&2 | head -c 1048576 >&2"), None, T, 1024).unwrap(), "");
+    }
+
+    #[test]
+    fn git_answers_and_reports_stderr() {
+        let dir = tempfile::tempdir().unwrap();
+        // A sandbox that forbids writing the hook skeleton cannot init; the git plumbing is still checked below.
+        if git(dir.path(), &["init", "-q"], T).is_ok() {
+            assert_eq!(git(dir.path(), &["status", "--porcelain"], T).unwrap(), "");
+        }
+        let err = git(dir.path(), &["nope"], T).unwrap_err();
+        assert!(err.starts_with("exit 1: git: 'nope'"), "{err}");
+        assert!(git(Path::new("/definitely/not/a/repo"), &["status"], Duration::from_secs(1)).is_err());
     }
 
     #[test]

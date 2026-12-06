@@ -17,6 +17,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+/// A sandbox that forbids writing the repo skeleton (`git init` cannot make `.git/`) cannot run these.
+fn can_init_git_repo() -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    Command::new("git").arg("-C").arg(dir.path()).args(["init", "-q", "-b", "main"]).output().is_ok_and(|out| out.status.success())
+}
+
 fn script(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -25,6 +31,9 @@ fn script(path: &Path, body: &str) {
 
 #[test]
 fn a_run_goes_over_as_a_bundle_and_its_result_comes_back_as_a_branch() {
+    if !can_init_git_repo() {
+        return eprintln!("skipped: this sandbox cannot init a git repo");
+    }
     let dir = tempfile::tempdir().unwrap();
     let laptop = dir.path().join("laptop");
     std::fs::create_dir_all(&laptop).unwrap();
@@ -100,6 +109,9 @@ fn the_header_and_the_size_are_checked() {
 
 #[test]
 fn a_run_whose_unit_will_not_start_leaves_nothing_open() {
+    if !can_init_git_repo() {
+        return eprintln!("skipped: this sandbox cannot init a git repo");
+    }
     let dir = tempfile::tempdir().unwrap();
     let laptop = dir.path().join("laptop");
     std::fs::create_dir_all(&laptop).unwrap();

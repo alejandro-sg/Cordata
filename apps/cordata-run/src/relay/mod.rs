@@ -15,7 +15,6 @@ pub mod statusline;
 pub mod transcript;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -127,12 +126,9 @@ pub fn read_tail(path: &Path, max: u64) -> std::io::Result<String> {
     Ok(if start > 0 { text.split_once('\n').map_or(String::new(), |(_, rest)| rest.to_owned()) } else { text })
 }
 
-/// The most of a `git` answer the relay keeps: a patch past this is cut anyway (`handoff::MAX_PATCH_CHARS`).
-pub const GIT_MAX_BYTES: u64 = 4 << 20;
-
 /// `git -C cwd args…` stdout within `timeout`, or `None` when git fails or is slow.
 pub fn git(cwd: &Path, args: &[&str], timeout: Duration) -> Option<String> {
-    crate::proc::run(Command::new("git").arg("-C").arg(cwd).args(args), None, timeout, GIT_MAX_BYTES).ok()
+    crate::proc::git(cwd, args, timeout).ok()
 }
 
 #[cfg(test)]

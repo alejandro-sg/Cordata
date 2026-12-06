@@ -14,6 +14,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -49,11 +50,8 @@ fn tree_git(remote: &RemoteRun, args: &[&str]) -> Result<String, String> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).stdin(Stdio::null()).output().map_err(|e| format!("git: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("git {}: {}", args.first().unwrap_or(&""), String::from_utf8_lossy(&out.stderr).trim()));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    // Ten minutes: a clone-sized fetch of the mirror into a worktree must fit, anything longer is a hang.
+    crate::proc::git(dir, args, Duration::from_secs(60 * 10)).map(|out| out.trim().to_owned()).map_err(|e| format!("git {}: {}", args.first().unwrap_or(&""), e))
 }
 
 /// Where the box checks a remote run out.
