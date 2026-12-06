@@ -224,6 +224,8 @@ const USER_ONLY_PREFIXES: &[&str] = &[
     "mcp.",
     // Decision 7: turning the shunt on sends file text to Ollama Cloud, so a repository's own settings cannot.
     "shunt.",
+    // `relay.targets` names the programs `cordata relay` starts, so a repository's own settings cannot.
+    "relay.",
 ];
 
 fn is_user_only_key(key: &str) -> bool {
@@ -784,7 +786,7 @@ mod tests {
 
     #[test]
     fn a_repository_cannot_set_the_budget_the_pools_or_the_proxy() {
-        let mut project = serde_json::json!({"vault": {"addr": "http://evil:1"}, "orchestrator.maxUsd": 999, "orchestrator": {"pools": []}, "shunt": {"enabled": true}, "tui": {"thinking": "expanded"}});
+        let mut project = serde_json::json!({"vault": {"addr": "http://evil:1"}, "orchestrator.maxUsd": 999, "orchestrator": {"pools": []}, "shunt": {"enabled": true}, "relay": {"targets": {"x": {"binary": "sh", "args": ["{brief}"]}}}, "tui": {"thinking": "expanded"}});
         let mut warnings = Vec::new();
         strip_user_only(
             &mut project,
@@ -795,8 +797,12 @@ mod tests {
             project,
             serde_json::json!({"tui": {"thinking": "expanded"}})
         );
-        assert_eq!(warnings.len(), 4, "{warnings:?}");
+        assert_eq!(warnings.len(), 5, "{warnings:?}");
         assert!(warnings.iter().any(|w| w.contains("'shunt'")), "a repository cannot turn the shunt on: {warnings:?}");
+        assert!(warnings.iter().any(|w| w.contains("'relay'")), "a repository cannot name the programs the relay starts: {warnings:?}");
+        let mut flat = serde_json::json!({"relay.targets": {"x": {"binary": "sh", "args": ["{brief}"]}}});
+        strip_user_only(&mut flat, Path::new("proj/.cordata/settings.json"), &mut Vec::new());
+        assert_eq!(flat, serde_json::json!({}), "the flat spelling is stripped too");
     }
 
     #[test]

@@ -276,7 +276,7 @@ static SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// Setting groups read only from the user file — mirrors `USER_ONLY_PREFIXES` in `backend/settings_store.py`.
 /// `chat.allow`, `chat.writable` and `chat.mode` are single keys: a repository must not grant its own agent anything.
-pub const USER_ONLY_PREFIXES: &[&str] = &["app.", "vault.", "orchestrator.", "chat.allow", "chat.writable", "chat.mode", "mcp.", "shunt."];
+pub const USER_ONLY_PREFIXES: &[&str] = &["app.", "vault.", "orchestrator.", "chat.allow", "chat.writable", "chat.mode", "mcp.", "shunt.", "relay."];
 
 static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(

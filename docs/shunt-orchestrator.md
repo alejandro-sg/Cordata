@@ -152,6 +152,7 @@ Orchestrated runs already hand a step to another pool (`handoff.rs`). The relay 
 - Forecast: a least-squares line through the current window's samples (same `resets_at`, newest hour, at least two minutes apart). No slope, no forecast. A limit after the reset is "resets first".
 - Notify: once per window and reset at 80 % and at 95 % (decision 13), through `harness-notify`.
 - `cordata relay [--to agy-claude|agy-gemini|grok] [--print] [--note TEXT]` builds a `HandoffPacket` (`reason: quota_soft_limit_reached`, `from_worker: claude_code`) from the session file, `git diff` against the recorded HEAD, and the transcript extract (decision 11), renders it inside the existing untrusted fence, and replaces itself with `agy -i <brief> --model <slug>` or `grok <brief>` in the same terminal. Target order: `antigravity_claude` (same model family), `antigravity`, `grok_build`, skipping a pool at its hard line or limited. The Grok target passes no effort, Fast, or context flag (decision 5).
+- Targets are data: the three above are built in, and `relay.targets` in `~/.cordata/settings.json` (user file only, like `shunt.*`) adds or overrides one as `name: {binary, args, pool?}`; `args` must hold `{brief}`, which becomes one argv element (no shell), and `binary` is a PATH name or an absolute executable. `--to NAME` accepts any of them. Example in `docs/settings.md`.
 
 ## Milestones
 

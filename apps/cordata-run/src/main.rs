@@ -204,7 +204,7 @@ enum Command {
     Relay {
         #[command(subcommand)]
         command: Option<RelayCommand>,
-        /// agy-claude, agy-gemini or grok (default: the first open pool with an installed CLI)
+        /// agy-claude, agy-gemini, grok or a `relay.targets` name (default: the first open pool with an installed CLI)
         #[arg(long)]
         to: Option<String>,
         /// a line for the next CLI, after Cordata's instructions
@@ -520,14 +520,6 @@ async fn main() -> ExitCode {
                     cordata_run::relay::install::main(&home, cordata_run::relay::install::Options { chain, yes, print, remove })
                 }
                 None => {
-                    let to = match to.as_deref().map(|t| (t, cordata_run::relay::handoff::Target::parse(t))) {
-                        Some((t, None)) => {
-                            eprintln!("cordata relay: --to {t}: use agy-claude, agy-gemini or grok");
-                            return ExitCode::from(2);
-                        }
-                        Some((_, target)) => target,
-                        None => None,
-                    };
                     let cwd = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
                     cordata_run::relay::handoff::main(&home, cordata_run::relay::handoff::Options { cwd, session, to, note, print })
                 }

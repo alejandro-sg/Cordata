@@ -15,7 +15,7 @@ Three JSON files; a later one wins on a conflict. Objects merge key by key.
 Plain JSON, no comments. A file that is not valid JSON is ignored and reported (`cordata doctor` says which); it is never
 overwritten. A key can be nested (`{"vault": {"enabled": true}}`) or flat (`{"vault.enabled": true}`).
 
-**Only the user file may set `orchestrator.*` and `vault.*`** (and `app.*`). A repository's own files cannot raise the
+**Only the user file may set `orchestrator.*`, `vault.*`, `shunt.*` and `relay.*`** (and `app.*`). A repository's own files cannot raise the
 spend cap, change the pools or point worker traffic at another proxy; those keys are ignored there and reported.
 
 ## Chat agent
@@ -99,6 +99,7 @@ Each is capped at 20,000 characters. `/memory` lists what was found and `/init` 
 | `orchestrator.keepForReview` | bool | true | when retries and the replan are spent but the change is in scope, builds, and at least two checks in three pass, the run ends in `to_review` with the work left in the project and the failing checks named, instead of restoring the project |
 | `orchestrator.reviewPlan` | bool | false | pause after the first plan so you read its expected behavior before any worker builds (`--review-plan` for one run); `cordata resume <run_id>` then builds it |
 | `orchestrator.screen` | bool | true | a reviewer model screens the audit's commands before any runs (`--no-screen` for one run); the pattern guard runs either way |
+| `relay.targets` | object: name -> `{binary, args, pool?}` | the built-in `agy-claude`, `agy-gemini`, `grok` | adds or overrides where `cordata relay` can carry a session. `binary` is a name on PATH or an absolute path to an executable; `args` is the argv after it and must contain `{brief}` (the brief text, passed as one argv element, never through a shell); `{model}` is the Claude session's model; `pool` is the quota pool checked before the target is picked (omit for none). A new name goes after the built-ins in pick order; a built-in name replaces it. Example: `{"relay": {"targets": {"codex": {"binary": "codex", "args": ["exec", "{brief}"]}}}}`, then `cordata relay --to codex`. User file only; a bad entry stops the relay with the reason |
 | `orchestrator.dispatch`, `.lambda`, `.mu` | | | the learned dispatch policy and its cost and risk weights |
 
 A family whose CLI is not installed (or, for `ollama`, whose key is missing) is left out. `CORDATA_CLAUDE_BIN` and `CORDATA_AGY_BIN` name a binary explicitly.
