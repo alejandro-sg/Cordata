@@ -45,6 +45,10 @@ Overage (Claude usage credits, Antigravity AI credits, xAI additional-usage cred
 | 8 | Answer-accuracy threshold that turns the shunt on by default | **Decided 2026-12-06.** No number this version. The shunt stays off. The earlier "within 5 points" bar has no source. |
 | 9 | Enable the Ollama-backed `claude` pool (`ANTHROPIC_BASE_URL`) | **Decided 2026-12-06.** Off. |
 | 10 | `XAI_API_KEY` in the Keychain as a keyed Grok HTTP backend, separate from the `grok` CLI worker | **Decided 2026-12-06.** No. The Grok strip stays unreported. |
+| 11 | Relay context from an interactive `claude` session | **Decided 2026-12-06.** Cordata reads only the `transcript_path` Claude passes to the status line, and only when that file is under `~/.claude/projects/` and named for the session. Extraction is deterministic (no model): your prompts, the latest todo list or plan, failed commands, the last reply. Never `api-request`, `account`, or any auth line. |
+| 12 | Relay surface | **Decided 2026-12-06.** `cordata relay` (CLI) plus the floor. The app dock calls the same CLI later. |
+| 13 | Relay trigger | **Decided 2026-12-06.** Notify only: 80 % says the relay is ready, 95 % says it again. The person runs it. Claude is never stopped by Cordata. |
+| 14 | Claude status line | **Decided 2026-12-06.** `cordata relay install` may set `statusLine` in `~/.claude/settings.json` after showing the change, and chains the command that was there (or `--chain CMD`), so another plugin's badge stays. |
 
 ## Catalog
 
@@ -140,6 +144,15 @@ Re-read these before changing a worker adapter, and update the table.
 
 Do not add a second queue. Do not switch `cordata` with no arguments off the chat session. Do not move the chat onto the alternate screen. The README keeps output in the terminal scrollback. `acp-tui` imports `app`, `commands`, `extras`, `menu`, `settings`, `shell`, and also `runs`, `view`, `key`, and `overlay`. The floor adds one overlay kind. Do not delete `cordata-view`. Do not delete the GPUI app, `cordata-evolve`, `cordata-floorplan`, `remote-ec2`, `remote-ssh`, or `sandbox-linux` in this plan. Deleting `cordata-evolve` would reverse harness milestone M6c. `ARCHITECTURE.md` says `cordata remote init` is not built. `docs/orchestrator.md` and `apps/cordata-run/src/remote.rs` describe it as built. The architecture page is the stale one. That is not a reason to delete the remote lane.
 
+## Relay
+
+Orchestrated runs already hand a step to another pool (`handoff.rs`). The relay covers the session a person types into: `claude` by hand. Claude Pro has no read-on-demand signal, so the status line is the meter.
+
+- `cordata relay statusline` is Claude's `statusLine` command. Each run reads the stdin document, records `rate_limits.five_hour` / `seven_day` (`used_percentage` 0–100, `resets_at` epoch seconds) as `claude_code` signals, keeps a session file (`<home>/relay/sessions/<id>.json`: cwd, transcript path, HEAD at the first sample, model), runs the chained command with the same stdin, and prints its output plus one segment (`5h 72% ~38m`). It reads no auth and calls no model. `rate_limits` appears only for subscribers and only after the first response; a missing window stays missing.
+- Forecast: a least-squares line through the current window's samples (same `resets_at`, newest hour, at least two minutes apart). No slope, no forecast. A limit after the reset is "resets first".
+- Notify: once per window and reset at 80 % and at 95 % (decision 13), through `harness-notify`.
+- `cordata relay [--to agy-claude|agy-gemini|grok] [--print] [--note TEXT]` builds a `HandoffPacket` (`reason: quota_soft_limit_reached`, `from_worker: claude_code`) from the session file, `git diff` against the recorded HEAD, and the transcript extract (decision 11), renders it inside the existing untrusted fence, and replaces itself with `agy -i <brief> --model <slug>` or `grok <brief>` in the same terminal. Target order: `antigravity_claude` (same model family), `antigravity`, `grok_build`, skipping a pool at its hard line or limited. The Grok target passes no effort, Fast, or context flag (decision 5).
+
 ## Milestones
 
 Live CLI checks skip when the binary is absent. `cargo test` stays offline, with no model and no key. Each milestone also keeps `make verify`, `bash scripts/check-layers.sh`, `bash scripts/check-file-sizes.sh`, and `bash scripts/check-no-ambient-env.sh` green.
@@ -159,6 +172,7 @@ There is no S0 re-point. There is no S9 router rewrite, no S10a queue, no S10b e
 | S7 | Planted-fact questions and `bench/shunt.json`, graded with the scripted provider. Reports measured worker tokens separately from estimated subscription tokens avoided. | After the policy and the scripted answer path exist. Live models are a manual run, never a gate. No numeric default-on threshold. | `cargo run -p harness-bench -- --check bench/shunt.json` exits 0, and `cargo run -p harness-bench -- --check bench/baseline.json` still exits 0. |
 | S8 | `install` writes per-host deny shims after the user approves each confirmed path, and wires the shunt into orchestrated Claude through the existing `--mcp-config` flag. Stays off: decision 8 sets no threshold. | After S6 and S7. Golden JSON is the three documents in the shunt section, not one shared object. Grok's top-level `decision` is included. No `updatedToolOutput` on the deny tier. | `cargo test -p cordata-shunt install_golden` |
 | S10 | The floor overlay in `acp-tui`: attention ranks and pool meters. A pool with no limit draws as unreported (`ollama_local` draws as no cap). | After S1. Does not change the no-args entrypoint or the scrollback. One new overlay kind. No new queue type. | `cargo test -p acp-tui -p cordata-view` |
+| S13 | Relay: `cordata relay statusline`, `install`, the forecast, the notifications, and `cordata relay` (decisions 11–14). The floor shows time to limit per window. | Notify only. Transcript path checked against `~/.claude/projects/<slug>/<session>.jsonl`. Deterministic extract, scrubbed and fenced. No auth file read. No model call in the status line. Under 1,200 lines per file. | `cargo test -p cordata-run relay && cargo test -p cordata-quota` |
 | S12 | Optional `claude_ollama` worker family with the credential triple in that child only. | After S4. Stays off: decision 9 is off. Never the subscription worker's environment. | `cargo test -p worker-cli claude_ollama_env_isolated` |
 
 Order: S1 can start now. S4 can start now for the Claude guards. S0b before S3, before the agy and Grok parsers in S2, and before agy slug validation. The Claude parser in S2 can use the published Python types and the labeled GitHub captures, and must tolerate a missing window. S5 any time. S6 after S5. S7 before S8 turns anything on. S8 after S6. S10 after S1. S12 after S4. The shunt lane (S5, S6, S7, S8) and the worker lane (S1, S2, S3, S4) meet at install. The TUI lane waits on neither to be useful, and it does not block them.

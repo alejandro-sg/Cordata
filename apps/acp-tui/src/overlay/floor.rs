@@ -494,7 +494,7 @@ impl Floor {
             let text = match src {
                 Source::NoCap => "  ∞   local models, no cap".to_owned(),
                 _ if pool_id == "grok_build" => "  ·   weekly pool, size unpublished: no remaining-pool signal".to_owned(),
-                _ if pool_id == "claude_code" => "  ·   windows arrive in a run's stream; none yet".to_owned(),
+                _ if pool_id == "claude_code" => "  ·   windows arrive from a run or `cordata relay install`; none yet".to_owned(),
                 _ => "  ·   no remaining-quota signal yet".to_owned(),
             };
             lines.push(vec![Span::styled(text, dim())]);
@@ -590,7 +590,12 @@ fn bars(pool: &Value) -> Vec<Bar> {
                 "month" => "month",
                 other => other,
             };
-            Some(Bar { name: name.to_owned(), fraction: fraction.clamp(0.0, 1.0), resets_at: w.get("resets_at").and_then(Value::as_f64), note: None })
+            let note = match w.get("forecast").and_then(Value::as_str) {
+                Some(f) if f.starts_with('~') => Some(format!("{f} to limit")),
+                Some("resets first") => Some("resets first".to_owned()),
+                _ => None,
+            };
+            Some(Bar { name: name.to_owned(), fraction: fraction.clamp(0.0, 1.0), resets_at: w.get("resets_at").and_then(Value::as_f64), note })
         })
         .collect();
     if !windows.is_empty() {
@@ -1075,5 +1080,14 @@ mod tests {
         let out = shown(grok_floor(None), &testing::app(), 130);
         assert!(out.contains("x subscription"), "{out}");
         assert!(!out.contains("x premium"), "{out}");
+    }
+
+    #[test]
+    fn a_window_shows_its_time_to_the_limit() {
+        let pool = serde_json::json!({"windows": [
+            {"window": "five_hour", "utilization": 0.8, "resets_at": null, "forecast": "~38m"},
+            {"window": "seven_day", "utilization": 0.3, "resets_at": null, "forecast": "steady"}]});
+        let b = bars(&pool);
+        assert_eq!((b[0].note.as_deref(), b[1].note.as_deref()), (Some("~38m to limit"), None));
     }
 }

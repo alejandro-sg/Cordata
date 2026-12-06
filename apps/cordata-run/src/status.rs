@@ -73,7 +73,17 @@ pub fn status_data(ledger: &Ledger, limit: usize) -> Value {
                     obj.insert("steps_left".into(), json!(n));
                 }
                 // One entry per provider window still in force (five_hour, seven_day, month): the floor's bars.
-                let windows = ledger.provider_windows(spec);
+                let mut windows = ledger.provider_windows(spec);
+                // Time to each window's limit at the current pace (the relay's forecast); unknown is left out.
+                for w in &mut windows {
+                    let name = w.get("window").and_then(Value::as_str).unwrap_or("").to_owned();
+                    let now = ledger.now();
+                    let history = ledger.signal_history(&spec.pool_id, &name, now - cordata_quota::forecast::HORIZON);
+                    let label = cordata_quota::forecast::forecast(&history, now, 1.0).label();
+                    if !label.is_empty() {
+                        w["forecast"] = json!(label);
+                    }
+                }
                 if !windows.is_empty() {
                     obj.insert("windows".into(), json!(windows));
                 }

@@ -45,6 +45,8 @@ harness-protocol = { path = "../../crates/harness-protocol" }
 harness-store = { path = "../../crates/harness-store" }
 store-sqlite = { path = "../../crates/store-sqlite" }
 worker-native = { path = "../../crates/worker-native" }
+# The relay renders its brief with the workers' untrusted-data fence.
+worker-cli = { path = "../../crates/worker-cli" }
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true

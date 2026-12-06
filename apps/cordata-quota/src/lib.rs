@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use store_sqlite::SqliteStore;
 
+pub mod forecast;
 pub mod signals;
 
 pub const FIVE_HOURS: i64 = 5 * 3600;
@@ -481,6 +482,27 @@ impl Ledger {
                 Some(latest.into_values().filter(|v| !v.is_null()).collect())
             })
             .unwrap_or_default()
+    }
+
+    /// Every reading of one provider window since `since`, oldest first: `(ts, utilization, resets_at)`. What the
+    /// relay's forecast fits a line through.
+    pub fn signal_history(&self, pool_id: &str, window: &str, since: f64) -> Vec<(f64, f64, Option<f64>)> {
+        self.store
+            .with_conn(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT ts, utilization, resets_at FROM quota_signals WHERE pool_id = ? AND window = ? AND ts > ? ORDER BY ts, id")
+                    .ok()?;
+                let rows = stmt
+                    .query_map(params![pool_id, window, since], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?, r.get::<_, Option<f64>>(2)?)))
+                    .ok()?;
+                Some(rows.flatten().collect())
+            })
+            .unwrap_or_default()
+    }
+
+    /// The ledger's clock (tests inject one).
+    pub fn now(&self) -> f64 {
+        (self.clock)()
     }
 
     fn provider_reset(&self, pool: &Pool, now: f64) -> Option<f64> {

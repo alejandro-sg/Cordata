@@ -132,6 +132,24 @@ pub fn ollama_balance(doc: &Value) -> Option<Value> {
     (!windows.is_empty()).then(|| json!({"status": "reported", "source": "ollama balance", "windows": windows}))
 }
 
+/// Claude Code's status-line document (relay, decision 14): `rate_limits.five_hour` / `seven_day` carry
+/// `used_percentage` (0–100) and `resets_at` (unix seconds). Stored under those window names, the ones the stream
+/// parser uses. `rate_limits` appears only for subscribers and only after the session's first response, and each
+/// window may be absent: a document without one is `None`, never an empty pool.
+pub fn claude_statusline(doc: &Value) -> Option<Value> {
+    let limits = doc.get("rate_limits")?.as_object()?;
+    let mut windows = Map::new();
+    for name in ["five_hour", "seven_day"] {
+        let Some(window) = limits.get(name) else { continue };
+        let Some(pct) = window.get("used_percentage").and_then(Value::as_f64).filter(|p| p.is_finite()) else {
+            continue;
+        };
+        let resets = window.get("resets_at").and_then(Value::as_f64).filter(|t| *t > 0.0);
+        windows.insert(name.into(), json!({"utilization": (pct / 100.0).clamp(0.0, 1.0), "resets_at": resets}));
+    }
+    (!windows.is_empty()).then(|| json!({"status": "reported", "source": "claude status line", "windows": windows}))
+}
+
 /// `YYYY-MM-DDTHH:MM:SS[.frac]Z` as unix seconds. Offsets other than `Z` are not parsed.
 pub fn iso_utc(text: &str) -> Option<f64> {
     let text = text.strip_suffix('Z')?;
@@ -175,5 +193,18 @@ mod tests {
         let current = json!({"included": {"balance_usd": 45.0, "allowance_usd": 60.0, "period": "month"}});
         assert_eq!(ollama_balance(&current).unwrap()["windows"]["month"]["utilization"], 0.25);
         assert!(ollama_balance(&json!({"error": "unauthorized"})).is_none());
+    }
+
+    #[test]
+    fn the_status_line_names_only_the_windows_it_carries() {
+        let doc = json!({"rate_limits": {"five_hour": {"used_percentage": 72.5, "resets_at": 1_900_000_000},
+                                          "spend_limit": {"used_percentage": 10.0}}});
+        let quota = claude_statusline(&doc).unwrap();
+        assert_eq!(quota["windows"]["five_hour"]["utilization"], 0.725);
+        assert_eq!(quota["windows"]["five_hour"]["resets_at"], 1_900_000_000.0);
+        assert!(quota["windows"].get("seven_day").is_none(), "absent stays absent");
+        assert!(quota["windows"].get("spend_limit").is_none(), "a gateway spend limit is not a Pro window");
+        assert!(claude_statusline(&json!({"model": {"id": "claude-opus-5-5"}})).is_none(), "before the first response");
+        assert!(claude_statusline(&json!({"rate_limits": {}})).is_none());
     }
 }

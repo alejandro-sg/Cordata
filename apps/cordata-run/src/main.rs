@@ -200,6 +200,25 @@ enum Command {
         #[command(subcommand)]
         command: Option<LearnCommand>,
     },
+    /// carry an interactive claude session to agy or grok when its usage nears the limit (`relay install` first)
+    Relay {
+        #[command(subcommand)]
+        command: Option<RelayCommand>,
+        /// agy-claude, agy-gemini or grok (default: the first open pool with an installed CLI)
+        #[arg(long)]
+        to: Option<String>,
+        /// a line for the next CLI, after Cordata's instructions
+        #[arg(long)]
+        note: Option<String>,
+        /// a recorded session id (default: the newest one in --cwd)
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        /// print the brief and the command instead of starting it
+        #[arg(long)]
+        print: bool,
+    },
     /// export a run as OpenTelemetry GenAI spans
     Export {
         #[arg(value_parser = run_id_arg)]
@@ -234,6 +253,24 @@ enum Command {
         cwd: Option<PathBuf>,
         #[arg(long)]
         json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum RelayCommand {
+    /// Claude Code's statusLine command: records the usage windows and notifies at 80 % and 95 %
+    Statusline,
+    /// set statusLine in ~/.claude/settings.json after showing the change; the old command keeps running first
+    Install {
+        /// a command to run first instead of the one already there
+        #[arg(long)]
+        chain: Option<String>,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        print: bool,
+        #[arg(long)]
+        remove: bool,
     },
 }
 
@@ -466,6 +503,27 @@ async fn main() -> ExitCode {
                 detach::attach_json(&run_id).await
             } else {
                 detach::attach(&run_id)
+            }
+        }
+        Command::Relay { command, to, note, session, cwd, print } => {
+            let home = harness_security::env::cordata_home_or_relative();
+            match command {
+                Some(RelayCommand::Statusline) => cordata_run::relay::statusline::main(&home),
+                Some(RelayCommand::Install { chain, yes, print, remove }) => {
+                    cordata_run::relay::install::main(&home, cordata_run::relay::install::Options { chain, yes, print, remove })
+                }
+                None => {
+                    let to = match to.as_deref().map(|t| (t, cordata_run::relay::handoff::Target::parse(t))) {
+                        Some((t, None)) => {
+                            eprintln!("cordata relay: --to {t}: use agy-claude, agy-gemini or grok");
+                            return ExitCode::from(2);
+                        }
+                        Some((_, target)) => target,
+                        None => None,
+                    };
+                    let cwd = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+                    cordata_run::relay::handoff::main(&home, cordata_run::relay::handoff::Options { cwd, session, to, note, print })
+                }
             }
         }
         Command::Learn { command } => cordata_run::learn::learn_cmd(match &command {
