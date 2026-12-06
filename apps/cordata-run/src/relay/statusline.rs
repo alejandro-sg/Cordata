@@ -50,7 +50,7 @@ pub fn segment(windows: &[Window], color: bool) -> String {
         .iter()
         .map(|w| {
             let pct = (w.utilization * 100.0).round();
-            let label = w.forecast.label();
+            let label = w.forecast.shown(w.utilization);
             let text = if label.is_empty() || label == "steady" { format!("{} {pct}%", short(&w.name)) } else { format!("{} {pct}% {label}", short(&w.name)) };
             let code = if w.utilization >= LEVELS[1] { "31" } else if w.utilization >= LEVELS[0] { "33" } else { "" };
             if color && !code.is_empty() { format!("\x1b[{code}m{text}\x1b[0m") } else { text }

@@ -79,7 +79,8 @@ pub fn status_data(ledger: &Ledger, limit: usize) -> Value {
                     let name = w.get("window").and_then(Value::as_str).unwrap_or("").to_owned();
                     let now = ledger.now();
                     let history = ledger.signal_history(&spec.pool_id, &name, now - cordata_quota::forecast::HORIZON);
-                    let label = cordata_quota::forecast::forecast(&history, now, 1.0).label();
+                    let used = w.get("utilization").and_then(Value::as_f64).unwrap_or(0.0);
+                    let label = cordata_quota::forecast::forecast(&history, now, 1.0).shown(used);
                     if !label.is_empty() {
                         w["forecast"] = json!(label);
                     }

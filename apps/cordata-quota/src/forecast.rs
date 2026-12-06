@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 /// How far back the line looks.
 pub const HORIZON: f64 = 3600.0;
+/// A limit closer than this is shown whatever the utilization.
+pub const NEAR: f64 = 6.0 * 3600.0;
 /// The shortest stretch of readings a line is fitted through.
 pub const MIN_SPAN: f64 = 120.0;
 
@@ -34,6 +36,13 @@ impl Forecast {
             Forecast::Limit { seconds } => format!("~{}", duration(seconds)),
             Forecast::ResetsFirst { .. } => "resets first".into(),
         }
+    }
+
+    /// [`Forecast::label`] when it is worth a person's attention: the window is at least half used, or the limit is
+    /// under [`NEAR`] away. A pace read off a few low readings is noise, so it stays quiet.
+    pub fn shown(self, utilization: f64) -> String {
+        let near = matches!(self, Forecast::Limit { seconds } if seconds < NEAR);
+        if utilization >= 0.5 || near { self.label() } else { String::new() }
     }
 
     pub fn to_json(self) -> Value {
@@ -152,5 +161,14 @@ mod tests {
         assert_eq!(forecast(&[(0.0, 1.0, R)], 10.0, 1.0), Forecast::Limit { seconds: 0.0 });
         assert_eq!(duration(7500.0), "2h05m");
         assert_eq!(duration(20.0), "<1m");
+    }
+
+    #[test]
+    fn a_far_forecast_at_low_use_stays_quiet() {
+        let far = Forecast::Limit { seconds: 7_000_000.0 };
+        assert_eq!(far.shown(0.01), "");
+        assert_eq!(far.shown(0.6), "~1944h26m");
+        assert_eq!(Forecast::Limit { seconds: 1800.0 }.shown(0.2), "~30m");
+        assert_eq!(Forecast::ResetsFirst { resets_in: 10.0 }.shown(0.04), "");
     }
 }
