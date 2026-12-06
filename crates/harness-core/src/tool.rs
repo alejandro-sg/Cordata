@@ -135,7 +135,14 @@ pub fn format_sandbox_result(result: Result<Exit, SandboxError>, timeout: Durati
 /// The sandbox keeps `.git/config`, `.git/hooks` and `.git/info/attributes` read-only everywhere (THREAT_MODEL,
 /// Boundary 2): a command that trips on it is told why, so the model stops retrying or reaching for `git stash`.
 fn git_denial_hint(output: &str) -> &'static str {
-    let tripped = output.lines().any(|l| l.contains("Operation not permitted") && (l.contains(".git/hooks") || l.contains(".git/config") || l.contains(".git/info")));
+    let denied = |l: &&str| l.contains("Operation not permitted");
+    // A linked worktree keeps its index and refs in the main checkout's `.git/worktrees/<name>`, outside the project.
+    if output.lines().filter(denied).any(|l| l.contains(".git/worktrees/")) {
+        return "\n[sandbox] this checkout is a git worktree whose git folder lies outside the project, so git commands that \
+                write (add, checkout, commit, stash) cannot run here. Read with git (diff, show, log) and edit files directly; \
+                leave staging and commits to the person.";
+    }
+    let tripped = output.lines().filter(denied).any(|l| l.contains(".git/hooks") || l.contains(".git/config") || l.contains(".git/info"));
     if tripped {
         "\n[sandbox] .git config, hooks and attributes are read-only here, by design: commands that create or reconfigure a \
          git repository (git init, git config, tests that build git fixtures) cannot run in this sandbox. Do not work \
@@ -243,5 +250,7 @@ mod hint_tests {
         let hint = super::git_denial_hint("fatal: cannot copy '/x/hooks/pre-commit.sample' to '/t/repo/.git/hooks/pre-commit.sample': Operation not permitted");
         assert!(hint.contains("read-only here, by design"));
         assert_eq!(super::git_denial_hint("rm: /x: Operation not permitted"), "");
+        let worktree = "fatal: Unable to create '/r/.git/worktrees/df3/index.lock': Operation not permitted";
+        assert!(super::git_denial_hint(worktree).contains("git worktree"));
     }
 }
