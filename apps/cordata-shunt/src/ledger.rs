@@ -27,12 +27,24 @@ pub fn path(home: &Path) -> PathBuf {
     home.join("shunt").join("ledger.jsonl")
 }
 
+/// The variable naming another file to append to. The orchestrator sets it for a confined worker, which cannot write
+/// the Cordata home, and moves the lines into the ledger itself after the call.
+pub const SPOOL_ENV: &str = "CORDATA_SHUNT_LEDGER";
+
+/// Where this process records: the spool when one is named, else the ledger under `home`.
+pub fn target(home: Option<&Path>) -> Option<PathBuf> {
+    std::env::var_os(SPOOL_ENV).filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| home.map(path))
+}
+
 pub fn append(home: &Path, entry: &Entry) -> std::io::Result<()> {
-    let p = path(home);
+    append_at(&path(home), entry)
+}
+
+pub fn append_at(p: &Path, entry: &Entry) -> std::io::Result<()> {
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&p)?;
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(p)?;
     writeln!(file, "{}", serde_json::to_string(entry).map_err(std::io::Error::other)?)
 }
 

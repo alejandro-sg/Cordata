@@ -185,14 +185,14 @@ impl<A: Answerer> Server<A> {
         let user = prompt::bulk_prompt(question, &texts);
         let system = prompt::system(&mode.prompt);
         let answer = self.answerer.answer(&self.config.backend.model, &system, &user)?;
-        if let Some(home) = &self.home {
+        if let Some(target) = ledger::target(self.home.as_deref()) {
             let (worker_input, worker_output, measured) = match answer.usage {
                 Some((i, o)) => (i, o, true),
                 None => ((prompt::estimate_tokens(&system) + prompt::estimate_tokens(&user)) as u64, prompt::estimate_tokens(&answer.text) as u64, false),
             };
             let avoided = texts.iter().map(|f| prompt::estimate_tokens(&f.text) as u64).sum();
-            let _ = ledger::append(
-                home,
+            let _ = ledger::append_at(
+                &target,
                 &ledger::Entry { ts: ledger::now(), kind: mode.id.clone(), host: None, worker_input, worker_output, measured, avoided_est: avoided },
             );
         }

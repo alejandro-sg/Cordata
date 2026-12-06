@@ -500,5 +500,6 @@ fn shunt_binary(environ: &HashMap<String, String>) -> Option<claude::ShuntGrant>
     let on_path = || {
         environ.get("PATH")?.split(':').map(|d| std::path::Path::new(d).join("cordata-shunt")).find(|p| p.is_file())
     };
-    beside.or_else(on_path).map(|command| claude::ShuntGrant { command })
+    let ledger = harness_security::env::cordata_home().map(|home| cordata_shunt::ledger::path(&home));
+    beside.or_else(on_path).map(|command| claude::ShuntGrant { command, ledger, spool: None })
 }

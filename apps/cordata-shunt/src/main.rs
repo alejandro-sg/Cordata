@@ -45,9 +45,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let _ = std::io::stdin().take(8 << 20).read_to_string(&mut input);
             let (out, decision) = hook::respond(host, policy, &input, &cwd());
             println!("{out}");
-            if let (Some((shunt_core::Decision::Deny { .. }, avoided)), Some(home)) = (decision, home()) {
+            if let (Some((shunt_core::Decision::Deny { .. }, avoided)), Some(target)) = (decision, ledger::target(home().as_deref())) {
                 let host = value(args, "--host").map(str::to_owned);
-                let _ = ledger::append(&home, &ledger::Entry { ts: ledger::now(), kind: "deny".into(), host, avoided_est: avoided, ..Default::default() });
+                let _ = ledger::append_at(&target, &ledger::Entry { ts: ledger::now(), kind: "deny".into(), host, avoided_est: avoided, ..Default::default() });
             }
             Ok(ExitCode::SUCCESS)
         }

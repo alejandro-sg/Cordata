@@ -112,14 +112,38 @@ pub const SHUNT_TOOLS: [&str; 6] = [
 ];
 
 /// The shunt's MCP server, by absolute path. A task extension: present only when `shunt.enabled` is set.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// A confined worker cannot write `~/.cordata`, so its hook and MCP server write their ledger lines to `spool` (a
+/// per-call file in the temporary folder, named in `CORDATA_SHUNT_LEDGER`); the runner, outside the sandbox, moves
+/// them into `ledger` after the call.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ShuntGrant {
     pub command: std::path::PathBuf,
+    pub ledger: Option<std::path::PathBuf>,
+    pub spool: Option<std::path::PathBuf>,
 }
+
+/// The variable naming the file the shunt's hook and MCP server append their ledger lines to.
+pub const SHUNT_LEDGER_ENV: &str = "CORDATA_SHUNT_LEDGER";
 
 impl ShuntGrant {
     fn server(&self) -> Value {
-        serde_json::json!({"command": self.command.display().to_string(), "args": ["mcp"]})
+        let mut server = serde_json::json!({"command": self.command.display().to_string(), "args": ["mcp"]});
+        if let Some(spool) = &self.spool {
+            server["env"] = serde_json::json!({SHUNT_LEDGER_ENV: spool.display().to_string()});
+        }
+        server
+    }
+
+    /// The deny hook, passed with `--settings`: `--setting-sources user` keeps a project's hooks out, so without it a
+    /// worker had the shunt's tools but nothing ever sent a big read to them. Same entry `cordata-shunt install` writes.
+    fn settings(&self) -> Value {
+        let quote = |s: &std::path::Path| format!("'{}'", s.display().to_string().replace('\'', "'\\''"));
+        let spool = self.spool.as_deref().map(|s| format!("{SHUNT_LEDGER_ENV}={} ", quote(s))).unwrap_or_default();
+        serde_json::json!({"hooks": {"PreToolUse": [{
+            "matcher": "Read|Bash",
+            "hooks": [{"type": "command", "command": format!("{spool}{} hook --host claude", quote(&self.command)), "timeout": 10}],
+        }]}})
     }
 }
 
@@ -756,6 +780,7 @@ impl Dialect for ClaudeDialect {
             .unwrap_or_else(|| serde_json::json!({"mcpServers": {}}));
         if let Some(shunt) = shunt {
             mcp["mcpServers"]["cordata_shunt"] = shunt.server();
+            argv.extend(["--settings".into(), shunt.settings().to_string()]);
         }
         argv.extend(["--mcp-config".into(), mcp.to_string()]);
         if let Some(usd) = task.budget_usd {
@@ -905,11 +930,24 @@ mod tests {
         let mut task = TaskPacket::new("t", harness_orchestra::Role::Execute, "do it", "/tmp");
         let plain = ClaudeDialect.build_argv("claude", &task, None, None);
         assert!(!plain.iter().any(|a| a.contains("cordata_shunt")));
-        task.extensions.insert(ShuntGrant { command: "/opt/bin/cordata-shunt".into() });
+        task.extensions.insert(ShuntGrant { command: "/opt/bin/cordata-shunt".into(), ..Default::default() });
         let argv = ClaudeDialect.build_argv("claude", &task, None, None);
         let after = |flag: &str| argv.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone()).unwrap();
         let mcp: Value = serde_json::from_str(&after("--mcp-config")).unwrap();
         assert_eq!(mcp["mcpServers"]["cordata_shunt"], json!({"command": "/opt/bin/cordata-shunt", "args": ["mcp"]}));
         assert!(after("--allowedTools").split(',').any(|t| t == "mcp__cordata_shunt__bulk_read"));
+        let settings: Value = serde_json::from_str(&after("--settings")).unwrap();
+        let hook = &settings["hooks"]["PreToolUse"][0];
+        assert_eq!(hook["matcher"], "Read|Bash");
+        assert_eq!(hook["hooks"][0]["command"], "'/opt/bin/cordata-shunt' hook --host claude");
+        assert!(!plain.iter().any(|a| a == "--settings"), "no hook without the grant");
+
+        task.extensions.insert(ShuntGrant { command: "/opt/bin/cordata-shunt".into(), ledger: None, spool: Some("/tmp/s 1.jsonl".into()) });
+        let argv = ClaudeDialect.build_argv("claude", &task, None, None);
+        let after = |flag: &str| argv.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone()).unwrap();
+        let mcp: Value = serde_json::from_str(&after("--mcp-config")).unwrap();
+        assert_eq!(mcp["mcpServers"]["cordata_shunt"]["env"][SHUNT_LEDGER_ENV], "/tmp/s 1.jsonl");
+        let settings: Value = serde_json::from_str(&after("--settings")).unwrap();
+        assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "CORDATA_SHUNT_LEDGER='/tmp/s 1.jsonl' '/opt/bin/cordata-shunt' hook --host claude");
     }
 }

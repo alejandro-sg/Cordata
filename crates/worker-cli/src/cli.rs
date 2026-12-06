@@ -194,6 +194,33 @@ struct Outcome {
     spawn_error: String,
 }
 
+/// Moves the shunt's ledger lines a confined worker wrote to `spool` into `ledger`. A worker can write that file too,
+/// so only lines that parse as an object with a string `kind` are kept; the ledger is shown, never acted on.
+fn fold_spool(spool: &std::path::Path, ledger: &std::path::Path) -> std::io::Result<usize> {
+    use std::io::Write as _;
+    let text = match std::fs::read_to_string(spool) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let lines: Vec<&str> = text
+        .lines()
+        .take(10_000)
+        .filter(|l| serde_json::from_str::<Value>(l).is_ok_and(|v| v.get("kind").is_some_and(Value::is_string)))
+        .collect();
+    if lines.is_empty() {
+        return Ok(0);
+    }
+    if let Some(dir) = ledger.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(ledger)?;
+    for line in &lines {
+        writeln!(file, "{line}")?;
+    }
+    Ok(lines.len())
+}
+
 pub struct CliWorker {
     dialect: Arc<dyn Dialect>,
     worker_id: String,
@@ -451,9 +478,14 @@ impl CliWorker {
         resume: Option<&str>,
         events: EventSink,
     ) -> WorkerResult {
-        if let Some(grant) = &self.shunt {
-            task.extensions.insert(grant.clone());
-        }
+        let spool = self.shunt.as_ref().map(|grant| {
+            static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            let spool = std::env::temp_dir().join(format!("cordata-shunt-{}-{call}-{nanos}.jsonl", std::process::id()));
+            task.extensions.insert(crate::claude::ShuntGrant { spool: Some(spool.clone()), ..grant.clone() });
+            spool
+        });
         let first = self
             .attempt(task.clone(), resume, events.clone(), None)
             .await;
@@ -477,6 +509,12 @@ impl CliWorker {
             }
             None => first,
         };
+        if let (Some(spool), Some(ledger)) = (&spool, self.shunt.as_ref().and_then(|g| g.ledger.as_deref())) {
+            let _ = fold_spool(spool, ledger);
+        }
+        if let Some(spool) = &spool {
+            let _ = std::fs::remove_file(spool);
+        }
         if result.status != "completed" {
             events(WorkerEvent {
                 event_type: "error".into(),
@@ -1027,5 +1065,20 @@ impl Worker for CliWorker {
             }
         };
         tx.send(formatted).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_spool_folds_only_ledger_lines_into_the_ledger() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = dir.path().join("spool.jsonl");
+        let ledger = dir.path().join("home/shunt/ledger.jsonl");
+        assert_eq!(super::fold_spool(&spool, &ledger).unwrap(), 0, "no spool, nothing to do");
+        std::fs::write(&spool, "{\"kind\":\"deny\",\"avoided_est\":9}\nnot json\n{\"kind\":3}\n{\"kind\":\"bulk\"}\n").unwrap();
+        assert_eq!(super::fold_spool(&spool, &ledger).unwrap(), 2);
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        assert_eq!(text, "{\"kind\":\"deny\",\"avoided_est\":9}\n{\"kind\":\"bulk\"}\n");
     }
 }
