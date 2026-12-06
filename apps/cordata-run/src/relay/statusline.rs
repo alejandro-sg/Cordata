@@ -6,10 +6,10 @@
 //! stdin, and prints its output followed by one segment: `5h 72% ~38m · 7d 41%`. No auth, no model, no network.
 
 use std::collections::BTreeMap;
-use std::io::{Read as _, Write as _};
+use std::io::Read as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use cordata_quota::Ledger;
 use cordata_quota::forecast::{self, Forecast};
@@ -25,6 +25,10 @@ pub const LEVELS: [f64; 2] = [0.80, 0.95];
 /// A reading equal to the last one is not stored again within this many seconds.
 const SAME_READING: f64 = 300.0;
 const CHAIN_TIMEOUT: Duration = Duration::from_secs(3);
+/// `git rev-parse HEAD` on a session's first update: a stalled folder must not stall the status line.
+const GIT_TIMEOUT: Duration = Duration::from_secs(1);
+/// The most of a chained command's output the line keeps.
+const CHAIN_MAX_BYTES: u64 = 64 << 10;
 const MAX_INPUT: u64 = 1 << 20;
 
 /// One window as the segment and the notifications see it.
@@ -117,7 +121,7 @@ fn touch_session(home: &Path, doc: &Value, now: f64) {
     let mut session = super::load_session(home, id).unwrap_or_else(|| Session {
         session_id: id.to_owned(),
         first_seen: now,
-        base_head: super::git(Path::new(&cwd), &["rev-parse", "HEAD"]).map(|h| h.trim().to_owned()),
+        base_head: super::git(Path::new(&cwd), &["rev-parse", "HEAD"], GIT_TIMEOUT).map(|h| h.trim().to_owned()),
         ..Default::default()
     });
     session.cwd = cwd;
@@ -138,35 +142,10 @@ pub fn chain_command(home: &Path) -> Option<String> {
     doc.get("command").and_then(Value::as_str).filter(|c| !c.trim().is_empty()).map(str::to_owned)
 }
 
-/// Run the chained command with the same stdin; its stdout, or "" on failure or after [`CHAIN_TIMEOUT`].
+/// Run the chained command with the same stdin; its stdout, or "" on failure or after [`CHAIN_TIMEOUT`]. Bounded by
+/// `proc::run`: its own process group, stdin written apart, a grandchild holding the pipe cannot hold the line.
 fn run_chain(command: &str, input: &str) -> String {
-    let Ok(mut child) = Command::new("/bin/sh").args(["-c", command]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
-        return String::new();
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(input.as_bytes());
-    }
-    let mut stdout = child.stdout.take();
-    let reader = std::thread::spawn(move || {
-        let mut out = String::new();
-        if let Some(s) = stdout.as_mut() {
-            let _ = s.read_to_string(&mut out);
-        }
-        out
-    });
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < CHAIN_TIMEOUT => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return String::new();
-            }
-        }
-    }
-    reader.join().unwrap_or_default()
+    crate::proc::run(Command::new("/bin/sh").args(["-c", command]), Some(input.as_bytes().to_vec()), CHAIN_TIMEOUT, CHAIN_MAX_BYTES).unwrap_or_default()
 }
 
 /// Everything the status line does for one stdin document. Returns what to print.
@@ -275,6 +254,17 @@ mod tests {
         let input = json!({"session_id": "s3"}).to_string();
         let out = render(&input, home.path(), None, &harness_notify::Silent, false);
         assert_eq!(out, format!("[badge] {}", input.len()));
+    }
+
+    #[test]
+    fn a_chain_that_backgrounds_a_child_cannot_hang_the_line() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(relay_dir(home.path())).unwrap();
+        std::fs::write(relay_dir(home.path()).join("chain.json"), json!({"command": "sleep 30 & printf badge"}).to_string()).unwrap();
+        let started = std::time::Instant::now();
+        let out = render(&json!({"session_id": "s4"}).to_string(), home.path(), None, &harness_notify::Silent, false);
+        assert_eq!(out, "");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
     #[test]

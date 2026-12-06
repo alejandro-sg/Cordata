@@ -12,6 +12,7 @@ pub mod egress;
 pub mod idle;
 pub mod learn;
 pub mod native_worker;
+pub mod proc;
 pub mod receipt;
 pub mod relay;
 pub mod remote;

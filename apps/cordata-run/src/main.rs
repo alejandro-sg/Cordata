@@ -506,7 +506,14 @@ async fn main() -> ExitCode {
             }
         }
         Command::Relay { command, to, note, session, cwd, print } => {
-            let home = harness_security::env::cordata_home_or_relative();
+            // Only an absolute home: a relative `.cordata` would be the repository's, and the status line runs its
+            // chained command on every Claude update.
+            let Some(home) = harness_security::env::cordata_home().filter(|h| h.is_absolute()) else {
+                if !matches!(command, Some(RelayCommand::Statusline)) {
+                    eprintln!("cordata relay: no home folder (HOME is not set)");
+                }
+                return ExitCode::from(1);
+            };
             match command {
                 Some(RelayCommand::Statusline) => cordata_run::relay::statusline::main(&home),
                 Some(RelayCommand::Install { chain, yes, print, remove }) => {

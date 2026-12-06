@@ -15,7 +15,8 @@ pub mod statusline;
 pub mod transcript;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -94,8 +95,10 @@ pub fn session_for(home: &Path, cwd: &Path) -> Option<Session> {
 }
 
 /// Decision 11: the relay reads a transcript only when it is the file Claude named for this session, under
-/// `~/.claude/projects/`, ending `<session_id>.jsonl`. Returns the resolved path.
-pub fn transcript_allowed(path: &str, session_id: &str, user_home: &Path) -> Option<PathBuf> {
+/// `~/.claude/projects/`, ending `<session_id>.jsonl`. Returns the resolved path. No home folder, no transcript: a
+/// relative `.claude/projects` would be the repository's own.
+pub fn transcript_allowed(path: &str, session_id: &str, user_home: Option<&Path>) -> Option<PathBuf> {
+    let user_home = user_home.filter(|h| h.is_absolute())?;
     let id = safe_id(session_id)?;
     let resolved = Path::new(path).canonicalize().ok()?;
     let root = user_home.join(".claude").join("projects").canonicalize().ok()?;
@@ -116,10 +119,12 @@ pub fn read_tail(path: &Path, max: u64) -> std::io::Result<String> {
     Ok(if start > 0 { text.split_once('\n').map_or(String::new(), |(_, rest)| rest.to_owned()) } else { text })
 }
 
-/// `git -C cwd args…` stdout, or `None` when git fails.
-pub fn git(cwd: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(cwd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+/// The most of a `git` answer the relay keeps: a patch past this is cut anyway (`handoff::MAX_PATCH_CHARS`).
+pub const GIT_MAX_BYTES: u64 = 4 << 20;
+
+/// `git -C cwd args…` stdout within `timeout`, or `None` when git fails or is slow.
+pub fn git(cwd: &Path, args: &[&str], timeout: Duration) -> Option<String> {
+    crate::proc::run(Command::new("git").arg("-C").arg(cwd).args(args), None, timeout, GIT_MAX_BYTES).ok()
 }
 
 #[cfg(test)]
@@ -144,12 +149,15 @@ mod tests {
         let elsewhere = home.path().join("abc.jsonl");
         std::fs::write(&elsewhere, "{}").unwrap();
         std::fs::write(projects.join("other.jsonl"), "{}").unwrap();
-        assert!(transcript_allowed(good.to_str().unwrap(), "abc", home.path()).is_some());
-        assert!(transcript_allowed(elsewhere.to_str().unwrap(), "abc", home.path()).is_none(), "outside ~/.claude/projects");
-        assert!(transcript_allowed(projects.join("other.jsonl").to_str().unwrap(), "abc", home.path()).is_none(), "another session");
+        let h = Some(home.path());
+        assert!(transcript_allowed(good.to_str().unwrap(), "abc", h).is_some());
+        assert!(transcript_allowed(elsewhere.to_str().unwrap(), "abc", h).is_none(), "outside ~/.claude/projects");
+        assert!(transcript_allowed(projects.join("other.jsonl").to_str().unwrap(), "abc", h).is_none(), "another session");
         let sneaky = projects.join("../../../abc.jsonl");
-        assert!(transcript_allowed(sneaky.to_str().unwrap(), "abc", home.path()).is_none(), "`..` out");
-        assert!(transcript_allowed(good.to_str().unwrap(), "../abc", home.path()).is_none());
+        assert!(transcript_allowed(sneaky.to_str().unwrap(), "abc", h).is_none(), "`..` out");
+        assert!(transcript_allowed(good.to_str().unwrap(), "../abc", h).is_none());
+        assert!(transcript_allowed(good.to_str().unwrap(), "abc", None).is_none(), "no home, no transcript");
+        assert!(transcript_allowed(good.to_str().unwrap(), "abc", Some(Path::new("relative"))).is_none());
     }
 
     #[test]

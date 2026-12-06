@@ -46,6 +46,8 @@ pub struct McpServerConfig {
 /// Why a request failed: a broken or out-of-step stream ends the connection; the server's own error does not.
 #[derive(Debug)]
 enum Failure {
+    /// The server ended its stdout.
+    Closed,
     Stream(String),
     Remote(String),
 }
@@ -53,6 +55,7 @@ enum Failure {
 impl Failure {
     fn text(self) -> String {
         match self {
+            Failure::Closed => "the server closed the connection".into(),
             Failure::Stream(why) | Failure::Remote(why) => why,
         }
     }
@@ -79,9 +82,11 @@ impl Connection {
         let init = json!({"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "cordata", "version": env!("CARGO_PKG_VERSION")}});
         conn.request("initialize", init).await.map_err(|f| match f {
             // Most often the program needed what the sandbox withholds (the network, a cache outside the project).
-            Failure::Stream(why) if why.contains("closed the connection") => {
-                not_on_path(&config.command, std::env::var("PATH").ok().as_deref()).unwrap_or_else(|| {
-                    format!("{why} before it answered (servers run sandboxed: no network, writes only in the project)")
+            Failure::Closed => {
+                // The server's own PATH when its config sets one, else ours.
+                let path = config.env.get("PATH").cloned().or_else(|| std::env::var("PATH").ok());
+                not_on_path(&config.command, path.as_deref()).unwrap_or_else(|| {
+                    "the server closed the connection before it answered (servers run sandboxed: no network, writes only in the project)".into()
                 })
             }
             other => other.text(),
@@ -103,7 +108,7 @@ impl Connection {
         line.clear();
         let n = (&mut self.reader).take(MAX_LINE as u64 + 1).read_until(b'\n', line).await.map_err(|e| Failure::Stream(format!("read failed: {e}")))?;
         match n {
-            0 => Err(Failure::Stream("the server closed the connection".into())),
+            0 => Err(Failure::Closed),
             _ if line.len() > MAX_LINE => Err(Failure::Stream("reply too large".into())),
             _ => Ok(()),
         }
@@ -394,9 +399,9 @@ impl McpManager {
         let result = match timeout(CALL_TIMEOUT, conn.request("tools/call", json!({"name": own, "arguments": args}))).await {
             Ok(Ok(result)) => result,
             // A timed-out or broken stream is out of step with its replies: drop the server rather than misread one.
-            Ok(Err(Failure::Stream(why))) => {
+            Ok(Err(failure @ (Failure::Stream(_) | Failure::Closed))) => {
                 *guard = None;
-                return Err(why);
+                return Err(failure.text());
             }
             Ok(Err(Failure::Remote(why))) => return Err(why),
             Err(_) => {

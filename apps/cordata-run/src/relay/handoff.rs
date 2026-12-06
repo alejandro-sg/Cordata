@@ -17,6 +17,8 @@ use super::{Session, git};
 
 /// How much of a transcript is read: its tail.
 const TRANSCRIPT_TAIL: u64 = 8 << 20;
+/// How long one `git` call of the relay may take.
+const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 /// The patch the brief carries; the next CLI runs `git diff <base>` for the rest.
 const BRIEF_PATCH: usize = 12_000;
 
@@ -149,15 +151,12 @@ pub fn brief(context: &Value, base: Option<&str>, note: Option<&str>) -> String 
          latest request from where it stopped; do not redo finished items. If the next step is unclear, ask the person."
     )];
     if let Some(note) = note.map(str::trim).filter(|n| !n.is_empty()) {
+        // The person's own words, outside the fence, but scrubbed like everything else in the brief.
+        let note: String = harness_security::redact::scrub(note).0.chars().take(2_000).collect();
         parts.push(format!("The person adds: {note}"));
     }
     parts.push(worker_cli::prompting::render_handoff(Some(context)));
     parts.join("\n\n")
-}
-
-fn on_path(name: &str) -> Option<PathBuf> {
-    let path = harness_security::env::vars().get("PATH").cloned().unwrap_or_default();
-    path.split(':').map(|d| Path::new(d).join(name)).find(|p| p.is_file())
 }
 
 pub struct Options {
@@ -179,8 +178,8 @@ pub fn main(home: &Path, opts: Options) -> i32 {
         return 1;
     };
     let cwd = Path::new(&session.cwd);
-    let user_home = harness_security::env::user_home().unwrap_or_default();
-    let extract = match super::transcript_allowed(&session.transcript_path, &session.session_id, &user_home) {
+    let user_home = harness_security::env::user_home();
+    let extract = match super::transcript_allowed(&session.transcript_path, &session.session_id, user_home.as_deref()) {
         Some(path) => super::read_tail(&path, TRANSCRIPT_TAIL).map(|t| transcript::extract(&t)).unwrap_or_default(),
         None => {
             eprintln!("cordata relay: the transcript is not the file Claude named for this session; brief from the diff only");
@@ -188,16 +187,17 @@ pub fn main(home: &Path, opts: Options) -> i32 {
         }
     };
     let base = session.base_head.clone().unwrap_or_else(|| "HEAD".into());
-    let stat = git(cwd, &["diff", "--stat", &base]).unwrap_or_default();
-    let patch = git(cwd, &["diff", &base]).unwrap_or_default();
-    let mut files: Vec<String> = git(cwd, &["diff", "--name-only", &base]).unwrap_or_default().lines().map(str::to_owned).collect();
-    files.extend(git(cwd, &["ls-files", "--others", "--exclude-standard"]).unwrap_or_default().lines().map(|f| format!("{f} (new)")));
+    let git = |args: &[&str]| git(cwd, args, GIT_TIMEOUT).unwrap_or_default();
+    let stat = git(&["diff", "--no-ext-diff", "--stat", &base]);
+    let patch = git(&["diff", "--no-ext-diff", &base]);
+    let mut files: Vec<String> = git(&["diff", "--name-only", &base]).lines().map(str::to_owned).collect();
+    files.extend(git(&["ls-files", "--others", "--exclude-standard"]).lines().map(|f| format!("{f} (new)")));
     let Ok(mut packet) = handoff::build(packet_inputs(&session, &extract, &stat, &patch, files)) else {
         return 1;
     };
     let ledger = Ledger::open_default(Vec::new()).ok();
     let level = |pool: &str| ledger.as_ref().map_or("ok", |l| l.state_of(pool).level);
-    let installed = |bin: &str| on_path(bin).is_some();
+    let installed = |bin: &str| crate::proc::on_path(bin).is_some();
     let Some(target) = opts.to.or_else(|| pick(&installed, &level)) else {
         eprintln!("cordata relay: no open pool with an installed CLI (agy, grok)");
         return 1;
@@ -213,7 +213,7 @@ pub fn main(home: &Path, opts: Options) -> i32 {
     if let Some(l) = &ledger {
         handoff::save(l.store(), l.store(), &packet);
     }
-    let Some(binary) = on_path(target.binary()) else {
+    let Some(binary) = crate::proc::on_path(target.binary()) else {
         eprintln!("cordata relay: {} is not on PATH", target.binary());
         return 1;
     };
@@ -280,6 +280,8 @@ mod tests {
         assert!(text.starts_with("You are taking over"));
         assert!(text.contains("git diff 0123456789ab"));
         assert!(text.contains("The person adds: keep the API stable"));
+        let noted = brief(&json!({}), None, Some(&format!("use {secret}")));
+        assert!(!noted.contains(&secret), "the note is scrubbed too");
         assert!(!text.contains(&secret), "the key is scrubbed");
         assert_eq!(text.matches(worker_cli::prompting::FENCE_CLOSE).count(), 1, "a prompt cannot close the fence");
         let fenced = text.split(worker_cli::prompting::FENCE_OPEN).nth(1).unwrap();

@@ -103,7 +103,8 @@ pub fn has_hook(settings: &Value) -> bool {
     settings.pointer("/hooks/PreToolUse").and_then(Value::as_array).is_some_and(|l| l.iter().any(is_ours))
 }
 
-fn shell_quote(s: &str) -> String {
+/// One word for `/bin/sh`: left bare when plain, else single-quoted.
+pub fn shell_quote(s: &str) -> String {
     if s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c)) { s.to_owned() } else { format!("'{}'", s.replace('\'', r"'\''")) }
 }
 

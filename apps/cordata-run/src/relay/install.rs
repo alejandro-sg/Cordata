@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cordata_shunt::install::{read_settings, write_settings};
+use cordata_shunt::install::{read_settings, shell_quote, write_settings};
 use serde_json::{Value, json};
 
 use super::relay_dir;
@@ -17,12 +17,12 @@ pub fn settings_path(user_home: &Path) -> PathBuf {
     user_home.join(".claude").join("settings.json")
 }
 
+/// Exactly the line `install` writes: a `cordata-run` binary, then `relay statusline`. A person's own command that
+/// merely mentions the words is not ours.
 pub fn ours(status_line: &Value) -> bool {
-    status_line.get("command").and_then(Value::as_str).is_some_and(|c| c.contains(MARK))
-}
-
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
+    status_line.get("command").and_then(Value::as_str).is_some_and(|c| {
+        c.strip_suffix(&format!(" {MARK}")).is_some_and(|bin| bin.trim_matches('\'').ends_with("cordata-run"))
+    })
 }
 
 /// `(new settings, command to chain)`. The chain is `--chain` when given, else the command that was there unless it
@@ -32,7 +32,7 @@ pub fn with_status_line(mut settings: Value, binary: &Path, chain: Option<&str>,
     let old = obj.get("statusLine").cloned().unwrap_or(Value::Null);
     let previous = (!ours(&old)).then(|| old.get("command").and_then(Value::as_str).map(str::to_owned)).flatten();
     let chain = chain.map(str::to_owned).or(previous).or_else(|| kept.map(str::to_owned));
-    let mut line = json!({"type": "command", "command": format!("{} {MARK}", quote(&binary.to_string_lossy()))});
+    let mut line = json!({"type": "command", "command": format!("{} {MARK}", shell_quote(&binary.to_string_lossy()))});
     if let Some(padding) = old.get("padding") {
         line["padding"] = padding.clone();
     }
@@ -82,7 +82,9 @@ pub fn main(home: &Path, opts: Options) -> i32 {
         eprintln!("cordata relay install: no home folder");
         return 1;
     };
+    // A dotfiles symlink stays a symlink: write the file it points to.
     let path = settings_path(&user_home);
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
     let settings = match read_settings(&path) {
         Ok(s) => s,
         Err(e) => {
@@ -150,7 +152,7 @@ mod tests {
         let (next, chain) = with_status_line(settings, Path::new(BIN), None, None).unwrap();
         assert_eq!(next["model"], "opus");
         assert_eq!(next["hooks"], json!({}));
-        assert_eq!(next["statusLine"]["command"], format!("'{BIN}' relay statusline"));
+        assert_eq!(next["statusLine"]["command"], format!("{BIN} relay statusline"));
         assert_eq!(next["statusLine"]["padding"], 1);
         assert_eq!(chain.as_deref(), Some("bash badge.sh"));
         // Installing again keeps the chain from chain.json, not our own command.
@@ -168,6 +170,9 @@ mod tests {
         assert_eq!(without_status_line(next, None), json!({}));
         let foreign = json!({"statusLine": {"type": "command", "command": "other"}});
         assert_eq!(without_status_line(foreign.clone(), Some("x")), foreign, "someone else's line is left alone");
+        let mentions = json!({"statusLine": {"type": "command", "command": "echo relay statusline"}});
+        assert!(!ours(&mentions["statusLine"]), "mentioning the words is not ours");
+        assert_eq!(without_status_line(mentions.clone(), None), mentions);
         assert!(with_status_line(json!([]), Path::new(BIN), None, None).is_err());
     }
 
