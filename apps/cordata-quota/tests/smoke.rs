@@ -599,3 +599,30 @@ fn the_grok_usage_fixture_and_edge_cases() {
     assert_eq!(monthly["windows"]["monthly"]["utilization"], 0.25);
     assert!(monthly["windows"].get("seven_day").is_none());
 }
+
+#[test]
+fn reopening_the_ledger_writes_no_pool_rows_and_signals_are_pruned() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q.db");
+    let pools = vec![Pool::new("cc", "claude_code").unit(Unit::Usd).limit(10.0)];
+    let first = Ledger::open(&path, pools.clone()).unwrap();
+    let changes = |l: &Ledger| l.store().with_conn(|c| c.total_changes());
+    let before = changes(&first);
+    drop(first);
+    let again = Ledger::open(&path, pools.clone()).unwrap();
+    // total_changes is per connection: a fresh open that wrote nothing counts nothing.
+    assert_eq!(changes(&again), 0, "unchanged pools are not rewritten (first open wrote {before})");
+    drop(again);
+    let changed = vec![Pool::new("cc", "claude_code").unit(Unit::Usd).limit(20.0)];
+    let third = Ledger::open(&path, changed).unwrap();
+    assert_eq!(changes(&third), 1, "only the changed pool is written");
+
+    let (now, read) = clock();
+    let ledger = third.with_clock(read);
+    let reading = json!({"windows": {"five_hour": {"utilization": 0.5, "resets_at": 1.0}}});
+    ledger.record_signal("claude_code", &reading).unwrap();
+    *now.lock().unwrap() += 9.0 * 86_400.0;
+    ledger.record_signal("claude_code", &reading).unwrap();
+    let count = ledger.store().with_conn(|c| c.query_row("SELECT COUNT(*) FROM quota_signals", [], |r| r.get::<_, i64>(0)).unwrap());
+    assert_eq!(count, 1, "the 9-day-old reading went");
+}

@@ -69,6 +69,21 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// Session files untouched this long are removed by [`prune_sessions`].
+pub const SESSION_KEEP: Duration = Duration::from_secs(30 * 86_400);
+
+/// Remove session files whose mtime is older than `max_age`. Called when a session is first seen, so it runs once
+/// per new session, not on every status-line update.
+pub fn prune_sessions(home: &Path, max_age: Duration) {
+    let Some(cutoff) = std::time::SystemTime::now().checked_sub(max_age) else { return };
+    for e in std::fs::read_dir(relay_dir(home).join("sessions")).into_iter().flatten().flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < cutoff);
+        if old && e.path().extension().is_some_and(|x| x == "json") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 /// Every recorded session, newest `last_seen` first.
 pub fn sessions(home: &Path) -> Vec<Session> {
     let mut out: Vec<Session> = std::fs::read_dir(relay_dir(home).join("sessions"))
@@ -130,6 +145,19 @@ pub fn git(cwd: &Path, args: &[&str], timeout: Duration) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_session_files_are_pruned_by_mtime() {
+        let home = tempfile::tempdir().unwrap();
+        for id in ["old", "new"] {
+            save_session(home.path(), &Session { session_id: id.into(), ..Default::default() }).unwrap();
+        }
+        let old = std::fs::File::options().write(true).open(session_path(home.path(), "old").unwrap()).unwrap();
+        old.set_modified(std::time::SystemTime::now() - Duration::from_secs(31 * 86_400)).unwrap();
+        prune_sessions(home.path(), SESSION_KEEP);
+        assert!(load_session(home.path(), "old").is_none());
+        assert!(load_session(home.path(), "new").is_some());
+    }
 
     #[test]
     fn session_ids_must_be_plain_names() {

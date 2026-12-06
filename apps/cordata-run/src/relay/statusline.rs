@@ -118,7 +118,11 @@ fn touch_session(home: &Path, doc: &Value, now: f64) {
     let Some(id) = doc.get("session_id").and_then(Value::as_str).and_then(super::safe_id) else { return };
     let text = |p: &str| doc.pointer(p).and_then(Value::as_str).unwrap_or("").to_owned();
     let cwd = Some(text("/workspace/current_dir")).filter(|c| !c.is_empty()).unwrap_or_else(|| text("/cwd"));
-    let mut session = super::load_session(home, id).unwrap_or_else(|| Session {
+    let known = super::load_session(home, id);
+    if known.is_none() {
+        super::prune_sessions(home, super::SESSION_KEEP);
+    }
+    let mut session = known.unwrap_or_else(|| Session {
         session_id: id.to_owned(),
         first_seen: now,
         base_head: super::git(Path::new(&cwd), &["rev-parse", "HEAD"], GIT_TIMEOUT).map(|h| h.trim().to_owned()),
@@ -134,6 +138,51 @@ fn touch_session(home: &Path, doc: &Value, now: f64) {
 
 fn load_sent(home: &Path) -> BTreeMap<String, f64> {
     std::fs::read_to_string(relay_dir(home).join("notified.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Forget notifications whose window has reset (`window@resets_at`, `resets_at` before `now`). True if any went.
+fn prune_sent(sent: &mut BTreeMap<String, f64>, now: f64) -> bool {
+    let before = sent.len();
+    sent.retain(|k, _| k.rsplit_once('@').and_then(|(_, r)| r.parse::<f64>().ok()).is_none_or(|r| r >= now));
+    sent.len() != before
+}
+
+/// An advisory lock on `relay/notified.lock`, held while the guard lives. Tries for at most ~100 ms and then gives
+/// up (`None`): the status line never waits on another session.
+#[allow(dead_code, reason = "held for its Drop: closing the file releases the lock")]
+struct NotifyLock(std::fs::File);
+
+impl NotifyLock {
+    fn take(home: &Path) -> Option<Self> {
+        use std::os::fd::AsRawFd as _;
+        let _ = std::fs::create_dir_all(relay_dir(home));
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(relay_dir(home).join("notified.lock")).ok()?;
+        for _ in 0..10 {
+            // SAFETY: `flock` on a descriptor this `File` owns.
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Some(Self(file));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        None
+    }
+}
+
+/// Read, decide, notify and write `notified.json` under the lock, so two sessions never both notify.
+fn notify_owed(home: &Path, windows: &[Window], notifier: &dyn harness_notify::Notifier, now: f64) {
+    let Some(_lock) = NotifyLock::take(home) else { return };
+    let mut sent = load_sent(home);
+    let pruned = prune_sent(&mut sent, now);
+    // A reading whose reset is already past (a stale snapshot) owes nothing, and would otherwise be re-notified
+    // after every prune.
+    let live: Vec<Window> = windows.iter().filter(|w| w.resets_at.is_none_or(|r| r >= now)).cloned().collect();
+    let notes = owed(&live, &mut sent);
+    for n in &notes {
+        notifier.notify(n);
+    }
+    if pruned || !notes.is_empty() {
+        let _ = super::write_atomic(&relay_dir(home).join("notified.json"), &serde_json::to_vec(&json!(sent)).expect("serializes"));
+    }
 }
 
 /// The chained status-line command `install` kept (`chain.json`), if any.
@@ -158,14 +207,7 @@ pub fn render(input: &str, home: &Path, ledger: Option<&Ledger>, notifier: &dyn 
     let Some((ledger, quota)) = ledger.zip(cordata_quota::signals::claude_statusline(&doc)) else { return chained.to_owned() };
     record(ledger, &quota, now);
     let windows = windows(ledger, &quota, now);
-    let mut sent = load_sent(home);
-    let notes = owed(&windows, &mut sent);
-    if !notes.is_empty() {
-        for n in &notes {
-            notifier.notify(n);
-        }
-        let _ = super::write_atomic(&relay_dir(home).join("notified.json"), &serde_json::to_vec(&json!(sent)).expect("serializes"));
-    }
+    notify_owed(home, &windows, notifier, now);
     let ours = segment(&windows, color);
     match (chained.is_empty(), ours.is_empty()) {
         (true, _) => ours,
@@ -233,6 +275,42 @@ mod tests {
         let session = super::super::load_session(home.path(), "s1").unwrap();
         assert_eq!((session.cwd.as_str(), session.model.as_str()), (cwd.as_str(), "claude-opus-5-5"));
         assert_eq!(session.first_seen, 900_000.0);
+    }
+
+    #[test]
+    fn reset_windows_are_forgotten() {
+        let mut sent = BTreeMap::from([("five_hour@100".to_owned(), 0.8), ("five_hour@900".to_owned(), 0.8), ("seven_day@none".to_owned(), 0.8)]);
+        assert!(prune_sent(&mut sent, 500.0));
+        assert_eq!(sent.keys().map(String::as_str).collect::<Vec<_>>(), ["five_hour@900", "seven_day@none"]);
+        assert!(!prune_sent(&mut sent, 500.0));
+    }
+
+    #[test]
+    fn a_stale_reading_past_its_reset_is_not_renotified_every_update() {
+        let home = tempfile::tempdir().unwrap();
+        let w = [Window { name: "five_hour".into(), utilization: 0.9, resets_at: Some(100.0), forecast: Forecast::Steady }];
+        let caught = Caught::default();
+        for _ in 0..3 {
+            notify_owed(home.path(), &w, &caught, 500.0);
+        }
+        assert!(caught.0.lock().unwrap().is_empty(), "a window that already reset owes nothing");
+    }
+
+    #[test]
+    fn a_held_lock_skips_the_notification_without_blocking() {
+        let home = tempfile::tempdir().unwrap();
+        let w = [Window { name: "five_hour".into(), utilization: 0.9, resets_at: Some(1e6), forecast: Forecast::Steady }];
+        let held = NotifyLock::take(home.path()).expect("free lock");
+        assert!(NotifyLock::take(home.path()).is_none(), "second taker gives up");
+        let caught = Caught::default();
+        let start = std::time::Instant::now();
+        notify_owed(home.path(), &w, &caught, 0.0);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(caught.0.lock().unwrap().is_empty());
+        drop(held);
+        notify_owed(home.path(), &w, &caught, 0.0);
+        notify_owed(home.path(), &w, &caught, 0.0);
+        assert_eq!(caught.0.lock().unwrap().len(), 1, "once the lock is free, one notice, then none");
     }
 
     #[test]

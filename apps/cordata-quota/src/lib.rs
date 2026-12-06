@@ -285,6 +285,9 @@ CREATE TABLE IF NOT EXISTS quota_signals (
 CREATE INDEX IF NOT EXISTS quota_signals_pool_ts ON quota_signals(pool_id, ts);
 ";
 
+/// Signal readings older than this are dropped when a new one is recorded for the pool.
+const SIGNAL_KEEP_SECONDS: f64 = 8.0 * 86_400.0;
+
 fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -356,9 +359,22 @@ impl Ledger {
         &self.store
     }
 
+    /// Writes only the pools whose stored row is missing or differs: opening the ledger (every status-line update)
+    /// must not write when nothing changed.
     fn sync_pools(&self) -> Result<()> {
         self.store.with_conn(|conn| {
+            type Row = (String, String, String, f64, f64, i64, Option<f64>, Option<f64>);
+            let mut stored: BTreeMap<String, Row> = BTreeMap::new();
+            let mut stmt = conn.prepare("SELECT pool_id, family, model_regex, unit, soft_threshold_pct, hard_threshold_pct, window_seconds, window_limit, weekly_limit FROM quota_pools")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))))?;
+            for row in rows.flatten() {
+                stored.insert(row.0, row.1);
+            }
             for p in &self.pools {
+                let want: Row = (p.family.clone(), p.model_regex.clone(), p.unit.as_str().to_owned(), p.soft_threshold_pct, p.hard_threshold_pct, p.window_seconds, p.window_limit, p.weekly_limit);
+                if stored.get(&p.pool_id) == Some(&want) {
+                    continue;
+                }
                 conn.execute(
                     "INSERT OR REPLACE INTO quota_pools (pool_id, family, model_regex, unit, soft_threshold_pct, hard_threshold_pct, window_seconds, window_limit, weekly_limit) VALUES (?,?,?,?,?,?,?,?,?)",
                     params![p.pool_id, p.family, p.model_regex, p.unit.as_str(), p.soft_threshold_pct, p.hard_threshold_pct, p.window_seconds, p.window_limit, p.weekly_limit],
@@ -407,6 +423,8 @@ impl Ledger {
         let status = quota.get("status").and_then(Value::as_str).unwrap_or("");
         let ts = (self.clock)();
         self.store.with_conn(|conn| {
+            // Bounded by the `(pool_id, ts)` index; deletes nothing on most calls.
+            conn.execute("DELETE FROM quota_signals WHERE pool_id = ? AND ts < ?", params![pool_id, ts - SIGNAL_KEEP_SECONDS])?;
             for (name, window) in windows {
                 let Some(utilization) = window.get("utilization").and_then(Value::as_f64) else {
                     continue;
