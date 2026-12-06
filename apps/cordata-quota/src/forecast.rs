@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 
 /// How far back the line looks.
 pub const HORIZON: f64 = 3600.0;
+/// How far an older reading must sit above a newer one to count as an unnamed reset (backtest on real readings,
+/// 2026-12-06: a 0.01 wobble cut 22 of 45 fits short).
+const DROP: f64 = 0.05;
 /// A limit closer than this is shown whatever the utilization.
 pub const NEAR: f64 = 6.0 * 3600.0;
 /// The shortest stretch of readings a line is fitted through.
@@ -82,7 +85,8 @@ pub fn forecast(readings: &[(f64, f64, Option<f64>)], now: f64, limit: f64) -> F
             (None, None) => true,
             _ => false,
         };
-        let dropped = window.last().is_some_and(|&(_, later)| u > later + 1e-9);
+        // A reset the reading did not name shows as a real fall; providers round, so a 1-2 point wobble is not one.
+        let dropped = window.last().is_some_and(|&(_, later)| u > later + DROP);
         if !same_reset || dropped || ts < now - HORIZON {
             break;
         }
@@ -128,6 +132,18 @@ mod tests {
         let Forecast::Limit { seconds } = forecast(&readings, 1300.0, 1.0) else { panic!() };
         assert!((seconds - 3000.0).abs() < 1.0, "{seconds}");
         assert_eq!(forecast(&readings, 1300.0, 1.0).label(), "~50m");
+    }
+
+    #[test]
+    fn a_rounding_wobble_is_not_a_reset_but_a_real_fall_is() {
+        // 1 % a minute from 45 %, with one reading a point low: still the whole climb, ~50 minutes from 50 %.
+        let mut readings: Vec<_> = (0..6).map(|i| (1000.0 + 60.0 * i as f64, 0.45 + 0.01 * i as f64, R)).collect();
+        readings[3].1 -= 0.02;
+        let Forecast::Limit { seconds } = forecast(&readings, 1300.0, 1.0) else { panic!() };
+        assert!((seconds - 3000.0).abs() < 300.0, "{seconds}");
+        // An unnamed reset: 60 % then 5 % - only the readings after the fall count, too few to say.
+        let fell = vec![(1000.0, 0.6, R), (1100.0, 0.05, R), (1150.0, 0.06, R)];
+        assert_eq!(forecast(&fell, 1150.0, 1.0), Forecast::Unknown);
     }
 
     #[test]
