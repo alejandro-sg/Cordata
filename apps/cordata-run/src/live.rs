@@ -81,14 +81,14 @@ fn record_grok(ledger: &Ledger, out: &str) -> Value {
         return json!({"ok": false, "note": note});
     };
     let _ = ledger.record_signal("grok_build", &quota);
-    let note = quota
-        .get("plan")
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty())
-        .map_or_else(|| "usage read".to_owned(), |p| format!("{p} usage read"));
+    let plan = quota.get("plan").and_then(Value::as_str).filter(|p| !p.is_empty());
+    let note = plan.map_or_else(|| "usage read".to_owned(), |p| format!("{p} usage read"));
     let mut entry = serde_json::Map::new();
     entry.insert("ok".into(), Value::Bool(true));
     entry.insert("note".into(), Value::String(note));
+    if let Some(plan) = plan {
+        entry.insert("plan".into(), Value::String(plan.to_owned()));
+    }
     if let Some(warning) = payg_warning(&quota) {
         entry.insert("warning".into(), Value::String(warning));
     }
@@ -198,6 +198,7 @@ mod tests {
         let report = record_grok(&ledger, active);
         assert_eq!(report["ok"], json!(true));
         assert_eq!(report["note"], "plus usage read");
+        assert_eq!(report["plan"], "plus");
         assert_eq!(
             report["warning"],
             "pay-as-you-go is auto: grok can bill past the plan; overage cap is 0"
@@ -225,6 +226,7 @@ mod tests {
         let no_payg = r#"{"status":"ok","usedPercent":5.0,"resetsAt":"2026-12-13T17:55:20Z"}"#;
         let report = record_grok(&ledger, no_payg);
         assert_eq!(report["ok"], json!(true));
+        assert!(report["plan"].is_null());
         assert!(report.get("warning").is_none());
     }
 

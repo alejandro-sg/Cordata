@@ -38,7 +38,7 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 const POLICY: &[&str] = &[
     "shunt text goes only to Ollama, never a credential file",
     "overage cap 0",
-    "grok routes as Plus: medium, 256k, Fast off",
+    "grok: medium, 256k, Fast off",
     "no XAI_API_KEY",
     "ollama-backed claude off",
 ];
@@ -451,7 +451,11 @@ impl Floor {
         let src = source(pool);
         let level = pool.get("level").and_then(Value::as_str).unwrap_or("ok");
         let limited = pool.get("limited_until").and_then(Value::as_f64).filter(|t| *t > now());
-        let (name, plan) = names(pool_id);
+        let (name, default_plan) = names(pool_id);
+        let plan = match grok_plan(live) {
+            Some(p) if pool_id == "grok_build" => format!("x {}", p.to_lowercase()),
+            _ => default_plan.to_owned(),
+        };
         let mut title = vec![
             Span::styled(if selected { "▌" } else { " " }, Style::new().fg(Color::Cyan)),
             Span::styled(name.to_owned(), Style::new().fg(Color::White).add_modifier(Modifier::BOLD)),
@@ -629,18 +633,18 @@ fn detail(pool: &Value, live: Option<&Value>) -> Vec<String> {
     if let Some(n) = pool.get("steps_left").and_then(Value::as_i64) {
         out.push(format!("about {n} typical steps before the hard line"));
     }
-    out.push(
-        match pool_id {
-            "claude_code" => "Pro: a five-hour session from the first message, plus a weekly cap",
-            "antigravity" => "Gemini group: Neon, Carbon, Hydrogen share a five-hour and a weekly limit",
-            "antigravity_claude" => "Claude group (\"Claude and GPT\" in /usage): Opus and Sonnet 5.5; no GPT pool",
-            "ollama_cloud" => "$60 monthly credit, concurrency 3, no rollover; overage cap 0",
-            "ollama_local" => "this machine's models: no meter",
-            "grok_build" => "X Subscription weekly pool, size unpublished; routed as Plus",
-            _ => "",
-        }
-        .to_owned(),
-    );
+    out.push(match pool_id {
+        "claude_code" => "Pro: a five-hour session from the first message, plus a weekly cap".to_owned(),
+        "antigravity" => "Gemini group: Neon, Carbon, Hydrogen share a five-hour and a weekly limit".to_owned(),
+        "antigravity_claude" => "Claude group (\"Claude and GPT\" in /usage): Opus and Sonnet 5.5; no GPT pool".to_owned(),
+        "ollama_cloud" => "$60 monthly credit, concurrency 3, no rollover; overage cap 0".to_owned(),
+        "ollama_local" => "this machine's models: no meter".to_owned(),
+        "grok_build" => match grok_plan(live) {
+            Some(plan) => format!("X Subscription weekly pool, size unpublished; {plan} plan"),
+            None => "X Subscription weekly pool, size unpublished; routed as Plus".to_owned(),
+        },
+        _ => String::new(),
+    });
     let family = if pool_id.starts_with("antigravity") { "antigravity" } else { pool_id };
     if let Some(report) = live.and_then(|l| l.get(family)) {
         let ok = report.get("ok").and_then(Value::as_bool).unwrap_or(false);
@@ -649,6 +653,11 @@ fn detail(pool: &Value, live: Option<&Value>) -> Vec<String> {
     }
     out.retain(|line| !line.is_empty());
     out
+}
+
+/// Grok's plan as `grok usage --json` reported it (live.grok_build.plan), when non-empty.
+fn grok_plan(live: Option<&Value>) -> Option<&str> {
+    live?.get("grok_build")?.get("plan")?.as_str().map(str::trim).filter(|p| !p.is_empty())
 }
 
 fn names(pool_id: &str) -> (&'static str, &'static str) {
@@ -1029,5 +1038,42 @@ mod tests {
         for needle in ["GROK", "[LIVE]", "week", "8%", "⚠", "grok can bill past the plan"] {
             assert!(out.contains(needle), "missing {needle} in\n{out}");
         }
+    }
+
+    fn grok_floor(plan: Option<&str>) -> Floor {
+        let mut live = serde_json::json!({"ok": true, "note": "usage read"});
+        if let Some(plan) = plan {
+            live["plan"] = plan.into();
+        }
+        let data = serde_json::json!({
+            "pools": [{"pool_id": "grok_build", "unit": "usd", "limit": null, "level": "ok"}],
+            "runs": [],
+            "open_runs": [],
+            "live": {"grok_build": live}
+        });
+        let mut floor = Floor::loading();
+        floor.loaded(&cordata_view::shell::Outcome { output: data.to_string(), code: Some(0), timed_out: false, cut: false });
+        floor
+    }
+
+    #[test]
+    fn grok_card_shows_the_live_plan() {
+        let mut floor = grok_floor(Some("Premium"));
+        floor.expanded.insert("grok_build".into());
+        let out = shown(floor, &testing::app(), 130);
+        assert!(out.contains("x premium"), "{out}");
+        assert!(!out.contains("x subscription"), "{out}");
+        assert!(out.contains("size unpublished; Premium plan"), "{out}");
+        assert!(!out.contains("routed as Plus"), "{out}");
+        assert!(out.contains("grok: medium, 256k, Fast off"), "{out}");
+        assert!(!out.contains("routes as Plus"), "{out}");
+        assert!(POLICY.contains(&"grok: medium, 256k, Fast off"));
+    }
+
+    #[test]
+    fn grok_card_falls_back_without_a_plan() {
+        let out = shown(grok_floor(None), &testing::app(), 130);
+        assert!(out.contains("x subscription"), "{out}");
+        assert!(!out.contains("x premium"), "{out}");
     }
 }
