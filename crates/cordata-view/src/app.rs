@@ -631,7 +631,12 @@ impl App {
                 if matches!(reason, StopReason::Cancelled) {
                     self.return_queue_to_input();
                 }
-                if reason != StopReason::EndTurn {
+                if reason == StopReason::MaxTurnRequests {
+                    self.messages.push(Message::Divider(format!(
+                        "paused after {} steps — send \"continue\" to go on",
+                        harness::MAX_ROUNDS
+                    )));
+                } else if reason != StopReason::EndTurn {
                     self.messages
                         .push(Message::Divider(format!("turn ended: {}", reason.as_str())));
                 }

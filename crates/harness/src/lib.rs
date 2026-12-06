@@ -22,6 +22,8 @@ pub use events::{
 };
 pub use permission::{ApprovalDecision, PermissionInfo};
 pub use policy::Mode;
+/// Model round-trips one prompt may take before the turn pauses.
+pub use harness_core::MAX_ROUNDS;
 pub use builder::{Agent, Harness, Run};
 pub use session::{Attachment, ExtraTools, SandboxOverride, SessionHandle, SessionOptions};
 

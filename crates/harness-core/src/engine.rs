@@ -35,8 +35,9 @@ use crate::permission::{self, ApprovalDecision, Verdict};
 use crate::provider::{Delta, Provider, ProviderError, ToolSpec};
 use crate::tool::{ProtocolToolKind, ToolCx, ToolRegistry};
 
-/// Model round-trips per prompt before the turn is cut off.
-pub const MAX_ROUNDS: usize = 25;
+/// Model round-trips per prompt before the turn pauses. 25 cut an ordinary two-file refactor short (dogfood,
+/// 2026-12-06: a read-grep-edit-test loop used them up); every tool call still asks or passes the auto judge.
+pub const MAX_ROUNDS: usize = 50;
 
 /// Something sent with a prompt: an image (a pasted screenshot, a dropped picture) or a file's text.
 #[derive(Debug, Clone, PartialEq, Eq)]

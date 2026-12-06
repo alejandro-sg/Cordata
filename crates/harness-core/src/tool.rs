@@ -123,9 +123,25 @@ pub async fn run_tool(
 pub fn format_sandbox_result(result: Result<Exit, SandboxError>, timeout: Duration) -> Result<String, String> {
     match result {
         Ok(exit) if exit.success() => Ok(exit.output),
-        Ok(exit) => Err(format!("exit {}\n{}", exit.code.map_or("signal".to_owned(), |c| c.to_string()), exit.output)),
+        Ok(exit) => {
+            let code = exit.code.map_or("signal".to_owned(), |c| c.to_string());
+            Err(format!("exit {code}\n{}{}", exit.output, git_denial_hint(&exit.output)))
+        }
         Err(SandboxError::TimedOut { output }) => Err(format!("timed out after {}s\n{output}", timeout.as_secs())),
         Err(SandboxError::Unavailable(why) | SandboxError::Spawn(why)) => Err(why),
+    }
+}
+
+/// The sandbox keeps `.git/config`, `.git/hooks` and `.git/info/attributes` read-only everywhere (THREAT_MODEL,
+/// Boundary 2): a command that trips on it is told why, so the model stops retrying or reaching for `git stash`.
+fn git_denial_hint(output: &str) -> &'static str {
+    let tripped = output.lines().any(|l| l.contains("Operation not permitted") && (l.contains(".git/hooks") || l.contains(".git/config") || l.contains(".git/info")));
+    if tripped {
+        "\n[sandbox] .git config, hooks and attributes are read-only here, by design: commands that create or reconfigure a \
+         git repository (git init, git config, tests that build git fixtures) cannot run in this sandbox. Do not work \
+         around it; say which command the person should run themselves."
+    } else {
+        ""
     }
 }
 
@@ -218,4 +234,14 @@ pub fn offload_dir_in(
     dot_dir: &str,
 ) -> PathBuf {
     harness_context::offload_dir_in(override_home, user_home, dot_dir)
+}
+
+#[cfg(test)]
+mod hint_tests {
+    #[test]
+    fn a_git_metadata_denial_says_why() {
+        let hint = super::git_denial_hint("fatal: cannot copy '/x/hooks/pre-commit.sample' to '/t/repo/.git/hooks/pre-commit.sample': Operation not permitted");
+        assert!(hint.contains("read-only here, by design"));
+        assert_eq!(super::git_denial_hint("rm: /x: Operation not permitted"), "");
+    }
 }

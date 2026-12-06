@@ -604,6 +604,15 @@ fn shift_tab_cycles_ask_and_auto() {
     app.on_event(AppEvent::ModeChanged(Mode::Auto));
     assert_eq!(app.mode, Mode::Auto);
 
+    // An open approval card offers it too: the mode flips, the card stays for its answer.
+    app.on_event(AppEvent::ModeChanged(Mode::Ask));
+    let (tx, _rx) = oneshot::channel();
+    let info = PermissionInfo { tool_call_id: "t-tab".into(), tool_name: "shell".into(), title: "Run shell".into(), kind: ToolKind::Execute, raw_input: None, always_label: None, reason: None };
+    app.on_event(AppEvent::PermissionRequested { info, decision: tx });
+    assert_eq!(app.on_key(key(KeyCode::BackTab)), Some(Effect::SetMode(Mode::Auto)));
+    assert_eq!(app.pending.len(), 1, "the card still waits for a/r");
+    app.pending.clear();
+
     // An open completion menu keeps the key.
     type_text(&mut app, "/hel");
     assert!(app.menu.is_some());

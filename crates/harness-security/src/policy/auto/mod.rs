@@ -361,8 +361,10 @@ enum Tok {
     Op(String),
 }
 
-/// Shell words and operators, quotes removed. A backslash or an unclosed quote is refused: the judge does not guess
-/// how the shell would read it.
+/// Shell words and operators, quotes removed. An unclosed quote, a backslash outside quotes, and a backslash inside
+/// double quotes that escapes something (`$`, `` ` ``, `"`, `\`, newline) are refused: the judge does not guess how
+/// the shell would read them. Inside double quotes any other backslash is literal in sh and bash (`grep "a\|b"`), so
+/// it is kept as a plain character.
 fn tokenize(cmd: &str) -> Result<Vec<Tok>, &'static str> {
     let mut out = Vec::new();
     let mut word = String::new();
@@ -381,7 +383,10 @@ fn tokenize(cmd: &str) -> Result<Vec<Tok>, &'static str> {
                 loop {
                     match chars.next() {
                         Some(q) if q == c => break,
-                        Some('\\') if c == '"' => return Err("a backslash escape"),
+                        Some('\\') if c == '"' => match chars.peek() {
+                            Some(n) if !matches!(n, '$' | '`' | '"' | '\\' | '\n') => word.push('\\'),
+                            _ => return Err("a backslash escape"),
+                        },
                         Some(ch) => word.push(ch),
                         None => return Err("an unclosed quote"),
                     }

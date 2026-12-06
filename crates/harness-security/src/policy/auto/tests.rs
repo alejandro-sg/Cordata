@@ -37,7 +37,7 @@ fn edits_inside_the_project_or_a_writable_folder_are_allowed() {
 
 #[test]
 fn offline_commands_are_allowed() {
-    for cmd in ["cargo test -p harness", "ls -la && git status", "cargo build 2>&1 | tail -n 20", "make test >> log.txt", "cargo test > /dev/null", "echo $HOME", "git checkout -b feat", "git restore --staged a.rs", "git clean -n", "find . -name '*.rs'"] {
+    for cmd in ["cargo test -p harness", "ls -la && git status", "cargo build 2>&1 | tail -n 20", "make test >> log.txt", "cargo test > /dev/null", "echo $HOME", "git checkout -b feat", "git restore --staged a.rs", "git clean -n", "find . -name '*.rs'", r#"grep -rn "write_atomic\|private_dir" crates/harness-store/src"#] {
         assert_eq!(run(cmd, false), allow("sandboxed, offline"), "{cmd:?}");
     }
 }
@@ -230,6 +230,11 @@ fn unparsable_input_fails_closed() {
     assert_eq!(run("echo 'unclosed", false), ask("cannot parse the command: an unclosed quote"));
     assert_eq!(run("r\\m -rf src", false), ask("cannot parse the command: a backslash escape"));
     assert_eq!(run("echo \"a\\\"b\"", false), ask("cannot parse the command: a backslash escape"));
+    // Inside double quotes a backslash before anything but $ ` " \ newline is literal: kept, not an escape.
+    assert_eq!(tokenize(r#"grep -n "a\|b" f"#), Ok(vec![Tok::Word("grep".into()), Tok::Word("-n".into()), Tok::Word(r"a\|b".into()), Tok::Word("f".into())]));
+    for escaping in [r#"echo "a\$(id)""#, r#"echo "a\`id`""#, r#"echo "a\\b""#, "echo \"a\\\nb\""] {
+        assert_eq!(run(escaping, false), ask("cannot parse the command: a backslash escape"), "{escaping}");
+    }
     assert!(asks(&run("echo hi >", false), "a redirection without a target"));
 }
 

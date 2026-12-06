@@ -328,6 +328,9 @@ impl App {
             return self.on_key_note(key);
         }
         let decision = match key.code {
+            // The card offers it ("⇧Tab auto mode"): the mode flips for the calls after this one, which still needs
+            // an answer here.
+            KeyCode::BackTab => return Some(self.cycle_mode()),
             KeyCode::Char('d' | 'D') => {
                 self.diff_expanded = !self.diff_expanded;
                 return None;
