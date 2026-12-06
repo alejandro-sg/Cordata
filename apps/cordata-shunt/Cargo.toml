@@ -1,6 +1,6 @@
 [package]
 name = "cordata-shunt"
-description = "L4 shunt: deny-only PreToolUse hook for claude, agy and grok, and a local-only answering MCP server (shunt plan S6, S8)"
+description = "L4 shunt: deny-only PreToolUse hook for claude, agy and grok, and an Ollama-only answering MCP server (shunt plan S6, S8)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

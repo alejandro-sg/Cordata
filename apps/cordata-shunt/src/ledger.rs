@@ -1,6 +1,6 @@
 //! The shunt's own measured-token ledger: one JSON line per deny or answer, under `<cordata home>/shunt/`.
 //!
-//! Two numbers are kept apart on purpose. `worker_*` are what the local model was sent and returned (measured when the
+//! Two numbers are kept apart on purpose. `worker_*` are what the Ollama model was sent and returned (measured when the
 //! provider reports it, else estimated and marked so). `avoided_est` is the estimate of subscription tokens the deny or
 //! the answer kept out of a subscription context: the files' size over four. It is never added to the measured ones.
 

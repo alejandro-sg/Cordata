@@ -1,4 +1,4 @@
-//! The shunt's answering request, as text: what `cordata-shunt mcp` sends a local model, and what the bench grades.
+//! The shunt's answering request, as text: what `cordata-shunt mcp` sends its Ollama model, and what the bench grades.
 //!
 //! Pure: the caller reads the files. Each file is fenced by a marker that does not occur in its text, so a file that
 //! contains the closing marker cannot end its own block early (Spotify's script did not escape this).

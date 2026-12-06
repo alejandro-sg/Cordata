@@ -108,11 +108,11 @@ pub fn parse(command: &str) -> Vec<Segment> {
                 }
             }
             '\\' => {
-                if let Some(n) = chars.next() {
-                    if n != '\n' {
-                        in_word = true;
-                        word.push(n);
-                    }
+                if let Some(n) = chars.next()
+                    && n != '\n'
+                {
+                    in_word = true;
+                    word.push(n);
                 }
             }
             ' ' | '\t' => finish_word(&mut seg, &mut word, &mut in_word, &mut pending),

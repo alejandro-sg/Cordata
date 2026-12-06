@@ -53,7 +53,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         Some("mcp") => {
             let config = Config::load(home().as_deref())?;
-            let server = mcp::Server { config, root: cwd(), home: home(), answerer: mcp::LocalModel::new()? };
+            let server = mcp::Server { config, root: cwd(), home: home(), answerer: mcp::OllamaModel::new()? };
             server.serve(std::io::stdin().lock(), std::io::stdout().lock()).map_err(|e| e.to_string())?;
             Ok(ExitCode::SUCCESS)
         }

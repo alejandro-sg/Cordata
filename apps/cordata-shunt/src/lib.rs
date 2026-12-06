@@ -4,7 +4,7 @@
 //!   would read, and prints that host's allow or deny document ([`shunt_core::hook`]). It calls no model, so it stays
 //!   inside the host's timeout.
 //! * `mcp`: a short JSON-RPC loop serving `outline` and one tool per mode (`bulk_read`, `summarize_log`, …). A mode's
-//!   answer comes from a model the local Ollama daemon runs (decision 7: file text stays on this machine).
+//!   answer comes from Ollama: Ollama Cloud (`ollama_cloud::`) or the local daemon, nothing else (decision 7).
 //! * `install`: writes the hook into a host's settings after the person approves the exact path.
 //!
 //! Measured tokens go to the binary's own ledger (`<cordata home>/shunt/ledger.jsonl`), separate from the estimate of

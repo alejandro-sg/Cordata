@@ -2,7 +2,7 @@
 //!
 //! Methods: `initialize`, `ping`, `tools/list`, `tools/call`; notifications get no reply. Tools: `outline` (no model)
 //! and one per mode in `modes.toml`. A mode tool takes `paths` inside the project and a `question`, reads the files
-//! here, and asks the local model. The subscription model sees only the answer.
+//! here, and asks the Ollama model. The subscription model sees only the answer.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use crate::{files, ledger};
 pub const SERVER_NAME: &str = "cordata_shunt";
 const PROTOCOL: &str = "2025-06-18";
 
-/// What answers a mode: the local model, or a script in tests.
+/// What answers a mode: the Ollama model, or a script in tests.
 pub trait Answerer {
     fn answer(&self, model: &str, system: &str, user: &str) -> Result<Answer, String>;
 }
@@ -29,22 +29,22 @@ pub struct Answer {
 }
 
 /// The local Ollama daemon through `harness-providers` (no second HTTP client).
-pub struct LocalModel {
+pub struct OllamaModel {
     runtime: tokio::runtime::Runtime,
 }
 
-impl LocalModel {
+impl OllamaModel {
     pub fn new() -> Result<Self, String> {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
         Ok(Self { runtime })
     }
 }
 
-impl Answerer for LocalModel {
+impl Answerer for OllamaModel {
     fn answer(&self, model: &str, system: &str, user: &str) -> Result<Answer, String> {
         use futures::StreamExt as _;
         use harness_core::provider::{Delta, Provider as _};
-        if let Some(why) = config::local_only(model) {
+        if let Some(why) = config::ollama_only(model) {
             return Err(why);
         }
         let provider = harness_providers::GenaiProvider::new(model).map_err(|e| e.to_string())?;
@@ -53,7 +53,10 @@ impl Answerer for LocalModel {
             let mut stream = provider
                 .stream(system, history, &[])
                 .await
-                .map_err(|e| format!("{model} on the local Ollama daemon: {e} (is it pulled? `ollama pull {model}`)"))?;
+                .map_err(|e| match model.strip_prefix("ollama_cloud::") {
+                    Some(_) => format!("{model} on Ollama Cloud: {e} (key: `make key` stores cordata-ollama-api-key)"),
+                    None => format!("{model} on the local Ollama daemon: {e} (is it pulled? `ollama pull {model}`)"),
+                })?;
             let mut answer = Answer::default();
             while let Some(delta) = stream.next().await {
                 match delta.map_err(|e| e.to_string())? {
@@ -249,8 +252,8 @@ mod tests {
     }
 
     #[test]
-    fn the_real_backend_refuses_a_cloud_model_before_any_request() {
-        let err = LocalModel::new().unwrap().answer("kimi-k3:cloud", "s", "u").unwrap_err();
-        assert!(err.contains("local-only"), "{err}");
+    fn the_real_backend_refuses_a_non_ollama_model_before_any_request() {
+        let err = OllamaModel::new().unwrap().answer("claude-sonnet-5-5", "s", "u").unwrap_err();
+        assert!(err.contains("decision 7"), "{err}");
     }
 }
