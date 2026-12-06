@@ -47,15 +47,7 @@ pub fn state_dir_in(cordata_home: Option<std::ffi::OsString>, home: Option<std::
         .map(|h| h.join("economizer"))
 }
 
-/// Writes `bytes` to `path` through a sibling temp file, so a crash never leaves a half-written store.
-pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
-}
+pub(crate) use harness_security::fsio::write_atomic;
 
 /// First 16 hex characters of the SHA-1 of `text`: a stable id for repository paths and offloaded files.
 pub fn short_id(text: &str) -> String {

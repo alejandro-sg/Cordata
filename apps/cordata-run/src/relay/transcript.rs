@@ -29,6 +29,18 @@ pub struct Extract {
     pub last_reply: Option<String>,
     /// The session's model id, from the newest assistant line.
     pub model: Option<String>,
+    /// Non-empty lines read, and how many of them were not understood: not JSON (the cut first line of a tail
+    /// included), or a `user`/`assistant` line whose `message` has a shape this reader does not know. A high share
+    /// means Claude's format changed.
+    pub lines: usize,
+    pub not_understood: usize,
+}
+
+impl Extract {
+    /// True when more than 20% of the lines, and more than 5, were not understood.
+    pub fn format_drifted(&self) -> bool {
+        self.not_understood > 5 && self.not_understood * 5 > self.lines
+    }
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -79,8 +91,12 @@ pub fn extract(text: &str) -> Extract {
     let mut calls: HashMap<String, String> = HashMap::new();
     let mut prompts: Vec<String> = Vec::new();
     let mut failures: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        out.lines += 1;
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            out.not_understood += 1;
+            continue;
+        };
         let kind = entry.get("type").and_then(Value::as_str).unwrap_or("");
         if !matches!(kind, "user" | "assistant") {
             continue;
@@ -88,7 +104,10 @@ pub fn extract(text: &str) -> Extract {
         if entry.get("isSidechain").and_then(Value::as_bool) == Some(true) || entry.get("isMeta").and_then(Value::as_bool) == Some(true) {
             continue;
         }
-        let Some(message) = entry.get("message") else { continue };
+        let Some(message) = entry.get("message") else {
+            out.not_understood += 1;
+            continue;
+        };
         match (kind, message.get("content")) {
             ("user", Some(Value::String(s))) => {
                 if let Some(p) = typed(s) {
@@ -170,7 +189,7 @@ pub fn extract(text: &str) -> Extract {
                     }
                 }
             }
-            _ => {}
+            _ => out.not_understood += 1,
         }
     }
     let skip = prompts.len().saturating_sub(MAX_PROMPTS);
@@ -187,6 +206,21 @@ mod tests {
 
     fn lines(items: &[Value]) -> String {
         items.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn lines_it_cannot_read_are_counted_and_a_high_share_is_drift() {
+        let ok = json!({"type": "user", "message": {"content": "hi"}}).to_string();
+        let unknown = json!({"type": "assistant", "message": {"content": {"parts": []}}}).to_string();
+        let no_message = json!({"type": "user", "content": "hi"}).to_string();
+        let skipped = json!({"type": "attachment"}).to_string();
+        let e = extract(&[ok.as_str(), "not json", &unknown, &no_message, &skipped, ""].join("\n"));
+        assert_eq!((e.lines, e.not_understood), (5, 3), "other line types are understood-and-skipped");
+        assert!(!e.format_drifted(), "three is not enough");
+        let many = vec![unknown.as_str(); 8].into_iter().chain([ok.as_str(); 4]).collect::<Vec<_>>().join("\n");
+        assert!(extract(&many).format_drifted());
+        let few = vec![unknown.as_str(); 8].into_iter().chain([ok.as_str(); 80]).collect::<Vec<_>>().join("\n");
+        assert!(!extract(&few).format_drifted(), "8 of 88 is under 20%");
     }
 
     #[test]
@@ -233,7 +267,8 @@ mod tests {
             json!({"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}}),
         ]);
         let e = extract(&("{\"partial\": tru".to_owned() + "\n" + &text));
-        assert_eq!(e, Extract::default());
+        assert_eq!(e, Extract { lines: 8, not_understood: 1, ..Extract::default() }, "only the cut first line is not understood");
+        assert!(!e.format_drifted());
     }
 
     #[test]

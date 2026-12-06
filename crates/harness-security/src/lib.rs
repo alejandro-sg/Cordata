@@ -8,6 +8,7 @@
 
 pub mod credentials;
 pub mod env;
+pub mod fsio;
 pub mod guard;
 pub mod policy;
 pub mod redact;

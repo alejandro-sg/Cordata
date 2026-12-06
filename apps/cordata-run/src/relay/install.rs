@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cordata_shunt::install::{read_settings, shell_quote, write_settings};
+use cordata_shunt::install::{read_settings, shell_quote, write_settings_rebased};
 use serde_json::{Value, json};
 
 use super::relay_dir;
@@ -132,7 +132,20 @@ pub fn main(home: &Path, opts: Options) -> i32 {
         eprintln!("cordata relay install: {}: {e}", chain_file.display());
         return 1;
     }
-    if let Err(e) = write_settings(&path, &next) {
+    // Claude may have written the file while we waited (or at the prompt): redo only our edit on what is there now.
+    let redo = |fresh: Value| {
+        // Someone else replaced the status line itself: chaining their new command would not match chain.json.
+        if fresh.get("statusLine") != settings.get("statusLine") {
+            return Err("the status line changed while we waited; run `cordata relay install` again".to_owned());
+        }
+        if opts.remove {
+            Ok(without_status_line(fresh, kept.as_deref()))
+        } else {
+            let binary = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cordata-run"));
+            with_status_line(fresh, &binary, opts.chain.as_deref(), kept.as_deref()).map(|(s, _)| s)
+        }
+    };
+    if let Err(e) = write_settings_rebased(&path, &settings, &next, redo) {
         eprintln!("cordata relay install: {e}");
         return 1;
     }

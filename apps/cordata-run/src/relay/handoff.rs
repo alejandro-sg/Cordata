@@ -186,6 +186,9 @@ pub fn main(home: &Path, opts: Options) -> i32 {
             Extract::default()
         }
     };
+    if extract.format_drifted() {
+        eprintln!("relay: {} transcript lines not understood (Claude's format may have changed)", extract.not_understood);
+    }
     let base = session.base_head.clone().unwrap_or_else(|| "HEAD".into());
     let git = |args: &[&str]| git(cwd, args, GIT_TIMEOUT).unwrap_or_default();
     let stat = git(&["diff", "--no-ext-diff", "--stat", &base]);

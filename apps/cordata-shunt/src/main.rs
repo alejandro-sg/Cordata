@@ -86,10 +86,12 @@ fn install_cmd(args: &[String]) -> Result<ExitCode, String> {
         }
     }
     // The hook file, then (in a project) the MCP server the deny reason points the model at.
-    let mut writes = Vec::new();
+    type Edit<'a> = Box<dyn Fn(serde_json::Value) -> Result<serde_json::Value, String> + 'a>;
+    let mut writes: Vec<(PathBuf, serde_json::Value, serde_json::Value, Edit)> = Vec::new();
     let before = install::read_settings(&path)?;
     let after = if remove { install::without_hook(before.clone()) } else { install::with_hook(before.clone(), install::entry(host, &binary))? };
-    writes.push((path, before, after));
+    let hook_edit: Edit = Box::new(|v| if remove { Ok(install::without_hook(v)) } else { install::with_hook(v, install::entry(host, &binary)) });
+    writes.push((path, before, after, hook_edit));
     if scope == install::Scope::Project {
         let mcp = install::mcp_target(&cwd);
         let before = install::read_settings(&mcp)?;
@@ -101,23 +103,29 @@ fn install_cmd(args: &[String]) -> Result<ExitCode, String> {
             (true, false) => install::without_mcp(before.clone()),
             (true, true) => before.clone(),
         };
-        writes.push((mcp, before, after));
+        let (bin_ref, keep) = (&binary, others_keep_it);
+        let mcp_edit: Edit = Box::new(move |v| match (remove, keep) {
+            (false, _) => install::with_mcp(v, bin_ref),
+            (true, false) => Ok(install::without_mcp(v)),
+            (true, true) => Ok(v),
+        });
+        writes.push((mcp, before, after, mcp_edit));
     }
-    writes.retain(|(_, before, after)| before != after);
+    writes.retain(|(_, before, after, _)| before != after);
     if writes.is_empty() {
         println!("already as asked; nothing to write");
         return Ok(ExitCode::SUCCESS);
     }
-    for (path, _, after) in &writes {
+    for (path, _, after, _) in &writes {
         println!("{}:\n{}", path.display(), serde_json::to_string_pretty(after).expect("serializes"));
     }
-    let paths: Vec<&Path> = writes.iter().map(|(p, _, _)| p.as_path()).collect();
+    let paths: Vec<&Path> = writes.iter().map(|(p, ..)| p.as_path()).collect();
     if !flag(args, "--yes") && !confirm(&paths)? {
         println!("not written");
         return Ok(ExitCode::from(1));
     }
-    for (path, _, after) in &writes {
-        install::write_settings(path, after)?;
+    for (path, before, after, edit) in writes {
+        install::write_settings_rebased(&path, &before, &after, edit)?;
         println!("written: {}", path.display());
     }
     if remove {
