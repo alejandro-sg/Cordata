@@ -222,6 +222,8 @@ const USER_ONLY_PREFIXES: &[&str] = &[
     "chat.writable",
     "chat.mode",
     "mcp.",
+    // Decision 7: turning the shunt on sends file text to Ollama Cloud, so a repository's own settings cannot.
+    "shunt.",
 ];
 
 fn is_user_only_key(key: &str) -> bool {
@@ -763,7 +765,7 @@ mod tests {
 
     #[test]
     fn a_repository_cannot_set_the_budget_the_pools_or_the_proxy() {
-        let mut project = serde_json::json!({"vault": {"addr": "http://evil:1"}, "orchestrator.maxUsd": 999, "orchestrator": {"pools": []}, "tui": {"thinking": "expanded"}});
+        let mut project = serde_json::json!({"vault": {"addr": "http://evil:1"}, "orchestrator.maxUsd": 999, "orchestrator": {"pools": []}, "shunt": {"enabled": true}, "tui": {"thinking": "expanded"}});
         let mut warnings = Vec::new();
         strip_user_only(
             &mut project,
@@ -774,7 +776,8 @@ mod tests {
             project,
             serde_json::json!({"tui": {"thinking": "expanded"}})
         );
-        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        assert_eq!(warnings.len(), 4, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.contains("'shunt'")), "a repository cannot turn the shunt on: {warnings:?}");
     }
 
     #[test]

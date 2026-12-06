@@ -382,6 +382,12 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
         &environ,
     );
     notes.extend(dropped);
+    let (specs, refusing) = config::runnable_specs(specs, proxy.is_some());
+    notes.extend(refusing);
+    if specs.is_empty() {
+        eprintln!("cordata-run: no worker can run here: {}", notes.join("; "));
+        return Err(NO_EGRESS);
+    }
     let mode = resolve_dispatch_mode(
         args.dispatch.as_deref(),
         &settings,

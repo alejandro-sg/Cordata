@@ -327,6 +327,28 @@ pub fn workers(
     out
 }
 
+/// The families whose workers cannot run under `orchestrator.egress` rules (they refuse every step; see [`workers`]).
+pub const NO_EGRESS_FAMILIES: [&str; 2] = ["ollama", "ollama_local"];
+
+/// `specs` without the workers that would refuse every step of this run, and a note naming them. With egress rules the
+/// native Ollama workers refuse; left in, the router would spend each step's retries on them (one family, three
+/// models, the same refusal) before the run fails, while Claude and agy sat ready.
+pub fn runnable_specs(specs: Vec<Spec>, egress_rules: bool) -> (Vec<Spec>, Option<String>) {
+    if !egress_rules {
+        return (specs, None);
+    }
+    let (kept, dropped): (Vec<Spec>, Vec<Spec>) =
+        specs.into_iter().partition(|s| !NO_EGRESS_FAMILIES.contains(&s.candidate.family.as_str()));
+    let note = (!dropped.is_empty()).then(|| {
+        format!(
+            "{} worker(s) of {} left out: they cannot enforce orchestrator.egress rules yet",
+            dropped.len(),
+            NO_EGRESS_FAMILIES.join(" and ")
+        )
+    });
+    (kept, note)
+}
+
 /// `orchestrator.egress`: allow rules for the coding CLIs (empty: the Vault switch decides, as before).
 pub fn egress_rules(settings: &Settings) -> Vec<String> {
     setting(settings, "orchestrator.egress")
@@ -347,9 +369,17 @@ pub fn egress(
     if !rules.is_empty() {
         return crate::egress::start(&rules).map(Some);
     }
-    VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone())
-        .env()
-        .map(|_| None)
+    VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone()).env().map(|_| None).map_err(|refused| {
+        // A project file that set `orchestrator.egress` or `vault.*` is the usual reason; say so, or the refusal reads
+        // as though the setting were never made.
+        let ignored: Vec<&str> = settings
+            .warnings
+            .iter()
+            .filter(|w| w.contains("'orchestrator.egress") || w.contains("'vault."))
+            .map(String::as_str)
+            .collect();
+        if ignored.is_empty() { refused } else { format!("{refused}\n  {}", ignored.join("\n  ")) }
+    })
 }
 
 /// `specs` without the agy models the installed CLI does not offer (`agy models`), and a note naming them. When the
@@ -422,6 +452,17 @@ mod tests {
             "a family with no model named keeps its roster"
         );
         assert_eq!(narrow_models(all.clone(), &[]).len(), all.len());
+    }
+
+    #[test]
+    fn egress_rules_leave_out_the_workers_that_would_refuse_every_step() {
+        let all = specs(&["claude_code".to_owned(), "antigravity".to_owned(), "ollama".to_owned(), "ollama_local".to_owned()]);
+        let (open, note) = runnable_specs(all.clone(), false);
+        assert_eq!((open.len(), note), (all.len(), None));
+        let (kept, note) = runnable_specs(all, true);
+        assert!(!kept.is_empty() && kept.iter().all(|s| !NO_EGRESS_FAMILIES.contains(&s.candidate.family.as_str())));
+        assert!(kept.iter().any(|s| s.candidate.family == "claude_code"));
+        assert!(note.unwrap().contains("cannot enforce orchestrator.egress"));
     }
 
     /// S0b: every antigravity roster slug is one `agy models` listed on this machine (agy 1.5.25).

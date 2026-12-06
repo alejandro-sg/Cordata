@@ -291,6 +291,9 @@ pub fn audit_profile(root: &str, home: &str) -> String {
         r#"(allow network-outbound (remote ip "localhost:*") (remote unix-socket))"#.to_owned(),
         format!("(deny file-write* (subpath \"{real}\"))"),
         format!("(allow file-write* (regex #\"^{}/(.*/)?({caches})(/|$)\"))", scope::ere(&real)),
+        // Cargo makes a missing `target` as a temporary sibling (`target` and six random characters) and renames it (spelled out: Seatbelt's regex has no `{6}`),
+        // so a fresh checkout's first build needs that one name too; without it the build check is turned off.
+        format!("(allow file-write* (regex #\"^{}/target[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9](/|$)\"))", scope::ere(&real)),
     ];
     base[..2].iter().chain(rules.iter()).chain(base[2..].iter()).cloned().collect::<Vec<_>>().join("\n") + "\n"
 }
@@ -952,6 +955,7 @@ mod tests {
         assert_eq!(lines[2], "(deny network-outbound)");
         assert!(lines[5].contains("__pycache__|") && lines[5].contains("node_modules/\\.cache"), "{}", lines[5]);
         assert!(p.contains(".aws"));
+        assert!(lines[6].contains("/target[A-Za-z0-9][A-Za-z0-9]"), "{}", lines[6]);
     }
 }
 

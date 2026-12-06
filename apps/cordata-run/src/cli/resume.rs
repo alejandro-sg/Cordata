@@ -107,6 +107,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         }
     };
     let (specs, _) = config::live_specs(config::only_models(config::specs(&families), &settings), &environ);
+    let (specs, _) = config::runnable_specs(specs, proxy.is_some());
     let checkpoints = Arc::new(GitCheckpoints::new(Store::new(&home)));
     let control_file = machine::artifacts_dir(&home, run_id).join("control.ndjson");
     if control_file.exists() {
