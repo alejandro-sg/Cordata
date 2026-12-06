@@ -370,6 +370,16 @@ pub fn check_agy() -> Check {
     }
 }
 
+pub fn check_grok() -> Check {
+    match which("grok", "CORDATA_GROK_BIN", ".local/bin/grok") {
+        None => check("Grok CLI", Level::Warn, "not installed — its pool stays unreported", "optional: install Grok Build, then sign in once with `grok`"),
+        Some(bin) => {
+            let v = run(&[&bin.to_string_lossy(), "--version"]).unwrap_or_else(|| "unknown version".into());
+            check("Grok CLI", Level::Ok, format!("{} ({})", v.lines().next().unwrap_or(""), bin.display()), "")
+        }
+    }
+}
+
 pub fn check_ollama() -> Check {
     let base = std::env::var("OLLAMA_BASE_URL").unwrap_or_else(|_| "http://localhost:11434".into());
     let base = base.trim_end_matches('/');
@@ -549,6 +559,14 @@ pub fn check_vault(settings: &Settings) -> Check {
             "",
         );
     }
+    if let Some(rules) = settings.get("orchestrator.egress").and_then(Value::as_array).filter(|r| !r.is_empty()) {
+        return check(
+            "agent vault",
+            Level::Ok,
+            format!("off; orchestrator.egress lets the coding CLIs reach {} host rule(s) through the run's own proxy", rules.len()),
+            "",
+        );
+    }
     if std::env::var_os("CORDATA_VAULT_DIRECT").is_some_and(|v| !v.is_empty()) {
         return check(
             "agent vault",
@@ -560,8 +578,8 @@ pub fn check_vault(settings: &Settings) -> Check {
     check(
         "agent vault",
         Level::Warn,
-        "off — `cordata run` refuses to start the coding CLIs without it unless you pass --allow-direct",
-        "set vault.enabled and start the vault, or run with --allow-direct while developing",
+        "off — `cordata run` refuses to start the coding CLIs without a way out",
+        "list the hosts they may reach in orchestrator.egress (docs/orchestrator.md), or set vault.enabled",
     )
 }
 
@@ -655,6 +673,7 @@ pub fn run_checks(cwd: &Path) -> Vec<Check> {
         check_cli_linked(),
         check_claude(),
         check_agy(),
+        check_grok(),
         check_ollama(),
         check_model_key(),
         check_ripgrep(),
@@ -793,6 +812,9 @@ mod tests {
         assert_eq!(check_vault(&flat).level, Level::Ok);
         let (_d, none) = settings_with("{}", "{}");
         assert_eq!(check_pools(&none).level, Level::Warn);
+        assert!(check_vault(&none).fix.contains("orchestrator.egress"));
+        let (_d, egress) = settings_with(r#"{"orchestrator":{"egress":["api.anthropic.com:443"]}}"#, "{}");
+        assert_eq!(check_vault(&egress).level, Level::Ok);
     }
 
     #[test]

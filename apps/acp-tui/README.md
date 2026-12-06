@@ -51,8 +51,8 @@ Shared visual identity with the native app ("The Rope"):
 | anything, while the agent works | queues as the next turn; Esc stops the turn and puts the queue back in the box |
 
 `/diff`, `/copy` and `/export [file]` do what they say. `/context` itemises what the prompt holds (instructions, skills,
-tools, history), `/model [name]` switches the model and keeps the conversation, `/status` shows the session, mode, model
-and quota pools, `/run [goal]` starts an orchestrated run from this thread, and `/floorplan [html]` maps the project.
+tools, history), `/model [name]` switches the model and keeps the conversation, `/status` shows the session, engine, mode and
+instructions (F2 shows the quota pools), `/run [goal]` starts an orchestrated run from this thread, and `/floorplan [html]` maps the project.
 `/history` lists this project's saved sessions,
 `/resume [id]` continues one (`acp-tui --resume` at start-up), `/forget` deletes them, and `/permissions` shows the rules,
 network and write scope commands run under. Any `*.md` in `.cordata/commands/` (or `.claude/commands/`) becomes `/name`, with `$ARGUMENTS`.

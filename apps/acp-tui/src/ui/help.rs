@@ -20,6 +20,7 @@ const KEYS: &[(&str, &str)] = &[
         "a / r / s",
         "allow / reject / always-allow (saves a rule) in the approval box",
     ),
+    ("Shift+Tab", "ask ↔ auto: in auto, calls shown safe (offline, in the project) run without asking"),
     (
         "Ctrl+R",
         "expand or collapse reasoning (applies to new output)",
@@ -31,6 +32,9 @@ const KEYS: &[(&str, &str)] = &[
     ("Up / Down", "earlier / later prompts"),
     ("? / F1", "this help"),
     ("F2", "the floor: pools, attention, and the shunt policy"),
+    ("F4", "review the working tree's changes"),
+    ("Ctrl+K", "the command deck: every mode, model, view and command"),
+    ("Ctrl+N / Ctrl+G", "another session / the next session that needs you"),
     ("Ctrl+Q", "quit"),
 ];
 

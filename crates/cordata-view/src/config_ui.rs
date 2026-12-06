@@ -203,6 +203,11 @@ impl App {
             lines.push(format!("folder   {}", tidy(Path::new(&session.cwd))));
             lines.push(format!("engine   {}", session.transport));
         }
+        lines.push(match self.mode {
+            harness::Mode::Ask => "mode     ask: you answer each call no rule decides (Shift+Tab: auto)".to_owned(),
+            harness::Mode::Auto => "mode     auto: calls shown safe run without asking (Shift+Tab: ask)".to_owned(),
+        });
+        lines.push("pools    F2 opens the floor: quota left per pool, runs, the shunt".to_owned());
         let found = self.store().map(|store| instruction_files(&store)).unwrap_or_default();
         lines.push(if found.is_empty() {
             "instructions  none (add CORDATA.md, AGENTS.md or CLAUDE.md)".to_owned()

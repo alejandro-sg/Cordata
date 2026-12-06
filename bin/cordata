@@ -57,7 +57,7 @@ Cordata — AI Coding Assistant & Autonomous Orchestrator
   cordata evolve [TARGET] [OPTS]   Recursive self-improvement cycle across Iron Gates
   cordata floorplan [OPTIONS]      Architectural map & active-work visualizer (--html to open)
   cordata doctor                   Check the CLIs, providers and settings Cordata leans on
-  cordata relay [--to T] [--print]  Carry this claude session to agy or grok (relay install first)
+  cordata relay [--to T] [--print]  Continue this claude session in agy or grok (relay install first)
   cordata shunt install --host H    Block oversized reads for claude or grok here; bulk_read answers on Ollama
   cordata app [OPTIONS]            Launch native desktop application (GPUI Canvas)
   cordata tui [OPTIONS]            The terminal client with its own options
