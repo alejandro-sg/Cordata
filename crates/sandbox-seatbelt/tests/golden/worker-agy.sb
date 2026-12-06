@@ -1,3 +1,4 @@
+(allow file-read-metadata (literal "/Users/golden/.gemini"))
 (allow file-read* file-write* (subpath "/Users/golden/.gemini/antigravity-cli"))
 (allow file-read* (subpath "/Users/golden/.gemini/config"))
 (deny file-write* (subpath "/Users/golden/.gemini/antigravity-cli/bin") (subpath "/Users/golden/.gemini/antigravity-cli/builtin") (subpath "/Users/golden/.gemini/antigravity-cli/updater") (subpath "/Users/golden/.gemini/antigravity-cli/mcp") (literal "/Users/golden/.gemini/antigravity-cli/settings.json"))

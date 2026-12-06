@@ -42,6 +42,12 @@ mod tests {
         assert!(!touch(&agy, ".gemini/config/mcp_config.json"), "config is read-only");
         assert!(!touch(&agy, ".gemini/antigravity-cli/bin/agy"), "agy cannot replace its own binary");
         assert!(!touch(&agy, ".gemini/antigravity-cli/settings.json"), "nor its settings");
+        let run = |profile: &str, argv: &[&str]| {
+            std::process::Command::new("/usr/bin/sandbox-exec").arg("-p").arg(profile).args(argv).output().unwrap().status.success()
+        };
+        let gemini = format!("{h}/.gemini");
+        assert!(run(&agy, &["/usr/bin/stat", &gemini]), "SQLite lstats each parent of agy's conversation store");
+        assert!(!run(&agy, &["/bin/ls", &gemini]), "but agy still cannot list ~/.gemini");
         std::fs::write(home.join(".gemini/antigravity-cli/bin/agy"), "orig").unwrap();
         let link = std::process::Command::new("/usr/bin/sandbox-exec")
             .args(["-p", &agy, "/bin/ln", &format!("{h}/.gemini/antigravity-cli/bin/agy"), &format!("{h}/.gemini/antigravity-cli/x")])

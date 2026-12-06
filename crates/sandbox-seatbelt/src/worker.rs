@@ -14,9 +14,13 @@ pub fn base_profile(home: &str) -> Vec<String> {
 /// What the Antigravity CLI itself needs under the denied `~/.gemini`, appended to *its* profile only (the last
 /// matching rule wins): its state folder read-write, its config read-only. What it later runs outside any sandbox stays
 /// shut — its binaries, updater, MCP and settings files — so a confined worker cannot plant code or a server there.
+///
+/// `~/.gemini` itself answers `lstat` and nothing more: SQLite 3.4x resolves a database path one folder at a time, and
+/// a refused `lstat` on the parent made every conversation store fail to open, so no headless run could be resumed.
 pub fn agy_home_rules(home: &str) -> Vec<String> {
     let cli = format!("{home}/.gemini/antigravity-cli");
     let mut lines = vec![
+        format!("(allow file-read-metadata (literal {}))", quote(&format!("{home}/.gemini"))),
         format!("(allow file-read* file-write* (subpath {}))", quote(&cli)),
         format!("(allow file-read* (subpath {}))", quote(&format!("{home}/.gemini/config"))),
     ];
