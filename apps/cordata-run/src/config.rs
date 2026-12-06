@@ -301,6 +301,10 @@ pub fn workers(
     if setting_bool(settings, "orchestrator.allowFable", false) {
         claude_worker = claude_worker.allow_fable(true);
     }
+    // The shunt (shunt plan S8) stays off unless `shunt.enabled` is set: decision 8 sets no threshold that turns it on.
+    if setting_bool(settings, "shunt.enabled", false) {
+        claude_worker = claude_worker.shunt(shunt_binary(environ));
+    }
     out.insert("claude_code".into(), Arc::new(claude_worker));
     out.insert(
         "antigravity".into(),
@@ -447,4 +451,13 @@ mod tests {
             assert!(!models.contains(&gone), "{gone}");
         }
     }
+}
+
+/// `cordata-shunt` beside this binary (a release build puts them together), else on `PATH`.
+fn shunt_binary(environ: &HashMap<String, String>) -> Option<claude::ShuntGrant> {
+    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("cordata-shunt"))).filter(|p| p.is_file());
+    let on_path = || {
+        environ.get("PATH")?.split(':').map(|d| std::path::Path::new(d).join("cordata-shunt")).find(|p| p.is_file())
+    };
+    beside.or_else(on_path).map(|command| claude::ShuntGrant { command })
 }

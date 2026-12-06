@@ -509,7 +509,8 @@ fn read_file(args: &Value, cwd: &Path, offload: &Path) -> Result<String, String>
     Ok(out)
 }
 
-fn outline(text: &str) -> String {
+/// Definition lines of a source or markdown text, numbered: what `code_outline` returns and the shunt quotes in a deny.
+pub fn outline(text: &str) -> String {
     let def = Regex::new(
         r"^\s*(pub(\([^)]*\))?\s+)?(async\s+)?(unsafe\s+)?(fn|struct|enum|trait|impl|mod|class|def|function|interface|type|export)\b|^#{1,4}\s",
     )

@@ -20,6 +20,7 @@ pub fn hook(host: Host, decision: &Decision) -> Value {
     match host {
         Host::Claude => json!({
             "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
                 "permissionDecisionReason": reason,
             }

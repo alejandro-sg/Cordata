@@ -204,6 +204,7 @@ pub struct CliWorker {
     seatbelt: Seatbelt,
     default_model: Option<String>,
     allow_fable: bool,
+    shunt: Option<crate::claude::ShuntGrant>,
     running: Mutex<HashMap<String, Running>>,
     last_quota: Mutex<Value>,
 }
@@ -228,6 +229,7 @@ impl CliWorker {
             seatbelt: Seatbelt::Auto,
             default_model: None,
             allow_fable: false,
+            shunt: None,
             running: Mutex::new(HashMap::new()),
             last_quota: Mutex::new(Value::Null),
         }
@@ -259,6 +261,12 @@ impl CliWorker {
     /// Lets a subscription Claude worker pass `fable`. Off unless `orchestrator.allowFable` is set.
     pub fn allow_fable(mut self, allow: bool) -> Self {
         self.allow_fable = allow;
+        self
+    }
+
+    /// Hands every task the shunt's MCP server (shunt plan S8). Off unless `shunt.enabled` is set (decision 8).
+    pub fn shunt(mut self, grant: Option<crate::claude::ShuntGrant>) -> Self {
+        self.shunt = grant;
         self
     }
 
@@ -439,10 +447,13 @@ impl CliWorker {
     /// (`worker::GAVE_UP`). Its conversation is resumed once with a note saying so, before the result counts as a failure.
     pub async fn execute(
         &self,
-        task: TaskPacket,
+        mut task: TaskPacket,
         resume: Option<&str>,
         events: EventSink,
     ) -> WorkerResult {
+        if let Some(grant) = &self.shunt {
+            task.extensions.insert(grant.clone());
+        }
         let first = self
             .attempt(task.clone(), resume, events.clone(), None)
             .await;

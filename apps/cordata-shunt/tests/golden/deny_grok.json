@@ -1,0 +1,4 @@
+{
+  "decision": "deny",
+  "reason": "src/big.rs is 3000 lines (limit 1200). Read only the part you need with offset and limit (that is always allowed), or ask the cordata_shunt MCP tool bulk_read a question about it."
+}

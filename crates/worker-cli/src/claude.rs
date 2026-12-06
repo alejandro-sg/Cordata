@@ -101,6 +101,28 @@ pub const BUS_READ_TOOLS: [&str; 3] = [
     "mcp__cordata_bus__peers",
 ];
 
+/// The shunt's tools (`cordata_shunt`), allowed only when the worker was given the shunt (shunt plan S8).
+pub const SHUNT_TOOLS: [&str; 6] = [
+    "mcp__cordata_shunt__outline",
+    "mcp__cordata_shunt__bulk_read",
+    "mcp__cordata_shunt__summarize_log",
+    "mcp__cordata_shunt__summarize_diff",
+    "mcp__cordata_shunt__draft_code",
+    "mcp__cordata_shunt__draft_tests",
+];
+
+/// The shunt's MCP server, by absolute path. A task extension: present only when `shunt.enabled` is set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShuntGrant {
+    pub command: std::path::PathBuf,
+}
+
+impl ShuntGrant {
+    fn server(&self) -> Value {
+        serde_json::json!({"command": self.command.display().to_string(), "args": ["mcp"]})
+    }
+}
+
 // `sudo` and `rm -rf` are denied too; kept separate so the table above stays aligned with the Python tuple's first block.
 const DENIED_MORE: [&str; 2] = ["Bash(sudo:*)", "Bash(rm -rf:*)"];
 
@@ -692,6 +714,10 @@ impl Dialect for ClaudeDialect {
                 &BUS_TOOLS[..]
             });
         }
+        let shunt = task.extensions.get::<ShuntGrant>();
+        if shunt.is_some() {
+            allowed.extend(&SHUNT_TOOLS[..]);
+        }
         let denied: Vec<&str> = DENIED_TOOLS
             .iter()
             .chain(DENIED_MORE.iter())
@@ -722,13 +748,16 @@ impl Dialect for ClaudeDialect {
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
-        // An explicit config is required with `--strict-mcp-config`. The bus is the only server; otherwise none.
-        let mcp = task
+        // An explicit config is required with `--strict-mcp-config`: the bus and the shunt when granted, else none.
+        let mut mcp = task
             .extensions
             .get::<peer_bus::BusGrant>()
-            .map(|bus| bus.mcp_config().to_string())
-            .unwrap_or_else(|| r#"{"mcpServers":{}}"#.to_owned());
-        argv.extend(["--mcp-config".into(), mcp]);
+            .map(|bus| bus.mcp_config())
+            .unwrap_or_else(|| serde_json::json!({"mcpServers": {}}));
+        if let Some(shunt) = shunt {
+            mcp["mcpServers"]["cordata_shunt"] = shunt.server();
+        }
+        argv.extend(["--mcp-config".into(), mcp.to_string()]);
         if let Some(usd) = task.budget_usd {
             argv.extend(["--max-budget-usd".into(), py_g(usd)]);
         }
@@ -869,5 +898,18 @@ mod tests {
             parse_claude_version("2.1.334 (Claude Code)"),
             Some((2, 1, 334))
         );
+    }
+
+    #[test]
+    fn the_shunt_joins_the_mcp_config_only_when_granted() {
+        let mut task = TaskPacket::new("t", harness_orchestra::Role::Execute, "do it", "/tmp");
+        let plain = ClaudeDialect.build_argv("claude", &task, None, None);
+        assert!(!plain.iter().any(|a| a.contains("cordata_shunt")));
+        task.extensions.insert(ShuntGrant { command: "/opt/bin/cordata-shunt".into() });
+        let argv = ClaudeDialect.build_argv("claude", &task, None, None);
+        let after = |flag: &str| argv.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone()).unwrap();
+        let mcp: Value = serde_json::from_str(&after("--mcp-config")).unwrap();
+        assert_eq!(mcp["mcpServers"]["cordata_shunt"], json!({"command": "/opt/bin/cordata-shunt", "args": ["mcp"]}));
+        assert!(after("--allowedTools").split(',').any(|t| t == "mcp__cordata_shunt__bulk_read"));
     }
 }

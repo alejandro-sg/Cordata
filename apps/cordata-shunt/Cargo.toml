@@ -1,0 +1,28 @@
+[package]
+name = "cordata-shunt"
+description = "L4 shunt: deny-only PreToolUse hook for claude, agy and grok, and a local-only answering MCP server (shunt plan S6, S8)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "cordata-shunt"
+path = "src/main.rs"
+
+[dependencies]
+shunt-core = { path = "../../crates/shunt-core" }
+harness-core = { path = "../../crates/harness-core" }
+harness-protocol = { path = "../../crates/harness-protocol" }
+harness-providers = { path = "../../crates/harness-providers" }
+harness-security = { path = "../../crates/harness-security" }
+harness-tools = { path = "../../crates/harness-tools" }
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

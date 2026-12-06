@@ -1813,6 +1813,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "cordata-shunt"
+version = "0.5.0"
+dependencies = [
+ "futures",
+ "harness-core",
+ "harness-protocol",
+ "harness-providers",
+ "harness-security",
+ "harness-tools",
+ "serde",
+ "serde_json",
+ "shunt-core",
+ "tempfile",
+ "tokio",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "cordata-theme"
 version = "0.5.0"
 
@@ -4050,6 +4068,7 @@ dependencies = [
  "harness-repomap",
  "serde",
  "serde_json",
+ "shunt-core",
  "tempfile",
 ]
 
