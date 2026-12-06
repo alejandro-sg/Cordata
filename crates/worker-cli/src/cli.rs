@@ -483,7 +483,11 @@ impl CliWorker {
             let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
             let spool = std::env::temp_dir().join(format!("cordata-shunt-{}-{call}-{nanos}.jsonl", std::process::id()));
-            task.extensions.insert(crate::claude::ShuntGrant { spool: Some(spool.clone()), ..grant.clone() });
+            let config = grant.config.as_deref().and_then(|user| {
+                let copy = spool.with_extension("toml");
+                std::fs::copy(user, &copy).ok().map(|_| copy)
+            });
+            task.extensions.insert(crate::claude::ShuntGrant { spool: Some(spool.clone()), config, ..grant.clone() });
             spool
         });
         let first = self
@@ -514,6 +518,7 @@ impl CliWorker {
         }
         if let Some(spool) = &spool {
             let _ = std::fs::remove_file(spool);
+            let _ = std::fs::remove_file(spool.with_extension("toml"));
         }
         if result.status != "completed" {
             events(WorkerEvent {

@@ -54,8 +54,10 @@ impl Config {
     }
 
     /// The person's file when it exists, else the built-in one.
+    /// The file named in `CORDATA_SHUNT_CONFIG` (a confined worker's copy) wins over the Cordata home's.
     pub fn load(home: Option<&Path>) -> Result<Self, String> {
-        if let Some(path) = home.map(user_file).filter(|p| p.is_file()) {
+        let named = std::env::var_os(CONFIG_ENV).filter(|v| !v.is_empty()).map(PathBuf::from);
+        if let Some(path) = named.or_else(|| home.map(user_file)).filter(|p| p.is_file()) {
             let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             return Self::parse(&text);
         }
@@ -75,6 +77,9 @@ impl Config {
         self.modes.iter().find(|m| m.tool == tool)
     }
 }
+
+/// The variable the orchestrator sets for a confined worker, which cannot read the Cordata home.
+pub const CONFIG_ENV: &str = "CORDATA_SHUNT_CONFIG";
 
 pub fn user_file(home: &Path) -> PathBuf {
     home.join("shunt").join("modes.toml")
