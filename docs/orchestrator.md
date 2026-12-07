@@ -162,7 +162,8 @@ Other `orchestrator.*` settings are in [`settings.md`](settings.md).
 
 1. **Research** (on by default). The planner, read-only, writes a brief of findings with evidence (`path:line` plus a
    quote). A deterministic check, no model, verifies each file reference; unverifiable findings are dropped, and the
-   brief is refused if fewer than half survive.
+   brief is refused if fewer than half survive. The first planner that answers is used, with one fallback from another
+   family at most, and the whole phase gets one and a half planner timeouts; past that the run plans without a brief.
 2. **Plan.** Steps name the files they may write, carry acceptance criteria that need no judgement (`command`, `test`,
    `file_exists`, `file_not_changed`, `regex_match`, and `regex_absent` for text that must be gone from a file or a whole
    directory), a `complexity`, optional `lane` label and `depends_on`. The planner is asked for an explicit `depends_on`
@@ -170,18 +171,26 @@ Other `orchestrator.*` settings are in [`settings.md`](settings.md).
    for every earlier step whose write scope overlaps its own (or is unknown, or either step only reads); a step that
    declared it, even as `[]`, keeps it. A plan with an unknown dependency, a cycle, or no step grounded in a finding is
    refused. `plan.md` says how many steps can start at once and how long the critical path is.
-3. **Execute.** Steps run in waves of up to `--max-parallel` (default 3): pending steps whose dependencies are done,
-   taken in plan order while their write scopes are pairwise disjoint, and never ahead of an earlier pending step whose
-   scope overlaps theirs. Each step of a multi-step wave runs in its own copy-on-write sandbox (`crates/isolation-cow`),
-   and its output is harvested in SYNTHESIZE; a rollback restores only that step's scope. A wave is spread over the
-   pools: each attempt takes the least busy pool among equally good candidates, and a pool at its `concurrency` takes
-   no more. Before a step's output is harvested, the project's copy of every file the step touched is compared with what the sandbox was cloned from; if the project changed any of them meanwhile, nothing is written and those files are reported as conflicts. A step that defeats every attempt is retried with the strongest
+3. **Execute.** Steps run from a ready queue, up to `--max-parallel` (default 3) at once: a step starts as soon as the
+   steps it depends on are done and a slot is free, not when the slowest step of its wave finishes. Steps are taken in
+   plan order while their write scopes are pairwise disjoint (with each other and with the running steps), and never
+   ahead of an earlier open step whose scope overlaps theirs. A step that starts while another runs gets its own
+   copy-on-write sandbox (`crates/isolation-cow`) and is harvested into the project when it is done; a step that starts
+   with nothing else running works in the project, and nothing joins it. Without isolation, steps that run together
+   start together and share the tree (the old waves), and a rollback restores only that step's scope. Running steps
+   are spread over the pools: each attempt takes the least busy pool among equally good candidates (a step counts on
+   its pool from the moment it is picked), and a pool at its `concurrency` takes no more. Git snapshots, sandbox
+   clones, harvests and the repository map run on the runtime's blocking pool, so one step's git or clone never stalls
+   the other steps' workers. Before a step's output is harvested, the project's copy of every file the step touched is compared with what the sandbox was cloned from; if the project changed any of them meanwhile, nothing is written and those files are reported as conflicts. A step that defeats every attempt is retried with the strongest
    worker before the run replans. A step that fails for good does not stop the steps that do not depend on it. Each
    step's state is saved to the run record when it starts and ends, so a crash or stop resumes past the finished steps.
    When a step still fails after its recoveries but other steps finished, the run ends `to_review` with the finished
    work kept in the project and the reason naming what is not done, instead of restoring it. Before a replan or a
    failure restores the project, the discarded work is saved as `discarded-NNN.patch` beside the plan.
-4. **Harden.** A worker from another model family runs the acceptance commands and fixes real failures inside the scope.
+4. **Harden.** A worker that can run commands runs the acceptance commands and fixes real failures inside the scope:
+   one from a model family that executed nothing, else one of the executors' family on a model they did not use; a
+   worker that cannot run commands (agy headless) is never given the review. With neither, harden is skipped with a
+   warning that says why.
    With `orchestrator.review` on (off by default), fresh-context review rounds follow (`crates/pipeline-coding/src/review.rs`,
    `harness-review`): a reviewer from another model family sees only the diff, the criteria and the plan's files, and
    answers with findings; an executor fixes the blockers and majors in scope; two clean rounds converge, and five rounds or a
@@ -202,6 +211,22 @@ Other `orchestrator.*` settings are in [`settings.md`](settings.md).
 
 After each step the sandboxed output is checked (syntax of changed Python, JSON, TOML and YAML files, and imports between
 project modules; Python is parsed with tree-sitter) before it is harvested into the project.
+
+**Builds and test runs, once per tree.** On a Rust project the run builds (`cargo check --offline --workspace
+--all-targets`) before the first step; if that fails, the per-step build check is off. A step that works in the
+project is built there when it is done. A sandboxed step is not built alone: its work is harvested and waits, sandbox
+kept, for one build of the merged project, made when nothing else runs or when a step that depends on it is waiting
+(its dependents do not start before). When that build fails, each waiting step is built alone in its sandbox; one that
+fails there is taken back out of the project and runs again with the compiler's words, and when all build alone the
+steps only fail together and SYNTHESIZE repairs it. Every build and every command check (the baseline, Tier 1, the
+synthesis and keep-for-review builds) goes through one cache per run (`crates/pipeline-coding/src/checks.rs`): it is
+skipped when the same command already passed on a tree with the same content digest (`harness_orchestra::digest`:
+every file's path, mode and bytes, leaving out `.git`, `target` and the tool caches a check may write; dependency
+trees such as `node_modules` by size and modification time). Only passes are remembered, the digest is read before
+and after the command, and a tree that cannot be read in full is always checked. A baseline `cargo test
+--no-fail-fast` that passed vouches for the plan's own `cargo test` on the same tree. For a plan of two independent
+steps with one test criterion that is four full runs (the first build, the baseline, one merged build, the audit's
+test) where it was seven (plus a build per step, a wave build and a synthesis build).
 
 Between phases the run checks the kill switch: while `~/.cordata/HALT` (`$CORDATA_HOME/HALT`) exists it parks as `paused`
 (reason `halted`), and `cordata resume` continues it once the file is gone. A phase already running finishes first.
@@ -318,8 +343,10 @@ and only the orchestrator takes them (`Bus::take_return`, once each).
 <!-- covers: crates/cordata-orchestrator, crates/harness-orchestra, crates/pipeline-coding, crates/worker-cli, crates/worker-native, crates/isolation-cow, crates/harness-checkpoints, apps/cordata-run, apps/cordata-quota, crates/store-sqlite @ d51e955 -->
 
 `crates/harness-orchestra` (L2): `kernel.rs` (the durable state machine), `plan.rs`, `executor/`, `handoff.rs`,
-`tape.rs`, `scope.rs`, `recovery.rs`, `epoch.rs` and `ensure.rs`. `crates/pipeline-coding` (L3): `phases.rs` (the
-coding phases), `research.rs` and `audit.rs`. `crates/cordata-orchestrator`: `dispatch.rs` and `bandit.rs`,
+`tape.rs`, `scope.rs`, `recovery.rs`, `epoch.rs` and `ensure.rs`; `executor/schedule.rs` is the ready queue and the
+merged-tree check, `digest.rs` the tree digest, `blocking.rs` the off-thread helper. `crates/pipeline-coding` (L3):
+`phases.rs` (the coding phases), `harden.rs`, `research.rs`, `audit.rs`, `baseline.rs` and `checks.rs` (the per-run
+check cache). `crates/cordata-orchestrator`: `dispatch.rs` and `bandit.rs`,
 `knowledge.rs`, `synthesizer.rs`, and re-exports of the above. `crates/worker-cli`: `cli.rs` (one streaming contract),
 `claude.rs`, `agy.rs`, `scope.rs` (the Seatbelt write scope) and `vault.rs` (the vault gate); the profile's denials and
 composition are `crates/sandbox-seatbelt`, shared with the chat engine. `crates/isolation-cow` holds the clonefile
