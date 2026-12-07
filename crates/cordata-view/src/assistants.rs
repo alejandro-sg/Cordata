@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -86,22 +86,29 @@ fn is_executable(path: &Path) -> bool {
 
 /// `<bin> --version`, killed if it has not answered in time (some CLIs start a login flow instead).
 fn version(path: &Path) -> Option<String> {
+    use std::io::Read as _;
     let mut child = Command::new(path).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() > VERSION_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(_) => return None,
+    let (mut stdout, mut stderr) = (child.stdout.take()?, child.stderr.take()?);
+    // A thread blocks in `wait` and hands the status over, so the answer is read the moment the CLI exits.
+    let pid = child.id() as i32;
+    let (wtx, wrx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = wtx.send(child.wait());
+    });
+    match wrx.recv_timeout(VERSION_TIMEOUT) {
+        Ok(Ok(_)) => {}
+        Ok(Err(_)) => return None,
+        Err(_) => {
+            // SAFETY: SIGKILL to our own child, not yet reaped (the waiter has not sent its status).
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            let _ = wrx.recv();
+            return None;
         }
     }
-    let out = child.wait_with_output().ok()?;
-    let text = if out.stdout.is_empty() { out.stderr } else { out.stdout };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    stdout.read_to_end(&mut out).ok()?;
+    stderr.read_to_end(&mut err).ok()?;
+    let text = if out.is_empty() { err } else { out };
     let line = String::from_utf8_lossy(&text).lines().map(str::trim).find(|l| !l.is_empty())?.to_owned();
     Some(crate::shown(&line).chars().take(60).collect())
 }
@@ -165,7 +172,7 @@ mod tests {
         std::fs::write(&bin, "#!/bin/sh\nexec sleep 30\n").unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         assert_eq!(version(&bin), None);
         assert!(started.elapsed() < Duration::from_secs(8));
     }

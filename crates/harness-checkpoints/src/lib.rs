@@ -281,17 +281,20 @@ fn run_with_timeout(mut cmd: Command, input: Option<Vec<u8>>, timeout: Duration)
     });
     let out_t = drain(Box::new(child.stdout.take().expect("piped")));
     let err_t = drain(Box::new(child.stderr.take().expect("piped")));
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status.code().unwrap_or(-1)),
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("timed out".into());
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-            Err(e) => return Err(e.to_string()),
+    // A thread blocks in `wait` and hands the status over, so each of a snapshot's git calls ends when git does.
+    let pid = child.id() as i32;
+    let (wtx, wrx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = wtx.send(child.wait());
+    });
+    let status = match wrx.recv_timeout(timeout) {
+        Ok(Ok(status)) => Some(status.code().unwrap_or(-1)),
+        Ok(Err(e)) => return Err(e.to_string()),
+        Err(_) => {
+            // SAFETY: SIGKILL to our own child, not yet reaped (the waiter has not sent its status).
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            let _ = wrx.recv();
+            return Err("timed out".into());
         }
     };
     if let Some(w) = writer {

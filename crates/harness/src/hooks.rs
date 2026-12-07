@@ -259,19 +259,21 @@ fn run_command_hook(cmd: &str, payload: &serde_json::Value, cwd: &Path, timeout_
     read(false, child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
     let deadline = Instant::now() + Duration::from_secs(limit);
     let too_long = || HookDecision::Block { reason: format!("hook `{cmd}` took longer than {limit}s and was stopped") };
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            Ok(None) => {
-                kill_group();
-                let _ = child.wait();
-                return too_long();
-            }
-            Err(e) => {
-                kill_group();
-                return HookDecision::Block { reason: format!("hook `{cmd}` execution error: {e}") };
-            }
+    // A thread blocks in `wait` and hands the status over, so the exit is seen at once instead of on the next poll.
+    let (wtx, wrx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = wtx.send(child.wait());
+    });
+    let status = match wrx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(Ok(status)) => status,
+        Ok(Err(e)) => {
+            kill_group();
+            return HookDecision::Block { reason: format!("hook `{cmd}` execution error: {e}") };
+        }
+        Err(_) => {
+            kill_group();
+            let _ = wrx.recv();
+            return too_long();
         }
     };
     let (mut stdout_str, mut stderr_str) = (String::new(), String::new());
