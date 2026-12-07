@@ -41,16 +41,18 @@ fn right_variants(app: &App) -> Vec<Vec<Span<'static>>> {
             n => format!(" · {n} tool calls"),
         };
         let doing = activity(app).unwrap_or_else(|| "working".to_owned());
-        let working = |rail: usize, text: String| {
-            let mut spans = super::hud::scanner(app.spinner, rail);
-            spans.push(Span::styled(text, Style::new().fg(Color::Cyan)));
-            spans
+        // A still mark and the clock: the seconds are what moves, no looping animation.
+        let working = |text: String| {
+            vec![
+                Span::styled("▶", Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(text, Style::new().fg(Color::Cyan)),
+            ]
         };
         return vec![
-            working(12, format!(" {doing} {elapsed}s{tools} · Esc cancels")),
-            working(10, format!(" working {elapsed}s{tools} · Esc cancels")),
-            working(8, format!(" {elapsed}s · Esc cancels")),
-            working(6, format!(" {elapsed}s")),
+            working(format!(" {doing} {elapsed}s{tools} · Esc cancels")),
+            working(format!(" working {elapsed}s{tools} · Esc cancels")),
+            working(format!(" {elapsed}s · Esc cancels")),
+            working(format!(" {elapsed}s")),
         ];
     }
     let hint = |text: &str| {
@@ -60,6 +62,7 @@ fn right_variants(app: &App) -> Vec<Vec<Span<'static>>> {
         )]
     };
     vec![
+        hint("? help · F2 floor · Ctrl+B board · Ctrl+K palette · Ctrl+Q quit"),
         hint("? help · F2 floor · Ctrl+K palette · Ctrl+Q quit"),
         hint("? help · Ctrl+K palette · Ctrl+Q quit"),
         hint("? help · Ctrl+Q quit"),
@@ -125,6 +128,11 @@ pub fn line(app: &App, width: u16) -> Line<'static> {
     }
     if matches!(app.conn, ConnState::Connecting) {
         head.push(Span::styled(" connecting…", dim));
+    }
+    // A closed session says so in words, not only in red, and how to pick it up again.
+    if matches!(app.conn, ConnState::Closed { .. }) {
+        let again = app.session.as_ref().map_or_else(|| "cordata --resume".to_owned(), |s| format!("cordata --resume {}", s.session_id));
+        head.push(Span::styled(format!(" closed (restart: {again})"), Style::new().fg(Color::Red)));
     }
     // Auto mode is in the head, so it shows at any width: calls the judge clears run without a card.
     if app.mode == harness::Mode::Auto {
@@ -208,6 +216,15 @@ mod tests {
 
     fn text(line: &Line<'_>) -> String {
         line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn the_idle_hint_names_the_board_and_a_closed_session_says_so() {
+        let mut app = App::new();
+        app.conn = ConnState::Connected;
+        assert!(text(&line(&app, 120)).contains("Ctrl+B board"), "{}", text(&line(&app, 120)));
+        app.conn = ConnState::Closed { error: None };
+        assert!(text(&line(&app, 120)).contains("closed (restart: cordata --resume"), "{}", text(&line(&app, 120)));
     }
 
     #[test]

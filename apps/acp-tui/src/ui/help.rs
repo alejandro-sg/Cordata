@@ -17,8 +17,8 @@ const KEYS: &[(&str, &str)] = &[
         "cancel the running turn; clear the box when idle",
     ),
     (
-        "a / r / s",
-        "allow / reject / always-allow (saves a rule) in the approval box",
+        "a / r / s / w",
+        "in the approval box: allow once / reject / allow this tool for the session / reject, saying why",
     ),
     ("Shift+Tab", "ask ↔ auto: in auto, calls shown safe (offline, in the project) run without asking"),
     (
@@ -31,7 +31,8 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("Up / Down", "earlier / later prompts"),
     ("? / F1", "this help"),
-    ("F2", "the floor: pools, attention, and the shunt policy"),
+    ("F2", "the floor: what needs you, the runs, each pool's quota"),
+    ("Ctrl+B", "the run board: who is on which step, posts, stalls"),
     ("F4", "review the working tree's changes"),
     ("Ctrl+K", "the command deck: every mode, model, view and command"),
     ("Ctrl+N / Ctrl+G", "another session / the next session that needs you"),

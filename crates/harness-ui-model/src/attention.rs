@@ -103,7 +103,8 @@ pub fn of_run(state: &str, parked_on_question: bool, plan_review: bool, unseen: 
     match state {
         _ if parked_on_question => Attention::Blocked,
         "paused" if plan_review => Attention::PlanAwaits,
-        "paused" | "to_review" => Attention::Escalated,
+        // Held for quota or for a secret: nothing moves until the person acts, so it is not working.
+        "paused" | "to_review" | "usage_low" | "awaiting_secrets" => Attention::Escalated,
         s if harness_protocol::RunState::is_terminal_str(s) && unseen => Attention::DoneUnseen,
         s if harness_protocol::RunState::is_terminal_str(s) => Attention::Idle,
         _ => Attention::Working,
@@ -164,6 +165,8 @@ mod tests {
         assert_eq!(of_run("done", false, false, true), Attention::DoneUnseen);
         assert_eq!(of_run("failed", false, false, false), Attention::Idle);
         assert_eq!(of_run("execute", false, false, false), Attention::Working);
+        assert_eq!(of_run("usage_low", false, false, false), Attention::Escalated);
+        assert_eq!(of_run("awaiting_secrets", false, false, false), Attention::Escalated);
         assert_eq!(of_thread(true, true, false), Attention::NeedsApproval);
         assert_eq!(of_thread(false, false, true), Attention::DoneUnseen);
     }

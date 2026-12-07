@@ -34,7 +34,7 @@ use crate::app::{App, Effect, LocalEvent, Message, SwitchTarget, TabBadge};
 use crate::term::InlineTerm;
 use crate::ui::transcript;
 
-/// Interactive terminal client for the Cordata ACP backend.
+/// Cordata chat: an agent that asks before each edit or command.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -183,7 +183,7 @@ impl Workspace {
                     Some(index) => index,
                     None => {
                         self.app().messages.push(Message::Info(format!(
-                            "no session {number} — /sessions lists them"
+                            "no session {number} — Ctrl+K lists sessions"
                         )));
                         return false;
                     }
@@ -739,17 +739,23 @@ fn board_json(cwd: &std::path::Path, run: Option<String>, upto: Option<u64>) -> 
     shell::run_argv_keeping(&cordata, &args, cwd, shell::TIMEOUT, 4 << 20)
 }
 
-/// The floor overlay's pool meters (S10): `cordata status --json --live` reads `agy usage` and the Ollama balance
-/// first. Argument vector only, never a shell.
+/// The floor overlay's data: `cordata status --json`, with `--live` (which reads `agy usage` and the Ollama balance
+/// first) at most once a minute; the runs are read every few seconds without asking the vendors. Argument vector
+/// only, never a shell.
 fn status_json(cwd: &std::path::Path) -> shell::Outcome {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST_LIVE: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let live = now.saturating_sub(LAST_LIVE.load(Ordering::Relaxed)) >= 60;
+    if live {
+        LAST_LIVE.store(now, Ordering::Relaxed);
+    }
+    let mut args = vec!["status".to_owned(), "--json".to_owned()];
+    if live {
+        args.push("--live".into());
+    }
     let cordata = extras::cordata_bin();
-    shell::run_argv_keeping(
-        &cordata,
-        &["status".into(), "--json".into(), "--live".into()],
-        cwd,
-        shell::TIMEOUT,
-        1 << 20,
-    )
+    shell::run_argv_keeping(&cordata, &args, cwd, shell::TIMEOUT, 1 << 20)
 }
 
 /// The system clipboard: `pbcopy` on macOS, `wl-copy` / `xclip` elsewhere, and the terminal's own OSC 52 when none of

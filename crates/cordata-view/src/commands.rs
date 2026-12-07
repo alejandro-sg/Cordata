@@ -1,4 +1,4 @@
-//! Slash commands typed into the input box (`/help`, `/mode plan`, …). Pure
+//! Slash commands typed into the input box (`/help`, `/model`, …). Pure
 //! parsing; `App` decides what each one does.
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,7 +39,7 @@ pub enum Command {
     Forget(Option<String>),
     /// Itemized breakdown of prompt tokens.
     Context,
-    /// Launch an orchestrated multi-agent run from this thread (`/run [goal]`).
+    /// Launch an orchestrated multi-agent run from this thread (`/run <goal>`, after a y/n).
     Run(Option<String>),
     /// The rules, network and write scope the agent runs under.
     Permissions,
@@ -65,7 +65,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("/resume [id]", "continue a saved session (the last one by default)"),
     ("/forget", "delete this project's saved sessions"),
     ("/context", "itemized breakdown of prompt tokens (instructions, skills, tools, history)"),
-    ("/run [goal]", "start an orchestrated multi-agent run from this thread"),
+    ("/run <goal>", "start an orchestrated multi-agent run: say what the workers should build (asks y/n first)"),
     ("/permissions", "what runs without asking, what is refused, network and write scope"),
     ("/memory", "show the instruction files the agent reads"),
     ("/init", "have the agent draft CORDATA.md"),

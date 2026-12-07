@@ -99,7 +99,7 @@ where
         }
         first = false;
         let (node, color) = match (state, active) {
-            (cordata_view::app::TabState::NeedsApproval, _) => ("●", Color::Yellow),
+            (cordata_view::app::TabState::NeedsApproval, _) => ("⚠", Color::Yellow),
             (cordata_view::app::TabState::Working, _) => ("◐", Color::Yellow),
             (_, true) => ("●", Color::Cyan),
             _ => ("○", Color::DarkGray),
@@ -480,9 +480,10 @@ mod tests {
             decision: tx,
         });
         let screen = screen(&mut app, 80, 24);
-        for needle in ["rm -rf /tmp/x", "Allow", "Reject"] {
+        for needle in ["$ rm -rf /tmp/x", "network: no", "If allowed (a)", "Allow", "Reject"] {
             assert!(screen.contains(needle), "missing {needle:?} in\n{screen}");
         }
+        assert!(!screen.contains("\"cmd\"") && !screen.contains('↵'), "the command, not its JSON; no Enter hint:\n{screen}");
         assert!(
             !screen.contains("› "),
             "no prompt box while asking:\n{screen}"

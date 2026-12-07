@@ -52,7 +52,7 @@ Shared visual identity with the native app ("The Rope"):
 
 `/diff`, `/copy` and `/export [file]` do what they say. `/context` itemises what the prompt holds (instructions, skills,
 tools, history), `/model [name]` switches the model and keeps the conversation, `/status` shows the session, engine, mode and
-instructions (F2 shows the quota pools), `/run [goal]` starts an orchestrated run from this thread, and `/floorplan [html]` maps the project.
+instructions (F2 shows the quota pools), `/run <goal>` starts an orchestrated run from this thread after a y/n (Ctrl+B then shows its board), and `/floorplan [html]` maps the project.
 `/history` lists this project's saved sessions,
 `/resume [id]` continues one (`acp-tui --resume` at start-up), `/forget` deletes them, and `/permissions` shows the rules,
 network and write scope commands run under. Any `*.md` in `.cordata/commands/` (or `.claude/commands/`) becomes `/name`, with `$ARGUMENTS`.
@@ -61,7 +61,7 @@ network and write scope commands run under. Any `*.md` in `.cordata/commands/` (
 |---|---|
 | Enter · Ctrl+J / Alt+Enter | send · newline |
 | `a` / `r` | allow / reject a pending tool call; `s` allows that tool for the session; `w` rejects and says why |
-| Esc / Ctrl+C | cancel the turn (inert while the approval box is open: answer it first) |
+| Esc / Ctrl+C | cancel the turn; while the approval box is open, Esc rejects the call (same as r) |
 | Ctrl+K | command deck: views, sessions and every command, searchable |
 | Ctrl+N · Ctrl+←/→ · Alt+1…9 | new session · previous/next · session n |
 | Ctrl+G | the session that needs you: an approval first, then one that finished unseen (`✓` in the footer) |

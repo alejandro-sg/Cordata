@@ -675,3 +675,24 @@ fn typing_a_slash_opens_the_menu_and_tab_completes_without_running() {
     app.on_key(key(KeyCode::Esc));
     assert!(app.menu.is_none() && app.input.text() == "/c");
 }
+
+/// `/run` spends money: with no goal it asks for one, with a goal it asks y/n, and only `y` starts it.
+#[test]
+fn run_needs_a_goal_and_a_yes() {
+    let mut app = connected();
+    app.input.set_text("/run");
+    assert_eq!(app.submit(), None);
+    assert_eq!(app.input.text(), "/run ");
+    assert!(app.hint.as_deref().is_some_and(|h| h.contains("say what the workers should build")));
+    app.input.set_text("/run add retries");
+    assert_eq!(app.submit(), None);
+    assert!(app.hint.as_deref().is_some_and(|h| h.starts_with("Run \"add retries\" on ") && h.ends_with("? y/n")), "{:?}", app.hint);
+    assert_eq!(app.on_key(key(KeyCode::Char('n'))), None);
+    assert_info(&app, "run not started");
+    app.input.set_text("/run add retries");
+    assert_eq!(app.submit(), None);
+    match app.on_key(key(KeyCode::Char('y'))) {
+        Some(Effect::Exec { args, .. }) => assert_eq!(args.last().map(String::as_str), Some("add retries")),
+        other => panic!("expected the run to start: {other:?}"),
+    }
+}

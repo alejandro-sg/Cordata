@@ -33,6 +33,8 @@ use crate::ui::text::{display_width, truncate};
 
 pub use cordata_view::overlay::{Kind, Outcome};
 
+/// One overlay open at a time, so the size difference between variants costs nothing worth a box.
+#[allow(clippy::large_enum_variant)]
 pub enum Overlay {
     Palette(Palette),
     Review(Review),
@@ -245,6 +247,7 @@ impl cordata_view::overlay::View for Overlay {
     fn tick(&mut self) -> Option<crate::app::Effect> {
         match self {
             Overlay::Floor(floor) => floor.tick(),
+            Overlay::Board(board) => board.tick(),
             _ => None,
         }
     }

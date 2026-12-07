@@ -115,11 +115,17 @@ fn permission_panel(app: &App, width: u16) -> Option<Panel> {
             }
         }
     } else {
-        let rendered_input = match &info.raw_input {
-            Some(value) => {
+        let command = info.raw_input.as_ref().filter(|_| info.tool_name == "run_command").and_then(|v| v.get("cmd")).and_then(|c| c.as_str());
+        let rendered_input = match (command, &info.raw_input) {
+            // A command reads as the command: `$ cargo test`, where it runs, and whether it may reach the network.
+            (Some(cmd), Some(value)) => {
+                let network = value.get("network").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                format!("$ {cmd}\nin {cwd} · network: {}", if network { "yes" } else { "no" })
+            }
+            (_, Some(value)) => {
                 serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
             }
-            None => "(none)".to_owned(),
+            (_, None) => "(none)".to_owned(),
         };
         let rows = wrap(&sanitize(&rendered_input), inner_width.saturating_sub(2));
         let overflow = rows.len().saturating_sub(MAX_INPUT_ROWS);
@@ -146,7 +152,7 @@ fn permission_panel(app: &App, width: u16) -> Option<Panel> {
         }
         rows
     };
-    let allowed = column(format!("If allowed ↵: {}", analysis.if_allowed));
+    let allowed = column(format!("If allowed (a): {}", analysis.if_allowed));
     let denied = column(format!("If denied (Esc): {}", analysis.if_denied));
     for i in 0..allowed.len().max(denied.len()) {
         let left = allowed.get(i).map_or("", String::as_str);

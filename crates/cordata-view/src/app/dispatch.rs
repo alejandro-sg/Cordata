@@ -303,7 +303,7 @@ impl App {
                     Some(Ok(n)) if n > 0 => Some(Effect::SwitchSession(SwitchTarget::Slot(n))),
                     None => Some(Effect::SwitchSession(SwitchTarget::Next)),
                     _ => {
-                        self.info("/switch takes a session number (see /sessions)");
+                        self.info("/switch takes a session number (Ctrl+K lists sessions)");
                         None
                     }
                 };
@@ -343,6 +343,10 @@ impl App {
             // `a`/`y` allow once, `s` allows the tool for the session, `r`/`n`/Esc reject.
             KeyCode::Char('a' | 'A' | 'y' | 'Y') => ApprovalDecision::Allow,
             KeyCode::Char('s' | 'S') if offers_always => ApprovalDecision::AllowAlways,
+            KeyCode::Char('s' | 'S') => {
+                self.hint = Some("no session-wide allow for this call (network or destructive): a allows it once".into());
+                return None;
+            }
             KeyCode::Char('r' | 'R' | 'n' | 'N') | KeyCode::Esc => ApprovalDecision::Reject,
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 // Documented, not a bug: a cancel is only checked between streamed events, and the engine is parked on

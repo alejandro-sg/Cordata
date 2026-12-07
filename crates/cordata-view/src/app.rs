@@ -293,6 +293,8 @@ pub struct App {
     /// `auto · <reason>` for each tool call auto mode let run without a card, by tool call id. Shown on the call's own
     /// row, never as a message of its own.
     pub auto_meta: HashMap<String, String>,
+    /// The goal of a `/run` waiting for the person's y or n: a run spends money, so it never starts on one keystroke.
+    pub run_confirm: Option<String>,
 }
 
 impl Default for App {
@@ -350,6 +352,7 @@ impl App {
             mode: Mode::Ask,
             scope: Vec::new(),
             auto_meta: HashMap::new(),
+            run_confirm: None,
         }
     }
 
@@ -829,6 +832,9 @@ impl App {
             && !(alt || ctrl && matches!(key.code, KeyCode::Right | KeyCode::Left))
         {
             return self.on_key_overlay(key);
+        }
+        if self.run_confirm.is_some() && self.pending.is_empty() {
+            return self.confirm_run(matches!(key.code, KeyCode::Char('y' | 'Y')));
         }
         if self.pending.is_empty() {
             if ctrl && key.code == KeyCode::Char('k') {

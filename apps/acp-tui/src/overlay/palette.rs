@@ -426,9 +426,16 @@ fn entries(app: &App) -> Vec<Entry> {
     add(
         "VIEW",
         "floor",
-        "pools, attention, and the shunt policy (F2)",
+        "what needs you, the runs, each pool's quota (F2)",
         false,
         Action::Open(Kind::Floor),
+    );
+    add(
+        "VIEW",
+        "board",
+        "the newest run as a team: who is on which step, posts, stalls (Ctrl+B)",
+        false,
+        Action::Open(Kind::Board),
     );
     if app.tabs.len() > 1 {
         for tab in &app.tabs {

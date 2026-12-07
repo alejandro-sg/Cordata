@@ -84,12 +84,35 @@ impl App {
         }
     }
 
-    /// `/run [goal]`: start an orchestrated multi-agent run from this thread (`G6`, B6).
+    /// `/run <goal>`: ask once, then start an orchestrated multi-agent run from this thread. A run spends money, so
+    /// there is no default goal and no start without a `y`.
     pub fn run_multiagent_run(&mut self, goal: Option<String>) -> Option<Effect> {
-        let goal_text = goal.unwrap_or_else(|| {
-            self.messages.iter().rev().find_map(|m| if let Message::User(t) = m { Some(t.clone()) } else { None }).unwrap_or_else(|| "build plan".into())
-        });
-        self.messages.push(Message::Info(format!("Starting orchestrated multi-agent run for goal: \"{goal_text}\"...")));
+        let Some(goal) = goal.map(|g| g.trim().to_owned()).filter(|g| !g.is_empty()) else {
+            self.input.set_text("/run ");
+            self.hint = Some("/run <goal>: say what the workers should build".into());
+            return None;
+        };
+        let workers = self.settings.text("orchestrator.workers").map_or_else(|| "claude_code, antigravity, ollama".to_owned(), |w| w.replace(',', ", "));
+        let cap = self.settings.get("orchestrator.maxUsd").and_then(serde_json::Value::as_f64).unwrap_or(2.0);
+        let shown: String = goal.chars().take(80).collect();
+        self.hint = Some(format!("Run \"{shown}\" on {workers} (cap ${cap:.2})? y/n"));
+        self.run_confirm = Some(goal);
+        None
+    }
+
+    /// The answer to `/run`'s question: `y` starts the run, anything else drops it.
+    pub fn confirm_run(&mut self, yes: bool) -> Option<Effect> {
+        let goal = self.run_confirm.take()?;
+        self.hint = None;
+        if !yes {
+            self.messages.push(Message::Info("run not started".into()));
+            return None;
+        }
+        self.messages.push(Message::Info(format!("Starting a run: \"{goal}\"")));
+        self.launch_run(goal)
+    }
+
+    fn launch_run(&mut self, goal_text: String) -> Option<Effect> {
         // One argument each, after `--`: a goal that starts with `-` is still the goal, not a flag. Detached, because a
         // run takes far longer than the launch deadline (shell::TIMEOUT) and must not be killed by it.
         let cwd = self.project_dir();
@@ -227,8 +250,10 @@ mod tests {
 mod run_tests {
     use crate::app::{App, Effect};
 
+    /// `/run` asks y/n first; this answers yes.
     fn type_line(app: &mut App, text: &str) -> Option<Effect> {
-        app.run_line(text.to_owned())
+        assert_eq!(app.run_line(text.to_owned()), None, "/run asks before it starts");
+        app.confirm_run(true)
     }
 
     /// B6: chat text reaches `cordata run` as one argument after `--`, with no shell to expand it, and passes
@@ -259,10 +284,10 @@ mod run_tests {
     #[test]
     fn floorplan_is_argv_too() {
         let mut app = App::new();
-        let Some(Effect::Exec { args, .. }) = type_line(&mut app, "/floorplan") else { panic!("/floorplan must be an argv launch") };
+        let Some(Effect::Exec { args, .. }) = app.run_line("/floorplan".into()) else { panic!("/floorplan must be an argv launch") };
         assert_eq!(args.first().map(String::as_str), Some("floorplan"));
         assert_eq!(args.last().map(String::as_str), Some("--html"));
-        let Some(Effect::Exec { args, .. }) = type_line(&mut app, "/floorplan term") else { panic!("argv") };
+        let Some(Effect::Exec { args, .. }) = app.run_line("/floorplan term".into()) else { panic!("argv") };
         assert!(!args.iter().any(|a| a == "--html"));
     }
 }

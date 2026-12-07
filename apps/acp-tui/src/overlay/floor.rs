@@ -26,22 +26,12 @@ use super::{Kind, Outcome, chrome, contains, dim, panel, put};
 use crate::app::{App, Effect};
 use crate::ui::text::{display_width, truncate};
 
-/// How often an open floor reads the pools again.
-pub const REFRESH: Duration = Duration::from_secs(60);
+/// How often an open floor reads the runs again (the pools' live read is at most once a minute; `status_json`).
+pub const REFRESH: Duration = Duration::from_secs(5);
 /// How long a change stays lit after a read.
 const FLASH: Duration = Duration::from_millis(2400);
 /// An open run that has not moved for this long is drawn as quiet rather than working.
 const QUIET: f64 = 6.0 * 3600.0;
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-
-/// The policy the floor states: decisions 5 through 10 of `docs/shunt-orchestrator.md`.
-const POLICY: &[&str] = &[
-    "shunt text goes only to Ollama, never a credential file",
-    "overage cap 0",
-    "grok: medium, 256k, Fast off",
-    "no XAI_API_KEY",
-    "ollama-backed claude off",
-];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Pane {
@@ -124,7 +114,13 @@ impl Floor {
             return;
         }
         match serde_json::from_str::<Value>(outcome.output.trim()) {
-            Ok(value) => {
+            Ok(mut value) => {
+                // A read without `--live` keeps what the last live read said about each pool.
+                if value.get("live").is_none()
+                    && let Some(live) = self.data.as_ref().and_then(|d| d.get("live")).cloned()
+                {
+                    value["live"] = live;
+                }
                 self.note_changes(&value);
                 self.data = Some(value);
                 self.error = None;
@@ -228,10 +224,10 @@ impl Floor {
                 }
             }
             Pane::Pools => {
-                if let Some(pool) = self.data.as_ref().and_then(|d| pools(d).get(self.pool_sel).map(|p| id(p).to_owned())) {
-                    if !self.expanded.remove(&pool) {
-                        self.expanded.insert(pool);
-                    }
+                if let Some(pool) = self.data.as_ref().and_then(|d| pools(d).get(self.pool_sel).map(|p| id(p).to_owned()))
+                    && !self.expanded.remove(&pool)
+                {
+                    self.expanded.insert(pool);
                 }
                 Outcome::stay()
             }
@@ -273,6 +269,8 @@ impl Floor {
         self.hits.clear();
         self.flashes.retain(|_, (at, _)| at.elapsed() < FLASH);
         if body.height < 6 || body.width < 30 {
+            let why = format!("floor needs 30×8; this terminal is {}×{}", area.width, area.height);
+            put(buffer, body.x, body.y, vec![Span::styled(why, Style::new().fg(Color::Yellow))], body.width);
             return;
         }
         let rows = attention_rows(app, self.data.as_ref());
@@ -284,11 +282,9 @@ impl Floor {
         }
         self.last_attention = rows.iter().map(|r| (r.key.clone(), r.attention)).collect();
 
-        self.strip(app, &rows, buffer, Rect::new(body.x, body.y, body.width, 1));
-        let policy = policy_lines(body.width.saturating_sub(4) as usize);
-        let policy_h = policy.len() as u16 + 2;
+        self.strip(&rows, buffer, Rect::new(body.x, body.y, body.width, 1));
         let shunt_h = if body.height >= 18 { 5 } else { 0 };
-        let main = Rect::new(body.x, body.y + 2, body.width, body.height.saturating_sub(2 + policy_h + shunt_h));
+        let main = Rect::new(body.x, body.y + 2, body.width, body.height.saturating_sub(2 + shunt_h));
         let (left, right) = if body.width >= 104 {
             let lw = (body.width * 2 / 5).max(40);
             (Rect::new(main.x, main.y, lw, main.height), Rect::new(main.x + lw + 1, main.y, main.width - lw - 1, main.height))
@@ -296,25 +292,21 @@ impl Floor {
             let lh = (rows.len() as u16 + 2).clamp(4, main.height / 3 + 1);
             (Rect::new(main.x, main.y, main.width, lh), Rect::new(main.x, main.y + lh, main.width, main.height - lh))
         };
-        self.attention_panel(app, &rows, buffer, left);
-        self.pools_panel(app, buffer, right);
+        self.attention_panel(&rows, buffer, left);
+        self.pools_panel(buffer, right);
         if shunt_h > 0 {
             let moved = self.shunt_moved.filter(|(at, _)| at.elapsed() < FLASH).map(|(_, m)| m);
-            let rect = Rect::new(body.x, body.y + body.height - policy_h - shunt_h, body.width, shunt_h);
+            let rect = Rect::new(body.x, body.y + body.height - shunt_h, body.width, shunt_h);
             let inner = panel(buffer, rect, "SHUNT", moved.is_some());
             let shunt = self.data.as_ref().and_then(|d| d.get("shunt"));
             for (i, line) in super::shunt_card::lines(shunt, moved).into_iter().enumerate().take(inner.height as usize) {
                 put(buffer, inner.x, inner.y + i as u16, line, inner.width);
             }
         }
-        let inner = panel(buffer, Rect::new(body.x, body.y + body.height - policy_h, body.width, policy_h), "POLICY", false);
-        for (i, line) in policy.into_iter().enumerate() {
-            put(buffer, inner.x, inner.y + i as u16, line, inner.width);
-        }
     }
 
     /// The top strip: counts as chips, and when the pools were read.
-    fn strip(&self, app: &App, rows: &[AttnRow], buffer: &mut Buffer, area: Rect) {
+    fn strip(&self, rows: &[AttnRow], buffer: &mut Buffer, area: Rect) {
         let need = rows.iter().filter(|r| attention::wants_person(r.attention) && r.attention != Attention::DoneUnseen).count();
         let working = rows.iter().filter(|r| r.attention == Attention::Working && r.quiet.is_none()).count();
         let quiet = rows.iter().filter(|r| r.quiet.is_some()).count();
@@ -331,7 +323,7 @@ impl Floor {
         }
         spans.extend(chip(format!(" {live}/{} POOLS LIVE", all.len()), Style::new().fg(Color::Magenta)));
         let clock = if self.loading {
-            format!("{} reading pools", SPINNER[app.spinner % SPINNER.len()])
+            "reading…".to_owned()
         } else if let Some(why) = &self.error {
             format!("⚠ {why}")
         } else {
@@ -350,7 +342,7 @@ impl Floor {
         put(buffer, area.x, area.y, spans, area.width);
     }
 
-    fn attention_panel(&mut self, app: &App, rows: &[AttnRow], buffer: &mut Buffer, area: Rect) {
+    fn attention_panel(&mut self, rows: &[AttnRow], buffer: &mut Buffer, area: Rect) {
         let inner = panel(buffer, area, "ATTENTION", self.pane == Pane::Attention);
         if inner.height == 0 {
             return;
@@ -362,7 +354,7 @@ impl Floor {
             let selected = self.pane == Pane::Attention && i == self.attn_sel;
             let hovered = self.hover == Some(Hit::Attention(i));
             let lit = self.flashes.contains_key(&row.key);
-            let (glyph, tone) = if row.quiet.is_some() { ("◌", dim()) } else { badge(row.attention, app.spinner) };
+            let (glyph, tone) = if row.quiet.is_some() { ("◌", dim()) } else { badge(row.attention) };
             let mut spans = vec![
                 Span::styled(if selected { "▶ " } else { "  " }, Style::new().fg(Color::Cyan)),
                 Span::styled(format!("{glyph} "), tone),
@@ -388,7 +380,7 @@ impl Floor {
         }
     }
 
-    fn pools_panel(&mut self, app: &App, buffer: &mut Buffer, area: Rect) {
+    fn pools_panel(&mut self, buffer: &mut Buffer, area: Rect) {
         let inner = panel(buffer, area, "POOLS", self.pane == Pane::Pools);
         if inner.height == 0 {
             return;
@@ -396,7 +388,7 @@ impl Floor {
         let Some(data) = self.data.clone() else {
             let text = match &self.error {
                 Some(why) => Span::styled(format!("no pools: {why}"), Style::new().fg(Color::Red)),
-                None => Span::styled(format!("{} reading pools…", SPINNER[app.spinner % SPINNER.len()]), dim()),
+                None => Span::styled("reading…", dim()),
             };
             put(buffer, inner.x, inner.y, vec![text], inner.width);
             return;
@@ -526,24 +518,6 @@ impl Floor {
     }
 }
 
-/// The policy rules as lines that fit `width`, wrapped between rules.
-fn policy_lines(width: usize) -> Vec<Vec<Span<'static>>> {
-    let mut lines: Vec<Vec<Span<'static>>> = vec![Vec::new()];
-    let mut used = 0;
-    for rule in POLICY {
-        let w = display_width(rule) + 4;
-        if used > 0 && used + w > width {
-            lines.push(Vec::new());
-            used = 0;
-        }
-        let line = lines.last_mut().expect("one line");
-        line.push(Span::styled("◈ ", Style::new().fg(Color::Magenta)));
-        line.push(Span::styled(format!("{rule}  "), Style::new().fg(Color::Gray)));
-        used += w;
-    }
-    lines
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Source {
     Provider,
@@ -638,18 +612,13 @@ fn detail(pool: &Value, live: Option<&Value>) -> Vec<String> {
     if let Some(n) = pool.get("steps_left").and_then(Value::as_i64) {
         out.push(format!("about {n} typical steps before the hard line"));
     }
-    out.push(match pool_id {
-        "claude_code" => "Pro: a five-hour session from the first message, plus a weekly cap".to_owned(),
-        "antigravity" => "Gemini group: Neon, Carbon, Hydrogen share a five-hour and a weekly limit".to_owned(),
-        "antigravity_claude" => "Claude group (\"Claude and GPT\" in /usage): Opus and Sonnet 5.5; no GPT pool".to_owned(),
-        "ollama_cloud" => "$60 monthly credit, concurrency 3, no rollover; overage cap 0".to_owned(),
-        "ollama_local" => "this machine's models: no meter".to_owned(),
-        "grok_build" => match grok_plan(live) {
-            Some(plan) => format!("X Subscription weekly pool, size unpublished; {plan} plan"),
-            None => "X Subscription weekly pool, size unpublished; routed as Plus".to_owned(),
-        },
-        _ => String::new(),
-    });
+    // Only what the settings and the live reads say: no plan is assumed.
+    if let Some(limit) = pool.get("limit").and_then(Value::as_f64) {
+        out.push(format!("limit {} {unit} (orchestrator.pools, or the built-in cap)", amount(limit)));
+    }
+    if let Some(plan) = grok_plan(live).filter(|_| pool_id == "grok_build") {
+        out.push(format!("plan {plan} (from grok usage)"));
+    }
     let family = if pool_id.starts_with("antigravity") { "antigravity" } else { pool_id };
     if let Some(report) = live.and_then(|l| l.get(family)) {
         let ok = report.get("ok").and_then(Value::as_bool).unwrap_or(false);
@@ -667,12 +636,12 @@ fn grok_plan(live: Option<&Value>) -> Option<&str> {
 
 fn names(pool_id: &str) -> (&'static str, &'static str) {
     match pool_id {
-        "claude_code" => ("CLAUDE PRO", "claude"),
-        "antigravity" => ("AGY · GEMINI", "agy"),
-        "antigravity_claude" => ("AGY · CLAUDE", "agy"),
-        "ollama_local" => ("OLLAMA LOCAL", "ollama"),
-        "ollama_cloud" => ("OLLAMA CLOUD", "ollama pro"),
-        "grok_build" => ("GROK", "x subscription"),
+        "claude_code" => ("CLAUDE", "claude_code"),
+        "antigravity" => ("AGY · GEMINI", "antigravity"),
+        "antigravity_claude" => ("AGY · CLAUDE", "antigravity_claude"),
+        "ollama_local" => ("OLLAMA LOCAL", "ollama_local"),
+        "ollama_cloud" => ("OLLAMA CLOUD", "ollama_cloud"),
+        "grok_build" => ("GROK", "grok_build"),
         _ => ("POOL", ""),
     }
 }
@@ -734,14 +703,14 @@ fn highlight(buffer: &mut Buffer, rect: Rect, selected: bool, lit: bool) {
     }
 }
 
-fn badge(attention: Attention, spinner: usize) -> (&'static str, Style) {
+fn badge(attention: Attention) -> (&'static str, Style) {
     match attention {
         Attention::NeedsApproval => ("◆", Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
         Attention::Blocked => ("◆", Style::new().fg(Color::Yellow)),
         Attention::PlanAwaits => ("◇", Style::new().fg(Color::Yellow)),
         Attention::Escalated => ("▲", Style::new().fg(Color::Red)),
         Attention::DoneUnseen => ("●", Style::new().fg(Color::Green)),
-        Attention::Working => (SPINNER[spinner % SPINNER.len()], Style::new().fg(Color::Cyan)),
+        Attention::Working => ("▶", Style::new().fg(Color::Cyan)),
         Attention::Idle => ("○", dim()),
     }
 }
@@ -762,8 +731,9 @@ fn word(attention: Attention) -> &'static str {
 /// out; every open run stays.
 fn attention_rows(app: &App, data: Option<&Value>) -> Vec<AttnRow> {
     let mut items: Vec<(Item, AttnRow)> = Vec::new();
-    let mut push = |item: Item, label: String, detail: String, target: Target, quiet: Option<f64>| {
-        let row = AttnRow { key: item.id.clone(), label, word: String::new(), detail, attention: item.attention, target, quiet };
+    let mut push = |item: Item, label: String, detail: String, target: Target, quiet: Option<f64>, said: Option<&str>| {
+        let word = said.unwrap_or_default().to_owned();
+        let row = AttnRow { key: item.id.clone(), label, word, detail, attention: item.attention, target, quiet };
         items.push((item, row));
     };
     let sessions: Vec<(usize, Attention, &str)> = if app.tabs.is_empty() {
@@ -784,7 +754,7 @@ fn attention_rows(app: &App, data: Option<&Value>) -> Vec<AttnRow> {
     };
     for (number, attention, note) in sessions {
         let item = Item { id: format!("session {number}"), title: note.into(), attention, place: Place::Local, link: Link::Live, since: number as f64 };
-        push(item, format!("session {number}"), note.into(), Target::Session(number), None);
+        push(item, format!("session {number}"), note.into(), Target::Session(number), None, None);
     }
     let now = now();
     let recent: Vec<Value> = data.and_then(|d| d.get("runs")).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -797,8 +767,15 @@ fn attention_rows(app: &App, data: Option<&Value>) -> Vec<AttnRow> {
             continue;
         }
         let state = run.get("state").and_then(Value::as_str).unwrap_or("");
-        let asks = run.get("needs_you").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-        let attention = attention::of_run(state, asks, false, false);
+        let waits: Vec<&Value> = run.get("needs_you").and_then(Value::as_array).into_iter().flatten().collect();
+        // A step's question has a step id; a held plan or a result to review is the run's own (no step id).
+        let asks = waits.iter().any(|n| n.get("step_id").and_then(Value::as_str).is_some_and(|s| !s.is_empty()));
+        let plan_review = state == "paused" && !asks && !waits.is_empty();
+        let dead = run.get("runner_alive").and_then(Value::as_bool) == Some(false);
+        let mut attention = attention::of_run(state, asks, plan_review, false);
+        if dead && attention == Attention::Working {
+            attention = Attention::Escalated;
+        }
         if attention == Attention::Idle {
             finished += 1;
             if finished > 3 {
@@ -807,13 +784,14 @@ fn attention_rows(app: &App, data: Option<&Value>) -> Vec<AttnRow> {
         }
         let updated = run.get("updated").and_then(Value::as_f64);
         let goal = run.get("goal").and_then(Value::as_str).unwrap_or("");
-        let mut detail = state.to_owned();
-        if let Some(t) = updated {
-            detail.push_str(&format!(" · {} ago", short(now - t)));
-        }
-        if !goal.is_empty() {
-            detail.push_str(&format!(" · {}", truncate(goal, 60)));
-        }
+        let said = match state {
+            _ if dead => Some("stopped"),
+            "usage_low" => Some("waiting: quota"),
+            "awaiting_secrets" => Some("waiting: secrets"),
+            "to_review" => Some("ready to review"),
+            _ => None,
+        };
+        let detail = if dead { format!("its process is gone · cordata resume {run_id}") } else { run_detail(run, state, updated.map(|t| now - t), goal) };
         let label = run_id.strip_prefix("run-").unwrap_or(&run_id).to_owned();
         let quiet = updated.map(|t| now - t).filter(|age| attention == Attention::Working && *age > QUIET);
         let link = match updated {
@@ -821,7 +799,7 @@ fn attention_rows(app: &App, data: Option<&Value>) -> Vec<AttnRow> {
             _ => Link::Live,
         };
         let item = Item { id: run_id.clone(), title: goal.into(), attention, place: Place::Local, link, since: updated.unwrap_or(now) };
-        push(item, format!("run {label}"), detail, Target::Run(run_id), quiet);
+        push(item, format!("run {label}"), detail, Target::Run(run_id), quiet, said);
     }
     let order: Vec<String> = attention::queue(items.iter().map(|(item, _)| item.clone()).collect()).into_iter().map(|i| i.id).collect();
     let mut rows: HashMap<String, AttnRow> = items.into_iter().map(|(item, row)| (item.id, row)).collect();
@@ -831,11 +809,38 @@ fn attention_rows(app: &App, data: Option<&Value>) -> Vec<AttnRow> {
         .map(|mut row| {
             row.word = match row.quiet {
                 Some(age) => format!("quiet {}", short(age)),
+                None if !row.word.is_empty() => row.word,
                 None => word(row.attention).to_owned(),
             };
             row
         })
         .collect()
+}
+
+/// A run row's detail: `s2/5 antigravity · $0.31 · 4m · goal`, or the state when no plan exists yet.
+fn run_detail(run: &Value, state: &str, age: Option<f64>, goal: &str) -> String {
+    let progress = run.get("progress");
+    let mut parts: Vec<String> = Vec::new();
+    match progress.and_then(|p| p.get("total")).and_then(Value::as_u64).filter(|n| *n > 0) {
+        Some(total) => {
+            let done = progress.and_then(|p| p.get("done")).and_then(Value::as_u64).unwrap_or(0);
+            let text = |k: &str| progress.and_then(|p| p.get(k)).and_then(Value::as_str).unwrap_or("");
+            let at = if text("step").is_empty() { format!("{done}/{total} done") } else { format!("{} {}/{total}", text("step"), done + 1) };
+            let worker = text("worker").split(':').next().unwrap_or("").to_owned();
+            parts.push(if worker.is_empty() { at } else { format!("{at} {worker}") });
+        }
+        None => parts.push(state.to_owned()),
+    }
+    if let Some(cost) = run.get("usage").and_then(|u| u.get("cost_usd")).and_then(Value::as_f64).filter(|c| *c > 0.0) {
+        parts.push(format!("${cost:.2}"));
+    }
+    if let Some(age) = age {
+        parts.push(short(age));
+    }
+    if !goal.is_empty() {
+        parts.push(truncate(goal, 60));
+    }
+    parts.join(" · ")
 }
 
 fn now() -> f64 {
@@ -845,9 +850,9 @@ fn now() -> f64 {
 /// A meter's window: `5h`, `7d`, `30d`.
 fn span(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
-    if s >= 86_400 && s % 86_400 == 0 {
+    if s >= 86_400 && s.is_multiple_of(86_400) {
         format!("{}d", s / 86_400)
-    } else if s >= 3600 && s % 3600 == 0 {
+    } else if s >= 3600 && s.is_multiple_of(3600) {
         format!("{}h", s / 3600)
     } else {
         short(seconds)
@@ -917,7 +922,7 @@ mod tests {
     #[test]
     fn a_missing_limit_is_unreported_and_a_real_reading_is_a_bar() {
         let out = shown(ready(), &testing::app(), 130);
-        for needle in ["CLAUDE PRO", "$0 of $20 notional", "[METER]", "OLLAMA CLOUD", "$12.5 of $60", "[NO CAP]", "AGY · CLAUDE", "[LIVE]", "40%", "↺"] {
+        for needle in ["CLAUDE  claude_code", "$0 of $20 notional", "[METER]", "OLLAMA CLOUD", "$12.5 of $60", "[NO CAP]", "AGY · CLAUDE", "[LIVE]", "40%", "↺"] {
             assert!(out.contains(needle), "missing {needle} in\n{out}");
         }
         let grok = out.lines().find(|l| l.contains("GROK")).unwrap();
@@ -927,7 +932,7 @@ mod tests {
     }
 
     #[test]
-    fn sessions_and_runs_share_one_queue_and_the_policy_is_stated() {
+    fn sessions_and_runs_share_one_queue() {
         let mut app = testing::app();
         app.tabs = vec![
             cordata_view::app::TabBadge { number: 1, active: true, state: TabState::Working },
@@ -943,9 +948,43 @@ mod tests {
         assert!(ghost.contains("quiet") && !ghost.contains("working"), "an open run silent for weeks is not working: {ghost}");
         assert!(out.lines().find(|l| l.contains("run ddd")).unwrap().contains("working"), "{out}");
         assert!(out.contains("1 NEED YOU") || out.contains("2 NEED YOU"), "{out}");
-        for needle in ["FLOOR", "SHUNT", "BLOCKED 1", "overage cap 0", "only to Ollama", "Fast off"] {
+        for needle in ["FLOOR", "SHUNT", "BLOCKED 1"] {
             assert!(out.contains(needle), "missing {needle} in\n{out}");
         }
+    }
+
+    /// A run held for quota or a secret, or whose process is gone, is not drawn as working; a working run's row says
+    /// which step, which worker, the cost and the age.
+    #[test]
+    fn held_and_dead_runs_are_not_working() {
+        let now = now();
+        let data = serde_json::json!({"pools": [], "runs": [
+            {"run_id": "run-q", "state": "usage_low", "goal": "g", "updated": now, "needs_you": []},
+            {"run_id": "run-s", "state": "awaiting_secrets", "goal": "g", "updated": now, "needs_you": []},
+            {"run_id": "run-x", "state": "execute", "goal": "g", "updated": now, "needs_you": [], "runner_alive": false},
+            {"run_id": "run-p", "state": "paused", "goal": "g", "updated": now, "needs_you": [{"step_id": "", "question": "plan ready to read"}]},
+            {"run_id": "run-w", "state": "execute", "goal": "ship it", "updated": now - 240.0, "needs_you": [], "runner_alive": true,
+             "usage": {"cost_usd": 0.31}, "progress": {"done": 1, "total": 5, "step": "s2", "worker": "antigravity:gemini-4-neon-high"}}
+        ]});
+        let mut floor = Floor::loading();
+        floor.loaded(&cordata_view::shell::Outcome { output: data.to_string(), code: Some(0), timed_out: false, cut: false });
+        let out = shown(floor, &testing::app(), 240);
+        let line = |id: &str| out.lines().find(|l| l.contains(id)).unwrap_or_default().to_owned();
+        assert!(line("run q").contains("waiting: quota"), "{out}");
+        assert!(line("run s").contains("waiting: secrets"), "{out}");
+        assert!(line("run x").contains("stopped") && line("run x").contains("cordata resume run-x"), "{out}");
+        assert!(line("run p").contains("plan to approve"), "{out}");
+        let working = line("run w");
+        assert!(working.contains("▶") && working.contains("s2 2/5 antigravity · $0.31 · 4m"), "{working}");
+        for id in ["run q", "run s", "run x"] {
+            assert!(!line(id).contains("working"), "{out}");
+        }
+    }
+
+    #[test]
+    fn a_tiny_terminal_says_why_the_floor_is_empty() {
+        let out = text(&Overlay::Floor(ready()).render(&testing::app(), 28, 6));
+        assert!(out.contains("floor needs 30×8"), "{out}");
     }
 
     #[test]
@@ -967,7 +1006,7 @@ mod tests {
         floor.on_key(&mut app, key(KeyCode::Tab));
         floor.on_key(&mut app, key(KeyCode::Enter));
         let out = shown(floor, &app, 130);
-        assert!(out.contains("Pro: a five-hour session"), "{out}");
+        assert!(out.contains("limit 20 usd"), "{out}");
 
         let mut floor = ready();
         floor.on_key(&mut app, key(KeyCode::Tab));
@@ -997,7 +1036,7 @@ mod tests {
         let attention = out.find("// ATTENTION").unwrap();
         let pools = out.find("// POOLS").unwrap();
         assert!(attention < pools, "{out}");
-        assert!(out.contains("CLAUDE PRO"), "{out}");
+        assert!(out.contains("CLAUDE  claude_code"), "{out}");
     }
 
     #[test]
@@ -1067,19 +1106,20 @@ mod tests {
         floor.expanded.insert("grok_build".into());
         let out = shown(floor, &testing::app(), 130);
         assert!(out.contains("x premium"), "{out}");
-        assert!(!out.contains("x subscription"), "{out}");
-        assert!(out.contains("size unpublished; Premium plan"), "{out}");
+        assert!(out.contains("plan Premium (from grok usage)"), "{out}");
         assert!(!out.contains("routed as Plus"), "{out}");
-        assert!(out.contains("grok: medium, 256k, Fast off"), "{out}");
-        assert!(!out.contains("routes as Plus"), "{out}");
-        assert!(POLICY.contains(&"grok: medium, 256k, Fast off"));
     }
 
+    /// The floor states only what the settings and the live reads say: no plan, credit or policy is assumed.
     #[test]
     fn grok_card_falls_back_without_a_plan() {
-        let out = shown(grok_floor(None), &testing::app(), 130);
-        assert!(out.contains("x subscription"), "{out}");
-        assert!(!out.contains("x premium"), "{out}");
+        let mut floor = grok_floor(None);
+        floor.expanded.insert("grok_build".into());
+        let out = shown(floor, &testing::app(), 130);
+        assert!(out.contains("grok_build"), "{out}");
+        for assumed in ["x subscription", "x premium", "POLICY", "overage cap 0", "XAI_API_KEY", "$60 monthly", "CLAUDE PRO", "Pro: a five-hour"] {
+            assert!(!out.contains(assumed), "{assumed} in\n{out}");
+        }
     }
 
     #[test]

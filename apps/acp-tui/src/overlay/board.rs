@@ -3,7 +3,7 @@
 //! drawn as text, never as a key or a button.
 //!
 //! Keys: ←/→ one event back or forward (replay), [ ] the previous or next post, r replay from the start, l live,
-//! Esc or q close.
+//! Esc or q close. While live (not replaying) it reads the run again every [`REFRESH`].
 
 use cordata_view::key::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::buffer::Buffer;
@@ -22,10 +22,16 @@ enum State {
     Ready(Value),
 }
 
+/// How often a live board reads its run again.
+pub const REFRESH: std::time::Duration = std::time::Duration::from_secs(3);
+
 pub struct Board {
     state: State,
     run: Option<String>,
     upto: Option<u64>,
+    /// When the last answer came back, and whether one is being read now.
+    fetched_at: Option<std::time::Instant>,
+    reading: bool,
 }
 
 fn s<'v>(v: &'v Value, key: &str) -> &'v str {
@@ -57,7 +63,7 @@ fn shown_style(shown: &str) -> Style {
 
 impl Board {
     pub fn loading() -> Self {
-        Self { state: State::Loading, run: None, upto: None }
+        Self { state: State::Loading, run: None, upto: None, fetched_at: None, reading: true }
     }
 
     /// A board came back for `upto`; one for a seq no longer asked for is dropped (answers can arrive out of order).
@@ -69,6 +75,11 @@ impl Board {
 
     /// `cordata board --json` has come back.
     pub fn load(&mut self, outcome: &crate::shell::Outcome) {
+        (self.fetched_at, self.reading) = (Some(std::time::Instant::now()), false);
+        // A live re-read that fails keeps the board it had; the next one tries again.
+        if matches!(self.state, State::Ready(_)) && self.upto.is_none() && (outcome.timed_out || outcome.code != Some(0)) {
+            return;
+        }
         if outcome.timed_out {
             self.state = State::Failed("cordata board timed out".into());
             return;
@@ -103,8 +114,17 @@ impl Board {
         }
     }
 
+    /// While live, ask for the run again once the last read is [`REFRESH`] old; a replay stays where it is.
+    pub fn tick(&mut self) -> Option<Effect> {
+        if self.reading || self.upto.is_some() || self.fetched_at.is_none_or(|at| at.elapsed() < REFRESH) {
+            return None;
+        }
+        self.reading = true;
+        Some(Effect::Board { run: self.run.clone(), upto: None })
+    }
+
     fn ask(&mut self, upto: Option<u64>) -> Outcome {
-        self.upto = upto;
+        (self.upto, self.reading) = (upto, true);
         Outcome { close: false, effect: Some(Effect::Board { run: self.run.clone(), upto }), open: None }
     }
 
@@ -175,6 +195,9 @@ impl Board {
             for a in items {
                 let seq = a.get("seq").and_then(Value::as_u64).map(|q| format!("  #{q}")).unwrap_or_default();
                 lines.push(vec![Span::raw(format!("  {}", truncate(s(a, "text"), width.saturating_sub(10)))), Span::styled(seq, dim())]);
+                if kind == "blocked" {
+                    lines.push(vec![Span::styled(format!("    answer: cordata answer {} \"…\"", s(board, "run_id")), dim())]);
+                }
             }
         }
         lines.push(vec![]);
@@ -249,7 +272,7 @@ mod tests {
     #[test]
     fn the_board_draws_lanes_attention_members_and_posts() {
         let shown = screen(&mut loaded());
-        for want in ["run r-board · 1/4 steps done · 1 needs you", "NEEDS YOU", "s3 asks: keep the old field name?", "LANES", "core", "s1 done → s2 unknown", "remote", "MEMBERS", "POSTS", "[done] all good?", "(to you)"] {
+        for want in ["run r-board · 1/4 steps done · 1 needs you", "NEEDS YOU", "s3 asks: keep the old field name?", "answer: cordata answer r-board \"…\"", "LANES", "core", "s1 done → s2 unknown", "remote", "MEMBERS", "POSTS", "[done] all good?", "(to you)"] {
             assert!(shown.contains(want), "{want}:\n{shown}");
         }
         let lower = shown.to_lowercase();
@@ -310,6 +333,23 @@ mod tests {
             board.loaded(next, &at(next.unwrap_or(12)));
         }
         assert_eq!(board.upto, None, "forward reaches the end and is live again, never past it");
+    }
+
+    /// A live board reads its run again on its own; a replay does not, and a failed re-read keeps the board.
+    #[test]
+    fn a_live_board_refreshes_and_a_replay_holds() {
+        let mut board = loaded();
+        assert!(board.tick().is_none(), "just read");
+        board.fetched_at = Some(std::time::Instant::now() - REFRESH);
+        assert!(matches!(board.tick(), Some(Effect::Board { upto: None, .. })));
+        assert!(board.tick().is_none(), "one read at a time");
+        board.load(&crate::shell::Outcome { output: "timed out".into(), code: None, timed_out: true, cut: false });
+        assert!(screen(&mut board).contains("NEEDS YOU"), "the board stays");
+        let mut app = app();
+        board.on_key(&mut app, key(KeyCode::Char('r')));
+        board.loaded(Some(0), &at(0));
+        board.fetched_at = Some(std::time::Instant::now() - REFRESH);
+        assert!(board.tick().is_none(), "a replay holds");
     }
 
     #[test]
