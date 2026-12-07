@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cordata's hot paths, in release builds, offline: `scripts/bench.sh` (or `make bench`). Prints `BENCH` lines.
-#   redaction throughput · a transcript frame's draw cost · session save/list · MCP server start · repo map vs grep ·
+#   redaction throughput · session save/list · MCP server start · repo map vs grep ·
 #   cold starts · git
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -15,8 +15,6 @@ log "=== micro (release, hermetic)"
 (cd "$ROOT" && cargo test -q --release -p harness-security bench_ -- --ignored --nocapture 2>/dev/null | grep BENCH)
 (cd "$ROOT" && cargo test -q --release -p harness bench_ -- --ignored --nocapture 2>/dev/null | grep BENCH)
 (cd "$ROOT" && cargo test -q --release -p harness-repomap --features embed bench_ -- --ignored --nocapture 2>/dev/null | grep BENCH)
-(cd "$ROOT" && cargo test -q --profile app-release -p cordata-view --features crossterm bench_ -- --ignored --nocapture 2>/dev/null | grep BENCH)
-(cd "$ROOT" && cargo test -q --profile app-release -p cordata-app bench_ -- --ignored --nocapture 2>/dev/null | grep BENCH)
 
 log "=== process"
 (cd "$ROOT" && cargo build -q --release -p acp-tui -p cordata-run -p cordata-doctor -p harness-bench)

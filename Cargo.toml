@@ -2,15 +2,15 @@
 #
 #   crates/  harness, harness-*, cordata-guard, cordata-orchestrator, cordata-view, isolation-cow, peer-bus,
 #            pipeline-coding, remote-ec2, remote-ssh, sandbox-linux, sandbox-seatbelt, shunt-core, store-sqlite, worker-*
-#   apps/    cordata-run, acp-tui, cordata-app (Cordata.app, docs/app.md), cordata-doctor, cordata-evolve,
-#            cordata-floorplan, cordata-quota, cordata-relay, cordata-shunt, cordata-theme
+#   apps/    cordata-run, acp-tui, cordata-doctor, cordata-evolve,
+#            cordata-quota, cordata-relay, cordata-shunt, cordata-theme
 #   examples/sql-reviewer (the harness facade embedded from outside)
 [workspace]
 resolver = "3"
 members = [
     "crates/harness", "crates/cordata-guard",
     "crates/cordata-orchestrator", "crates/harness-repomap", "crates/harness-learn", "crates/remote-ec2", "examples/sql-reviewer", "crates/remote-ssh", "crates/harness-learner", "crates/harness-review", "crates/harness-routing", "crates/cordata-view", "crates/harness-bench", "crates/harness-checkpoints", "crates/harness-context", "crates/harness-egress", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-notify", "crates/harness-ui-model", "crates/harness-tools", "crates/isolation-cow", "crates/peer-bus", "crates/pipeline-coding", "crates/sandbox-linux", "crates/sandbox-seatbelt", "crates/shunt-core", "crates/store-sqlite", "crates/worker-cli", "crates/worker-native",
-    "apps/acp-tui", "apps/cordata-app", "apps/cordata-doctor", "apps/cordata-evolve", "apps/cordata-floorplan", "apps/cordata-quota", "apps/cordata-relay", "apps/cordata-run", "apps/cordata-shunt", "apps/cordata-shunt-mcp", "apps/cordata-theme",
+    "apps/acp-tui", "apps/cordata-doctor", "apps/cordata-evolve", "apps/cordata-quota", "apps/cordata-relay", "apps/cordata-run", "apps/cordata-shunt", "apps/cordata-shunt-mcp", "apps/cordata-theme",
 ]
 
 [workspace.package]
@@ -66,31 +66,16 @@ tempfile = "3"
 thiserror = "2"
 unicode-width = "0.2"
 vt100 = "0.16"
-# "net" is for the Unix sockets (the app control socket, the run bus, the egress proxy); "process" for the confined
+# "net" is for the Unix sockets (the run bus, the egress proxy); "process" for the confined
 # runners.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "io-std", "signal", "net", "process"] }
 harness = { path = "crates/harness" }
-# The front-end state shared by the terminal and the native app; acp-tui adds the `crossterm` event conversions.
+# The front-end state of the terminal client; acp-tui adds the `crossterm` event conversions.
 cordata-view = { path = "crates/cordata-view" }
-# The colour roles, shared by the terminal and the native app.
+# The colour roles of the terminal client.
 cordata-theme = { path = "apps/cordata-theme" }
-# GPUI and its component library, pinned exactly (docs/app.md §3 D1; scripts/verify-gpui-snapshot.sh proves the
-# gpui-pre crates are zed@93d7456). A bump is a deliberate PR that re-runs that script.
-gpui = { package = "gpui-pre", version = "=0.3.9", default-features = false, features = ["font-kit"] }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.9", default-features = false, features = ["font-kit", "runtime_shaders"] }
-gpui-component = { version = "=0.7.3", default-features = false }
-gpui-fps = { version = "=0.7.3" }
 
 # Stripped symbols cut the installed binaries by a fifth to a third (cordata-run 54 to 33 MB) at no build-time cost; a
 # panic still prints its message and location, without function names.
 [profile.release]
-strip = true
-
-# The shipped app binary (scripts/package-app.sh): whole-program inlining and one codegen unit per crate make it
-# smaller and its hot paths shorter; symbols are stripped (a panic still prints its message and location, without
-# function names). Its own profile, so `make tui-build` keeps the default release settings it always had.
-[profile.app-release]
-inherits = "release"
-lto = "thin"
-codegen-units = 1
 strip = true

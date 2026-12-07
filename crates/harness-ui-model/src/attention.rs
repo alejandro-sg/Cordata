@@ -52,7 +52,7 @@ pub fn wants_person(attention: Attention) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     Notify(Notification),
-    /// Bring this item to the front (the attention jump: Cmd+J in the app, Ctrl+G in the terminal).
+    /// Bring this item to the front (the attention jump: Ctrl+G in the terminal).
     Focus { id: String },
 }
 

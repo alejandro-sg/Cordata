@@ -1,39 +1,23 @@
-.PHONY: install app app-run app-test app-check app-check-offline tui tui-build tui-test key check-key secrets hooks verify bench install-cli cli
+.PHONY: install check check-offline tui tui-build tui-test key check-key secrets hooks verify bench install-cli cli
 
-# One workspace (Cargo.toml at the root, harness RFC M1a). The old per-workspace targets keep their names as package
-# sets: "app" is the native app and what only it builds on, "tui" is everything else.
-APP_PKGS := -p cordata-app -p cordata-view -p cordata-theme
-# Everything else, so a new crate is in it the day it is added.
-TUI_PKGS := --workspace --exclude cordata-app --exclude cordata-view --exclude cordata-theme
+# One workspace (Cargo.toml at the root, harness RFC M1a); `tui-test` tests all of it, so a new crate is in it the day
+# it is added.
+TUI_PKGS := --workspace
 
 # One step for a fresh clone: release binaries, `cordata` on your PATH, then the environment check. The check reports;
 # it does not fail the install (`make key` comes after it).
 install: tui-build cli
 	-@bin/cordata doctor
 
-# Cordata.app, the native app (apps/cordata-app, docs/app.md). `app` builds, signs and self-tests the bundle into
-# target/Cordata.app (SIGN_IDENTITY="Cordata Local" keeps macOS privacy grants across rebuilds; INSTALL=1 copies it
-# to ~/Applications).
-app:
-	@scripts/package-app.sh $(if $(INSTALL),--install,)
-
-app-run:
-	@cargo run -q -p cordata-app -- $(ARGS)
-
-# The shared state (cordata-view, also the terminal's), the palette's WCAG checks, the app's headless tests.
-app-test:
-	@cargo test $(APP_PKGS) --features cordata-view/crossterm
-
-# Lints and the supply chain: clippy (warnings are errors), cargo-deny (licences, bans, sources, advisories) and the
-# proof that the gpui-pre crates are zed@93d7456 (network once).
-app-check:
-	@cargo clippy $(APP_PKGS) --all-targets -- -D warnings
+# Lints and the supply chain: clippy on the whole workspace (warnings are errors) and cargo-deny (licences, bans, sources,
+# advisories; the advisory database is fetched).
+check:
+	@cargo clippy --workspace --all-targets -- -D warnings
 	@cargo deny check
-	@scripts/verify-gpui-snapshot.sh
 
-# The offline half of app-check: clippy, and cargo-deny's bans, licences and sources (no advisory database fetch).
-app-check-offline:
-	@cargo clippy $(APP_PKGS) --all-targets -- -D warnings
+# The offline half of check: clippy, and cargo-deny's bans, licences and sources (no advisory database fetch).
+check-offline:
+	@cargo clippy --workspace --all-targets -- -D warnings
 	@cargo deny --frozen check bans licenses sources
 
 # Rust clients and tools — see apps/acp-tui/README.md.
@@ -42,7 +26,7 @@ tui:
 
 # Only the packages that ship a binary `cordata` runs: a whole-workspace build also links the example and the bench
 # tool, and lets one binary's features leak into the others.
-BIN_PKGS := -p acp-tui -p cordata-run -p cordata-doctor -p cordata-floorplan -p peer-bus -p cordata-shunt -p cordata-shunt-mcp -p cordata-guard
+BIN_PKGS := -p acp-tui -p cordata-run -p cordata-doctor -p peer-bus -p cordata-shunt -p cordata-shunt-mcp -p cordata-guard
 
 tui-build:
 	@cargo build --release $(BIN_PKGS) --features cordata-run/aws

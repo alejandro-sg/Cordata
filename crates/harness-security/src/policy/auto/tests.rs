@@ -242,12 +242,12 @@ fn pinned_scope_restricts_auto_edits_to_allowed_prefixes() {
     let p = Policy::default();
     let cwd = Path::new(CWD);
     let scope = vec!["crates/cordata-view".to_owned(), "README.md".to_owned()];
-    assert!(judge_with_scope("edit_file", &json!({"path": "crates/cordata-view/src/desk.rs"}), cwd, &p, &scope).is_allow());
+    assert!(judge_with_scope("edit_file", &json!({"path": "crates/cordata-view/src/app.rs"}), cwd, &p, &scope).is_allow());
     assert!(judge_with_scope("edit_file", &json!({"path": "README.md"}), cwd, &p, &scope).is_allow());
-    let blocked = judge_with_scope("edit_file", &json!({"path": "crates/cordata-app/src/main.rs"}), cwd, &p, &scope);
+    let blocked = judge_with_scope("edit_file", &json!({"path": "crates/cordata-run/src/main.rs"}), cwd, &p, &scope);
     assert!(asks(&blocked, "outside pinned scope"), "{blocked:?}");
     // Read-only tools stay allowed even when write scope is pinned.
-    assert!(judge_with_scope("read_file", &json!({"path": "crates/cordata-app/src/main.rs"}), cwd, &p, &scope).is_allow());
+    assert!(judge_with_scope("read_file", &json!({"path": "crates/cordata-run/src/main.rs"}), cwd, &p, &scope).is_allow());
 }
 
 #[test]

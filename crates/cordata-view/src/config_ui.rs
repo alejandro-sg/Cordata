@@ -160,7 +160,7 @@ impl App {
         let count = self.saved_sessions().len();
         self.info_msg(match count {
             0 => "no saved sessions in this project; /forget confirm still stops this one from being saved".to_owned(),
-            n => format!("this deletes {n} saved session{} of this project (this one included) and stops saving the open sessions here (in Cordata.app, other windows keep saving until closed). Type /forget confirm to do it.", if n == 1 { "" } else { "s" }),
+            n => format!("this deletes {n} saved session{} of this project (this one included) and stops saving the open sessions here. Type /forget confirm to do it.", if n == 1 { "" } else { "s" }),
         });
         None
     }

@@ -81,8 +81,8 @@ fn detect_light(env: impl Fn(&str) -> Option<String>) -> bool {
     env("COLORFGBG").is_some_and(|v| matches!(v.rsplit(';').next(), Some("7" | "15")))
 }
 
-/// The palette: what each semantic colour is, as RGB — read from `cordata-theme`, the one token source the native app
-/// uses too (the night palette, or `DAY`'s on a light terminal). `None` for colours the theme leaves alone.
+/// The palette: what each semantic colour is, as RGB — read from `cordata-theme` (the night palette, or `DAY`'s on
+/// a light terminal). `None` for colours the theme leaves alone.
 fn palette(color: Color) -> Option<(u8, u8, u8)> {
     palette_for(light(), color)
 }

@@ -1,11 +1,10 @@
 //! `harness-notify`: how a notification reaches the person (harness RFC M8a, L3). When to notify is decided once, in
 //! `harness-ui-model`; this crate holds the backends that were copied in four places (the terminal's OSC sequences,
-//! the app's and the detached run's `osascript`).
+//! the detached run's `osascript`).
 //!
 //! A system notification (Notification Center) is posted only from a real build: a debug or test binary (under cargo's
 //! `target/`, not a release profile) stays silent unless `CORDATA_NOTIFY=on`, so test runs never fill
-//! Notification Center. `CORDATA_NOTIFY=off` silences every backend here (the packaged app's own Notification Center
-//! path is the app's, and follows its Settings).
+//! Notification Center. `CORDATA_NOTIFY=off` silences every backend here.
 
 pub mod ntfy;
 
@@ -32,7 +31,7 @@ pub fn quiet() -> bool {
 pub fn dev_build(exe: &std::path::Path) -> bool {
     let has = |name: &str| exe.components().any(|c| c.as_os_str() == name);
     // `deps/` holds test binaries, in every profile (`cargo test --release` included).
-    has("target") && (has("deps") || (!has("release") && !has("app-release")))
+    has("target") && (has("deps") || !has("release"))
 }
 
 /// Whether a system notification may be posted from this process.
@@ -40,8 +39,7 @@ pub fn system_allowed() -> Result<(), &'static str> {
     if quiet() {
         return Err("CORDATA_NOTIFY=off");
     }
-    // `CORDATA_APP_NOTIFY=1` is the window's older opt-in for development builds; it still counts.
-    let opted_in = std::env::var_os("CORDATA_NOTIFY").is_some_and(|v| v == "on") || std::env::var_os("CORDATA_APP_NOTIFY").is_some_and(|v| v == "1");
+    let opted_in = std::env::var_os("CORDATA_NOTIFY").is_some_and(|v| v == "on");
     if !opted_in && std::env::current_exe().is_ok_and(|exe| dev_build(&exe)) {
         return Err("a development or test build (CORDATA_NOTIFY=on posts anyway)");
     }
@@ -176,14 +174,13 @@ mod tests {
     #[test]
     fn silent_under_test() {
         let exe = std::env::current_exe().unwrap();
-        let opted_in = std::env::var_os("CORDATA_NOTIFY").is_some_and(|v| v == "on") || std::env::var_os("CORDATA_APP_NOTIFY").is_some_and(|v| v == "1");
+        let opted_in = std::env::var_os("CORDATA_NOTIFY").is_some_and(|v| v == "on");
         // A custom CARGO_TARGET_DIR may not be called `target`; the path checks below still cover the rule.
         if dev_build(&exe) && !opted_in {
             assert!(system_allowed().is_err());
             let n = Notification { title: "Cordata".into(), body: "test".into() };
             assert!(matches!(Osascript.notify(&n), Outcome::Silenced(_)), "nothing reached Notification Center");
         }
-        assert!(!dev_build(std::path::Path::new("/Applications/Cordata.app/Contents/MacOS/cordata-app")));
         assert!(!dev_build(std::path::Path::new("/r/Cordata/target/release/cordata-run")), "make tui-build output notifies");
         assert!(dev_build(std::path::Path::new("/r/Cordata/target/debug/deps/cordata_run-1a2b")));
         assert!(dev_build(std::path::Path::new("/r/Cordata/target/release/deps/harness_notify-9f")), "release test binaries too");

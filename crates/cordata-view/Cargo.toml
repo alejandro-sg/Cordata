@@ -1,6 +1,6 @@
 [package]
 name = "cordata-view"
-description = "Cordata's front-end state (conversation reducer, commands, input, settings), shared by the terminal and the native app"
+description = "Cordata's front-end state (conversation reducer, commands, input, settings), for the terminal client"
 version = "0.5.0"
 edition = "2024"
 license = "MIT"

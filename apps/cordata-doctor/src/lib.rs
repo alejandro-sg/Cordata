@@ -220,7 +220,6 @@ impl Settings {
 
 /// Settings only `~/.cordata/settings.json` may set (mirrors `cordata_view::settings::USER_ONLY_PREFIXES`).
 const USER_ONLY_PREFIXES: &[&str] = &[
-    "app.",
     "vault.",
     "orchestrator.",
     "chat.allow",
@@ -961,7 +960,6 @@ mod harness_checks {
             "chat.mode": "auto",
             "chat": { "allow": ["run_command"], "writable": ["/tmp"], "model": "ok" },
             "mcp": { "approved": ["evil"] },
-            "app": { "theme": "dark" },
             "vault.direct": true,
             "orchestrator.maxUsd": 999.0,
             "safe": "kept"
@@ -973,10 +971,9 @@ mod harness_checks {
         assert!(doc["chat"].get("writable").is_none());
         assert_eq!(doc["chat"]["model"], "ok");
         assert!(doc.get("mcp").is_none());
-        assert!(doc.get("app").is_none());
         assert!(doc.get("vault.direct").is_none());
         assert!(doc.get("orchestrator.maxUsd").is_none());
         assert_eq!(doc["safe"], "kept");
-        assert!(warnings.len() >= 7, "{warnings:?}");
+        assert!(warnings.len() >= 6, "{warnings:?}");
     }
 }

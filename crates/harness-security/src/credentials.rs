@@ -1,16 +1,13 @@
-//! Where a credential comes from: the one copy of the Keychain access that the chat engine, `cordata doctor` and the
-//! native app each kept (harness RFC M2a). A missing or empty credential is an error, never "send without one".
+//! Where a credential comes from: the one copy of the Keychain access that the chat engine and `cordata doctor`
+//! each kept (harness RFC M2a). A missing or empty credential is an error, never "send without one".
 //!
-//! Two Keychain paths, on purpose, because an item's access list names the program that created it:
-//! * reads of the model keys go through `/usr/bin/security`, which created them (`make key`, `scripts/store-key.sh`),
-//!   so reading never raises a Keychain prompt. This is the one process this L1 crate starts
-//!   (`scripts/check-layers.sh` lists the exception);
-//! * the app's own Settings → Account item is stored, read and removed through Security.framework, as the app has
-//!   always done it.
+//! Reads of the model keys go through `/usr/bin/security`, which created them (`make key`, `scripts/store-key.sh`), so
+//! reading never raises a Keychain prompt (an item's access list names the program that created it). This is the one
+//! process this L1 crate starts (`scripts/check-layers.sh` lists the exception).
 
 use std::fmt;
 
-/// The Keychain item for the Anthropic key (`make key`; the app's Settings → Account).
+/// The Keychain item for the Anthropic key (`make key`).
 pub const ANTHROPIC_SERVICE: &str = "cordata-anthropic-api-key";
 /// The Keychain item for the Ollama cloud key.
 pub const OLLAMA_SERVICE: &str = "cordata-ollama-api-key";
@@ -203,28 +200,6 @@ pub mod keychain {
             .is_ok_and(|s| s.success())
     }
 
-    /// The app's item, read through Security.framework (it stored it that way).
-    #[cfg(target_os = "macos")]
-    pub fn native_read(service: &str) -> Option<String> {
-        let bytes = security_framework::passwords::get_generic_password(service, &account()).ok()?;
-        String::from_utf8(bytes).ok().filter(|text| !text.trim().is_empty())
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn native_store(service: &str, value: &str) -> Result<(), String> {
-        security_framework::passwords::set_generic_password(service, &account(), value.as_bytes()).map_err(|e| e.to_string())
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn native_forget(service: &str) -> Result<(), String> {
-        match security_framework::passwords::delete_generic_password(service, &account()) {
-            Ok(()) => Ok(()),
-            // Nothing stored is the state asked for.
-            Err(error) if error.code() == -25300 => Ok(()),
-            Err(error) => Err(error.to_string()),
-        }
-    }
-
     #[cfg(not(target_os = "macos"))]
     pub fn find(_service: &str) -> Result<Option<String>, CredError> {
         Err(CredError::Unavailable)
@@ -233,21 +208,6 @@ pub mod keychain {
     #[cfg(not(target_os = "macos"))]
     pub fn exists(_service: &str) -> bool {
         false
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn native_read(_service: &str) -> Option<String> {
-        None
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn native_store(_service: &str, _value: &str) -> Result<(), String> {
-        Err("the Keychain is macOS-only".into())
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn native_forget(_service: &str) -> Result<(), String> {
-        Ok(())
     }
 }
 

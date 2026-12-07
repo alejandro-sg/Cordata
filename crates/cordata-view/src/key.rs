@@ -3,8 +3,7 @@
 //! The names and shapes deliberately match crossterm's (`KeyEvent { code, modifiers, kind }`, `KeyCode::Char`,
 //! `KeyModifiers::CONTROL`, `MouseEventKind::ScrollUp`, …): the reducers were written against crossterm, and keeping
 //! its vocabulary means moving them here changed an import line, not their logic. The terminal converts its events at
-//! the edge (`From<crossterm::event::KeyEvent>`, feature `crossterm`); the native app builds them from its own
-//! keystrokes.
+//! the edge (`From<crossterm::event::KeyEvent>`, feature `crossterm`).
 
 use std::ops::{BitAnd, BitOr, BitOrAssign};
 

@@ -1,5 +1,5 @@
 //! `harness`: the facade over [`harness_core`] and its L3 wiring (providers, tools, MCP, the Seatbelt sandbox). It was
-//! the old core shim until harness RFC M8a; every host (`acp-tui`, `cordata-app`, `cordata-run`) consumes `SessionHandle` and
+//! the old core shim until harness RFC M8a; every host (`acp-tui`, `cordata-run`) consumes `SessionHandle` and
 //! `AppEvent` from here. Since M11 it is also the outside world's entry: [`prelude`], the [`Harness`] builder that adds a
 //! project's own tools to the built-in agent, and the [`bundles`].
 
