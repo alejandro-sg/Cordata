@@ -7,8 +7,10 @@
 //! * [`phases`]    Coding pipeline phases (`research`, `plan`, `execute`, `synthesize`, `harden`, `audit`, `conformance`)
 //!   driving `harness_orchestra::Kernel`.
 
+mod artifacts;
 pub mod audit;
 pub mod baseline;
+mod lead;
 pub mod phases;
 pub mod research;
 pub mod review;

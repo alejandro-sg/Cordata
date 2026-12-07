@@ -24,16 +24,18 @@ pub struct ScriptedWorker {
     /// first time it is polled).
     delay: Duration,
     pub calls: Mutex<Vec<TaskPacket>>,
+    /// What [`Worker::preflight`] reports (`None`: ready).
+    pub preflight: Mutex<Option<String>>,
 }
 
 impl ScriptedWorker {
     pub fn new(id: &str, handler: impl Fn(&TaskPacket, usize) -> WorkerResult + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(Self { id: id.into(), handler: Box::new(handler), delay: Duration::ZERO, calls: Mutex::new(Vec::new()) })
+        Arc::new(Self { id: id.into(), handler: Box::new(handler), delay: Duration::ZERO, calls: Mutex::new(Vec::new()), preflight: Mutex::new(None) })
     }
 
     /// Like [`new`](Self::new), but each call waits `delay` first.
     pub fn slow(id: &str, delay: Duration, handler: impl Fn(&TaskPacket, usize) -> WorkerResult + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(Self { id: id.into(), handler: Box::new(handler), delay, calls: Mutex::new(Vec::new()) })
+        Arc::new(Self { id: id.into(), handler: Box::new(handler), delay, calls: Mutex::new(Vec::new()), preflight: Mutex::new(None) })
     }
 }
 
@@ -56,6 +58,9 @@ impl Worker for ScriptedWorker {
     }
     fn cancel<'a>(&'a self, _task_id: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async { true })
+    }
+    fn preflight(&self) -> Option<String> {
+        self.preflight.lock().unwrap().clone()
     }
 }
 

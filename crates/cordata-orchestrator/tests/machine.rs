@@ -335,6 +335,65 @@ async fn a_step_that_defeats_every_attempt_is_retried_with_a_note_keeping_finish
 }
 
 #[tokio::test]
+async fn a_step_that_never_succeeds_ends_for_review_with_the_finished_steps_kept() {
+    let mut r = rig(Script { drafts: [draft(&["a", "b"])].into(), audits: [accept()].into(), fail_steps: [("s2".to_owned(), 100)].into(), ..Default::default() });
+    let project = r.project.to_string_lossy().into_owned();
+    let record = {
+        let world = r.world(None, None, None);
+        let mut m = Machine::new("g", &project, config(), world, Some("run-keep"), None, None);
+        m.run().await;
+        m.record.clone()
+    };
+    assert_eq!(record.state, "to_review", "{}", record.reason);
+    assert_eq!(record.replans, 0, "no replan: it would restore the start and throw s1 away");
+    assert!(record.reason.contains("not done: s2 (failed)"), "{}", record.reason);
+    assert_eq!(r.read("calc/a.txt").unwrap(), "ok a", "the finished step is still in the project");
+}
+
+#[tokio::test]
+async fn a_run_no_worker_can_start_fails_preflight_before_spending_and_says_why() {
+    let mut r = rig(Script { drafts: [draft(&["a"])].into(), audits: [accept()].into(), ..Default::default() });
+    let project = r.project.to_string_lossy().into_owned();
+    // The planner's only worker cannot run here (its CLI is missing, say).
+    let blocked = agent(r.script.clone(), "anth", std::fs::canonicalize(&r.project).unwrap());
+    *blocked.preflight.lock().unwrap() = Some("the claude CLI is not installed".into());
+    r.roster.roles.get_mut("plan").unwrap()[0].worker = blocked;
+    let record = {
+        let world = r.world(None, None, None);
+        let mut m = Machine::new("g", &project, config(), world, Some("run-preflight"), None, None);
+        m.run().await;
+        m.record.clone()
+    };
+    assert_eq!(record.state, "failed");
+    assert_eq!(record.reason, "no worker can run the plan role here: anth: the claude CLI is not installed");
+    assert!(r.script.lock().unwrap().prompts.is_empty(), "nothing was called");
+}
+
+#[tokio::test]
+async fn the_lead_is_the_configured_worker_and_gets_every_steps_account() {
+    let mut d = draft(&["a"]);
+    d["steps"][0]["grounded_in"] = json!(["f1"]);
+    let mut r = rig(Script { drafts: [d].into(), conformances: [accept_c()].into(), ..Default::default() });
+    let goog = r.roster.roles["harden"][0].clone();
+    r.roster.roles.get_mut("plan").unwrap().push(goog);
+    let project = r.project.to_string_lossy().into_owned();
+    let research = FakeResearch;
+    let record = {
+        let world = r.world(None, Some(&research), None);
+        let mut m = Machine::new("g", &project, RunConfig { research: true, lead: Some("goog:gemini".into()), ..config() }, world, Some("run-lead"), None, None);
+        m.run().await;
+        m.record.clone()
+    };
+    assert_eq!(record.state, "done", "{}", record.reason);
+    assert_eq!(record.audit.as_ref().unwrap()["conformance_worker"], "goog:gemini", "orchestrator.lead, not the planner");
+    let lead_prompt = r.script.lock().unwrap().prompts.iter().find(|(l, _)| l == "conformance").map(|(_, p)| p.clone()).unwrap();
+    assert!(lead_prompt.contains("- s1 (write a): completed by anth:sonnet; files: calc/a.txt"), "{lead_prompt}");
+    assert!(lead_prompt.contains("Known problems: 3 reviewer(s)"), "{lead_prompt}");
+    let handin = std::fs::read_to_string(machine::artifacts_dir(&r.home, "run-lead").join("handin.md")).unwrap();
+    assert!(handin.contains("## The change") && handin.contains("calc/a.txt"), "{handin}");
+}
+
+#[tokio::test]
 async fn a_spent_envelope_stops_the_run_before_the_next_phase() {
     let mut r = rig(Script { drafts: [draft(&["a"])].into(), audits: [accept()].into(), ..Default::default() });
     let project = r.project.to_string_lossy().into_owned();
