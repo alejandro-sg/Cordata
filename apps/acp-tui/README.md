@@ -37,7 +37,7 @@ Shared visual identity with the native app ("The Rope"):
 - **Rope header**: `── ● fix-tests ──── ○ docs ──── ◐ refactor ──` across active threads.
 - **Next line**: `›` caret, a `─` hairline above, and right-aligned footer metadata.
 - **The gate**: top and bottom rules only, with the two-column "If allowed / If denied" ledger.
-- **Tool calls** are bordered cards with a collapsed result (Ctrl+E expands). Edits and commands always ask first.
+- **Tool calls** are bordered cards with a collapsed result (Ctrl+E expands). In auto mode (the default) fixed rules allow the calls they can show are safe and the rest ask; in ask mode every edit and command asks.
 - **Reasoning** shows as a live tail while the model thinks, then `│ · reasoned (N words)`. Ctrl+R expands it.
 - Agent text is stripped of terminal escape sequences before drawing.
 
@@ -87,10 +87,11 @@ until you look) or idle. Outside the conversation:
 
 ### Approvals, rules and the sandbox
 
-Every edit and command asks (`a` allows once, `s` allows that tool for the session) unless a rule in
-`~/.cordata/settings.json` says otherwise: `chat.allow` runs matching calls without asking, `chat.deny` refuses them
-(`docs/settings.md`). Commands run offline and write only the project, temporary folders and package caches; one that
-needs the internet asks for it, and the card says so. A built-in guard refuses `.env` and `.git/` writes, recursive
+In ask mode every edit and command asks (`a` allows once, `s` allows that tool for the session); in auto mode (the
+default) the auto judge's fixed rules allow what they can show is safe and the rest asks the same way. A rule in
+`~/.cordata/settings.json` comes first: `chat.allow` runs matching calls without asking, `chat.deny` refuses them
+(`docs/settings.md`). Commands run offline, write only the project, temporary folders and package caches, and reach no Unix socket outside
+the project and their own temporary folder; one that needs the internet asks for it, and the card says so. A built-in guard refuses `.env` and `.git/` writes, recursive
 deletes and `.env` redirects before any prompt.
 
 ### What the chat does not have
@@ -98,7 +99,8 @@ deletes and `.env` redirects before any prompt.
 No undo, no goal loop and no settings panel (`/run` hands a goal to the orchestrator). When the context nears the window,
 older turns are compacted by a heuristic summary, not a model summary. The model comes from `CORDATA_NATIVE_MODEL` (or
 `/model`). The one mode is `chat.mode` (`ask` or `auto`, ⇧⇥ cycles it; `docs/auto-mode.md`). Tool hooks are in
-`docs/settings.md`. `cordata run` has its own checkpoints and rollback.
+`docs/settings.md`. `cordata run` has its own checkpoints and rollback; `cordata review`, `land` and `reject` hand a
+finished run back (`docs/orchestrator.md`).
 
 **Instructions.** The agent reads `CORDATA.md` (or `.cordata/CORDATA.md`, `AGENTS.md`, `CLAUDE.md`) from the project, plus
 `~/.cordata/CORDATA.md` and `CORDATA.local.md`, at the first prompt. `/memory` lists them and `/init` drafts one.

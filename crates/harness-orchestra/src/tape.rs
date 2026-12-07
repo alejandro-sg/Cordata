@@ -249,12 +249,6 @@ impl TapeObserver {
         }
     }
 
-    pub fn with_trace(mut self, trace_id: impl Into<String>, parent_span_id: Option<String>) -> Self {
-        self.trace_id = trace_id.into();
-        self.parent_span_id = parent_span_id;
-        self
-    }
-
     fn tape_for(&self, step_id: &str, attempt: usize) -> Arc<StepTape> {
         let mut guard = self.tapes.lock().unwrap();
         guard

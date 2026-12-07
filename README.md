@@ -10,13 +10,13 @@
 ## What is Cordata?
 
 A supervisor for coding agents on your Mac. It does not try to be a better Claude Code. It sits around the coding CLIs
-you already use (Claude Code, Antigravity) and gives you what no single vendor's tool does: one place to see what is
+you already use (Claude Code, Antigravity), plus Ollama Cloud models through its own engine, and gives you what no single vendor's tool does: one place to see what is
 running and what needs you, a check that the work meets criteria you can run, a ledger of quota and spend across
 vendors, and a sandbox under all of it.
 
-1. **`cordata run "goal"`** is the supervisor. It hands a job to the coding CLIs: one model researches and plans, another implements, a model from a different family reviews, and the planner checks the result against its own plan. Every step carries acceptance criteria that need no judgement, and a failed run restores your tree to the checkpoint taken before it started.
+1. **`cordata run "goal"`** is the supervisor. It hands a job to the coding CLIs: one model researches and plans, another implements, a model from a different family reviews, and the planner checks the result against its own plan. Every step carries acceptance criteria that need no judgement. A failed run restores your tree to the checkpoint taken before it started, unless some steps finished: those are kept for you to review.
 2. **Cordata.app** is the cockpit: a field of what needs you and what is moving, a dock terminal where you can run Claude Code or another agent by hand with its state (working, blocked, idle) shown, and a menu bar item to answer safe approvals without opening the window.
-3. **`cordata`** is a small chat agent of its own, for work where you want every edit and command to ask first inside a macOS sandbox. It is the least complete piece: no web access, plan mode, rewind or image input, and it uses API keys, not a subscription.
+3. **`cordata`** is a small chat agent of its own, with its commands confined to a macOS sandbox: in auto mode (the default) fixed rules allow what they can show is safe and the rest asks; in ask mode every edit and command asks. It is the least complete piece: no web access, plan mode, rewind or image input, and it uses API keys, not a subscription.
 
 Cordata launches each vendor's own binary and never reads or stores another tool's login. Everything runs on your machine; the only network calls go to the model providers you configure. It is a single-developer project, macOS only (Apple Silicon for the app), and it changes often.
 
@@ -37,17 +37,18 @@ copy-on-write clones of your project with disjoint file scopes, and fold back on
 
 **Hold a run, read it, send it on.** When a worker stops (quota line, rate limit, failure, or you) the step moves on with
 a handoff packet: how far it got, the checkpoint, the diff, what failed. Hold a run at its next safe point, then resume it
-on another worker or with a sentence of your own as direction. A failed run restores your tree to the checkpoint taken
-before it started.
+on another worker or with a sentence of your own as direction. When it ends, `cordata review` shows its diff, `cordata land`
+commits it and `cordata reject` puts the files back (`--undo` reverses that).
 
 **Quota-aware.** Each plan's rolling and weekly quota is metered. When a pool nears its limit, the step continues on
 another pool. `cordata status` shows what is left and spends nothing.
 
 ![cordata status showing quota pools](docs/img/quota-pools.png)
 
-**Nothing happens without your say-so.** Every edit and command stops at an approval card with the exact command or diff.
-A built-in guard refuses `.env` and `.git/` writes and recursive deletes before the prompt appears, and commands run in a
-macOS sandbox. Auto mode lets fixed rules (no model involved) allow the calls they can show are safe and asks about the rest; the guard still applies.
+**You decide what is not provably safe.** Auto mode (the default) lets fixed rules (no model involved) allow the calls
+they can show are safe; every other edit and command stops at an approval card with the exact command or diff. Ask mode
+(⇧⇥) asks for every one. A built-in guard refuses `.env` and `.git/` writes and recursive deletes before either, and
+commands run in a macOS sandbox.
 
 ![Cordata.app asking approval before editing a file](docs/img/app-approval.png)
 
@@ -83,9 +84,9 @@ cordata run "…" --land review --detach   # leave the result for review; keep r
 cordata attach <run_id>                   # follow a detached run; a notification says when it stops
 cordata status                            # quota left in each pool, recent runs; spends nothing
 cordata show <run_id>                     # a run's plan, who did what, the audit (--step s3 --follow tails a step live)
-cordata review <run_id>                   # a finished run: its diff, each step's worker and result, failing checks, cost
+cordata review <run_id>                   # a finished run: its diff, each step's worker and result, failing checks, cost (--stat: no diff)
 cordata land <run_id>                     # commit what the run changed, as "cordata: <goal>"
-cordata reject <run_id>                   # put the files the run changed back as they were before it
+cordata reject <run_id>                   # put the files the run changed back as they were before it (--undo reverses it)
 cordata resume <run_id>                   # continue a paused or interrupted run
 cordata floorplan --html                  # map of the project and the files being worked on
 ```
@@ -94,7 +95,7 @@ In the chat prompt: `/` lists commands (`/run` starts an orchestrated run from t
 prompt, `/model` switches model), `@` attaches a file, `!git status` runs a command and shows the agent its output, `?`
 shows every key, ⇧⇥ switches between ask and auto mode.
 
-`cordata run` needs a network route for the coding CLIs. Pick one: pass `--allow-direct` for this run; set `"vault": {"allowDirect": true}` in `~/.cordata/settings.json` to always allow it; or list hosts in `orchestrator.egress` for an allow-only proxy. A direct route still runs the CLIs inside the Seatbelt sandbox. Set `orchestrator.pools` to your real plans so handoffs happen at the right moment. Details: [docs/orchestrator.md](docs/orchestrator.md).
+`cordata run` needs a network route for the coding CLIs. Pick one: pass `--allow-direct` for this run; set `"vault": {"allowDirect": true}` in `~/.cordata/settings.json` to always allow it; or list hosts in `orchestrator.egress` for an allow-only proxy. A direct route still runs the CLIs inside the Seatbelt sandbox. Before a run says it started, it checks its workers, routing settings, network route and sandbox, and refuses with the fix (exit 2 or 78) without doing anything. The spend cap (`--max-usd`, default 2) bounds pay-as-you-go spend; it bounds Claude Code and Antigravity's list-price estimates too only when you set it yourself. Set `orchestrator.pools` to your real plans so handoffs happen at the right moment. Details: [docs/orchestrator.md](docs/orchestrator.md).
 
 ## Documentation
 
@@ -102,7 +103,6 @@ shows every key, ⇧⇥ switches between ask and auto mode.
 - [Terminal client](apps/acp-tui/README.md): keys, prompt box, what the chat does not have
 - [Native app](docs/app.md): Cordata.app
 - [Settings](docs/settings.md): every setting, including tool hooks
-- [Trial log](docs/trial-log.md): the six-week daily-driver trial and its kill criteria
 - [Auto mode](docs/auto-mode.md): what auto mode allows without asking, and the folded transcript
 - [Claude Code hooks for the app's terminal](docs/hooks.md): declare agent state over OSC 7501
 - [Architecture](ARCHITECTURE.md) · [Threat model](THREAT_MODEL.md) · [Security](SECURITY.md)
@@ -110,10 +110,10 @@ shows every key, ⇧⇥ switches between ask and auto mode.
 ## Development
 
 ```bash
-make verify          # secrets scan + terminal workspace tests; exit 0 or fail (ARGS=--all adds the app's)
+make verify          # secrets scan, layer/env/file-size checks, terminal workspace tests; exit 0 or fail (ARGS=--all adds the app's)
 make tui-test        # terminal workspace tests (offline; no model or key needed)
 make app-test        # native app tests
-make app-check       # clippy -D warnings, cargo-deny, gpui snapshot proof
+make app-check       # clippy -D warnings on the app's crates, cargo-deny, gpui snapshot proof
 make secrets         # no credential in the tree
 cordata doctor --docs   # doc sections whose covered code changed since review
 ```

@@ -34,7 +34,7 @@ A **read-only fetch** is a single command whose program is `curl`, `wget`, `git 
 - sends data (`-d`, `--data*`, `-F`, `--form`, `-T`, `--upload-file`, `-X` other than GET or HEAD, `--post-data`, ...);
 - pipes into a shell or interpreter (`sh`, `bash`, `zsh`, `python*`, `node`, `ruby`, `perl`);
 - writes outside the project;
-- contains a secret (`cordata_guard::redact::scrub` finds one, such as an API key in a URL);
+- contains a secret (`harness_security::redact::scrub` finds one, such as an API key in a URL);
 - targets a raw IP or `localhost`-like host, or embeds `user:pass@`.
 
 Anything `judge` cannot parse asks (fail closed).

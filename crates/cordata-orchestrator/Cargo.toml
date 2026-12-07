@@ -14,23 +14,19 @@ harness-security = { path = "../harness-security" }
 harness-checkpoints = { path = "../harness-checkpoints" }
 harness-protocol = { path = "../harness-protocol" }
 isolation-cow = { path = "../isolation-cow" }
-sandbox-seatbelt = { path = "../sandbox-seatbelt" }
 peer-bus = { path = "../peer-bus" }
 worker-cli = { path = "../worker-cli" }
 harness-repomap = { path = "../harness-repomap", version = "0.5.0", features = ["embed"] }
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
 futures.workspace = true
 tokio.workspace = true
-libc.workspace = true
 tree-sitter.workspace = true
 tree-sitter-python.workspace = true
 toml.workspace = true
 serde_yaml.workspace = true
 sha1.workspace = true
-jsonschema.workspace = true
 
 [dev-dependencies]
 store-sqlite = { path = "../store-sqlite" }

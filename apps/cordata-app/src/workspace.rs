@@ -201,9 +201,6 @@ pub struct Workspace {
     pub(super) field_polling: bool,
     pub(super) selected_step_tape: Option<(String, String)>,
     pub(super) step_tape_lines: Vec<String>,
-    /// Show the idle threads on the field too (they are only counted by default).
-    #[allow(dead_code)]
-    pub(super) field_idle_open: bool,
     /// The menu bar item, while the pref is on (`menubar.rs`).
     pub(super) tray: Option<crate::tray::Native>,
     pub(super) tray_tick: u32,
@@ -561,7 +558,6 @@ impl Workspace {
             field_polling: false,
             selected_step_tape: None,
             step_tape_lines: Vec::new(),
-            field_idle_open: false,
             tray: None,
             tray_tick: 0,
             selected_turn: None,

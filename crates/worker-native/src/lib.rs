@@ -103,11 +103,6 @@ impl NativeWorker {
         self
     }
 
-    pub fn with_provider_prefix(mut self, prefix: impl Into<String>) -> Self {
-        self.provider = Some(prefix.into());
-        self
-    }
-
     pub fn with_sandbox(mut self, sandbox: Arc<dyn Sandbox>) -> Self {
         self.sandbox = sandbox;
         self

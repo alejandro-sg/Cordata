@@ -192,11 +192,6 @@ pub fn default_root() -> PathBuf {
         .join("bus")
 }
 
-/// Bus socket directory under an injected [`harness_security::HarnessEnv`].
-pub fn root_for(env: &harness_security::HarnessEnv) -> PathBuf {
-    env.home.join("bus")
-}
-
 /// What a body may carry: no control characters but newlines and tabs, no credential-shaped spans, at most `MAX_BODY`
 /// bytes (cut on a character boundary).
 pub fn clean(body: &str) -> String {

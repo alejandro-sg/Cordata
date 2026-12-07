@@ -24,9 +24,9 @@ Rust (29 not blank) and an agent file, tested without a database or a model.
 
 **Agent file** (`agent.toml`): `model`, `cwd` (relative to the file) and `history`; any other key is refused.
 
-**Bundles** (cargo features) are re-exports under `harness::bundles` today: `coding` (the built-in tools, always in),
-`mac` (the Seatbelt sandbox, default), `linux` (the bubblewrap, seccomp and Landlock pipeline), `remote` (SSH stdio
-transport and code sync for a box). The engine picks `SeatbeltSandbox` on macOS (`mac`), `LinuxSandbox` on Linux
+**Bundles** are re-exports under `harness::bundles`: `coding` (the built-in tools, always in, not a feature), and the
+cargo features `mac` (the Seatbelt sandbox, default), `linux` (the bubblewrap, seccomp and Landlock pipeline), `remote`
+(SSH stdio transport and code sync for a box). The engine picks `SeatbeltSandbox` on macOS (`mac`), `LinuxSandbox` on Linux
 (`linux`), or fails closed when no platform sandbox is enabled. `Harness::sandbox` replaces that pick with a
 configured backend (`SessionOptions::sandbox`).
 

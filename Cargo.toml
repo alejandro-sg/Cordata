@@ -1,9 +1,10 @@
 # One workspace for Cordata (harness RFC M1a): library crates under crates/, hosts and tools under apps/.
 #
-#   crates/  harness, cordata-guard, harness-repomap, cordata-orchestrator,
-#            cordata-view, harness-*, isolation-cow, peer-bus, pipeline-coding, sandbox-seatbelt, store-sqlite, worker-*
-#   apps/    cordata-run, acp-tui, cordata-app (Cordata.app, docs/app.md), cordata-doctor, cordata-floorplan,
-#            cordata-quota, cordata-theme
+#   crates/  harness, harness-*, cordata-guard, cordata-orchestrator, cordata-view, isolation-cow, peer-bus,
+#            pipeline-coding, remote-ec2, remote-ssh, sandbox-linux, sandbox-seatbelt, shunt-core, store-sqlite, worker-*
+#   apps/    cordata-run, acp-tui, cordata-app (Cordata.app, docs/app.md), cordata-doctor, cordata-evolve,
+#            cordata-floorplan, cordata-quota, cordata-relay, cordata-shunt, cordata-theme
+#   examples/sql-reviewer (the harness facade embedded from outside)
 [workspace]
 resolver = "3"
 members = [

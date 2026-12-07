@@ -542,7 +542,7 @@ impl<'a> CodingPipeline<'a> {
         };
         let Some(candidate) = self.conformance_candidate(kernel) else {
             let final_state = self.final_state(kernel);
-            self.transition(kernel, final_state, json!({"verdict": "accept(tier1)"}));
+            self.transition(kernel, final_state, json!({"verdict": "accept (deterministic checks)"}));
             return None;
         };
         let brief_text = kernel.record.research.as_ref().zip(self.research).map(|(b, r)| r.render(b));
@@ -567,7 +567,7 @@ impl<'a> CodingPipeline<'a> {
             let problem = if result.status != "completed" { result.error_message.clone().unwrap_or_else(|| result.status.clone()) } else { "no usable verdict in the answer".to_owned() };
             kernel.record.warnings.push(format!("conformance check by {} unavailable ({problem}); accepted on the deterministic checks", candidate.key()));
             let final_state = self.final_state(kernel);
-            self.transition(kernel, final_state, json!({"verdict": "accept(tier1)"}));
+            self.transition(kernel, final_state, json!({"verdict": "accept (deterministic checks)"}));
             return None;
         }
         match verdict.as_str() {
@@ -755,10 +755,10 @@ impl<'a> CodingPipeline<'a> {
         }
         let accepted = report.tier1_ok && (report.verdict == "accept" || ((!report.tier2_used || report.tier2_error.is_some()) && !report.ambiguous));
         if report.tier1_ok && report.tier2_used && report.tier2_error.is_some() {
-            kernel.record.warnings.push(format!("tier 2 audit unavailable ({}); accepted on the deterministic checks", report.tier2_error.clone().unwrap_or_default()));
+            kernel.record.warnings.push(format!("the model audit could not run ({}); accepted on the deterministic checks", report.tier2_error.clone().unwrap_or_default()));
         }
         if accepted {
-            let verdict = if report.verdict.is_empty() { "accept(tier1)".to_owned() } else { report.verdict.clone() };
+            let verdict = if report.verdict.is_empty() { "accept (deterministic checks)".to_owned() } else { report.verdict.clone() };
             let final_state = self.final_state(kernel);
             self.transition(kernel, final_state, json!({"verdict": verdict}));
         } else if report.tier1_ok && report.verdict == "replan" {

@@ -49,11 +49,6 @@ pub fn user_home() -> Option<PathBuf> {
     std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
 }
 
-/// `$HOME` as text, or "" without one (for the callers that join onto it as a string).
-pub fn user_home_text() -> String {
-    std::env::var("HOME").unwrap_or_default()
-}
-
 /// The `CORDATA_HOME` this process follows: set, not empty, and not refused by [`enforce`].
 pub fn cordata_home_override() -> Option<PathBuf> {
     if REFUSED.get().copied().unwrap_or(false) {
@@ -65,11 +60,6 @@ pub fn cordata_home_override() -> Option<PathBuf> {
 /// Cordata's state folder: the followed `CORDATA_HOME`, else `~/.cordata`; `None` with neither.
 pub fn cordata_home() -> Option<PathBuf> {
     cordata_home_override().or_else(|| user_home().map(|h| h.join(".cordata")))
-}
-
-/// [`cordata_home`], or `.cordata` under the working folder when there is no `HOME` at all.
-pub fn cordata_home_or_relative() -> PathBuf {
-    cordata_home().unwrap_or_else(|| PathBuf::from(".cordata"))
 }
 
 /// The environment a process was started with, as far as Cordata reads it, decided once.

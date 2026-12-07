@@ -929,7 +929,7 @@ async fn executor_assigns_monotonic_epochs_and_rejects_stale_epoch_results() {
         out.results["s1"][0]["error_message"]
             .as_str()
             .unwrap_or("")
-            .contains("stale worker epoch rejected (H-11)")
+            .contains("the answer came from an earlier attempt of this step and was set aside")
     );
     assert_eq!(out.results["s1"][1]["status"], json!("completed"));
     let dispatches = kinds(&e, "step_dispatch");
