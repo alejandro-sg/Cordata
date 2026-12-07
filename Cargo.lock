@@ -4305,6 +4305,7 @@ dependencies = [
  "harness-sandbox",
  "harness-security",
  "ignore",
+ "libc",
  "regex",
  "serde_json",
  "tempfile",
