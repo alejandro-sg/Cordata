@@ -166,11 +166,13 @@ pub fn setting_bool(settings: &Settings, key: &str, default: bool) -> bool {
         .unwrap_or(default)
 }
 
-/// `orchestrator.workers` (comma-separated), restricted to known families.
+/// `orchestrator.workers` (`"claude_code,antigravity"` or `["claude_code", "antigravity"]`), restricted to known families.
 pub fn enabled_families(settings: &Settings) -> Vec<String> {
-    let raw = setting(settings, "orchestrator.workers")
-        .and_then(Value::as_str)
-        .map_or_else(|| DEFAULT_WORKERS.join(","), str::to_owned);
+    let raw = match setting(settings, "orchestrator.workers") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","),
+        _ => DEFAULT_WORKERS.join(","),
+    };
     raw.split(',')
         .map(str::trim)
         .filter(|f| KNOWN_FAMILIES.contains(f))
@@ -370,6 +372,7 @@ pub fn egress(
         return crate::egress::start(&rules).map(Some);
     }
     VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone()).env().map(|_| None).map_err(|refused| {
+        let refused = route_refusal(refused);
         // A project file that set `orchestrator.egress` or `vault.*` is the usual reason; say so, or the refusal reads
         // as though the setting were never made.
         let ignored: Vec<&str> = settings
@@ -380,6 +383,15 @@ pub fn egress(
             .collect();
         if ignored.is_empty() { refused } else { format!("{refused}\n  {}", ignored.join("\n  ")) }
     })
+}
+
+/// The vault's "no route" refusal in the one wording the README and `cordata doctor` use; other refusals as they are.
+pub fn route_refusal(refused: String) -> String {
+    if refused == cordata_orchestrator::workers::vault::REFUSED_DIRECT {
+        cordata_doctor::NETWORK_ROUTE_FIX.to_owned()
+    } else {
+        refused
+    }
 }
 
 /// `specs` without the agy models the installed CLI does not offer (`agy models`), and a note naming them. When the
@@ -426,9 +438,29 @@ pub fn unsupported(families: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// `cordata-shunt` beside this binary (a release build puts them together), else on `PATH`.
+fn shunt_binary(environ: &HashMap<String, String>) -> Option<claude::ShuntGrant> {
+    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("cordata-shunt"))).filter(|p| p.is_file());
+    let on_path = || {
+        environ.get("PATH")?.split(':').map(|d| std::path::Path::new(d).join("cordata-shunt")).find(|p| p.is_file())
+    };
+    let home = harness_security::env::cordata_home();
+    let ledger = home.as_deref().map(cordata_shunt::ledger::path);
+    let config = home.as_deref().map(cordata_shunt::config::user_file).filter(|p| p.is_file());
+    beside.or_else(on_path).map(|command| claude::ShuntGrant { command, ledger, spool: None, config })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workers_may_be_a_comma_string_or_a_list() {
+        let of = |v: Value| enabled_families(&Settings::from_value(serde_json::json!({"orchestrator": {"workers": v}})));
+        assert_eq!(of(serde_json::json!("claude_code, antigravity")), ["claude_code", "antigravity"]);
+        assert_eq!(of(serde_json::json!(["claude_code"])), ["claude_code"]);
+        assert_eq!(enabled_families(&Settings::from_value(serde_json::json!({}))), DEFAULT_WORKERS);
+    }
 
     #[test]
     fn naming_a_model_narrows_only_its_own_family() {
@@ -492,16 +524,4 @@ mod tests {
             assert!(!models.contains(&gone), "{gone}");
         }
     }
-}
-
-/// `cordata-shunt` beside this binary (a release build puts them together), else on `PATH`.
-fn shunt_binary(environ: &HashMap<String, String>) -> Option<claude::ShuntGrant> {
-    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("cordata-shunt"))).filter(|p| p.is_file());
-    let on_path = || {
-        environ.get("PATH")?.split(':').map(|d| std::path::Path::new(d).join("cordata-shunt")).find(|p| p.is_file())
-    };
-    let home = harness_security::env::cordata_home();
-    let ledger = home.as_deref().map(cordata_shunt::ledger::path);
-    let config = home.as_deref().map(cordata_shunt::config::user_file).filter(|p| p.is_file());
-    beside.or_else(on_path).map(|command| claude::ShuntGrant { command, ledger, spool: None, config })
 }

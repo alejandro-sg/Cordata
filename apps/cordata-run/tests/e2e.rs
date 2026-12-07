@@ -132,7 +132,7 @@ fn a_native_run_plans_executes_audits_and_can_be_read_back() {
 
     // show: JSON is the record; text lists the plan, history, audit and usage.
     let shown = text(&e.run(&["show", "run-e2e"]));
-    assert!(shown.starts_with("run-e2e  done  write the files\n\n# Plan plan-") && shown.contains("Audit: passed, verdict accept") && shown.contains("Conformance rounds: 0") && shown.contains("Usage:\n  role"), "{shown}");
+    assert!(shown.starts_with("run-e2e  done  write the files\n") && shown.contains("Plan (v1): write the files") && !shown.contains("mermaid") && shown.contains("Audit: passed, ") && shown.contains("Conformance rounds: 0") && shown.contains("Usage:\n  role"), "{shown}");
     let record: Value = serde_json::from_slice(&e.run(&["show", "run-e2e", "--json"]).stdout).unwrap();
     assert_eq!(record["state"], "done");
     assert_eq!(record["plan"]["steps"][1]["status"], "completed");

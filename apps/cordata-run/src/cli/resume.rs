@@ -70,7 +70,10 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
     });
     let home = cordata_home(&environ);
     let families = match workers.as_deref() {
-        Some(w) => w.split(',').map(str::trim).filter(|f| config::KNOWN_FAMILIES.contains(f)).map(str::to_owned).collect(),
+        Some(w) => match crate::preflight::parse_workers(w) {
+            Ok(families) => families,
+            Err(e) => { eprintln!("cordata resume: {e}"); return 2; }
+        },
         None => config::enabled_families(&settings),
     };
     if !has_native_worker(&families, &environ) {

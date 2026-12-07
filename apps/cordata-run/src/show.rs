@@ -31,19 +31,29 @@ pub fn show_cmd(run_id: &str, as_json: bool, step: Option<&str>, attempt: Option
         println!("{}", serde_json::to_string_pretty(&record.to_json()).expect("serializes"));
         return 0;
     }
-    println!("{}  {}  {}\n", record.run_id, record.state, record.goal);
+    println!("{}  {}  {}", record.run_id, record.state, record.goal);
+    if !record.reason.is_empty() {
+        println!("reason: {}", record.reason);
+    }
+    for w in &record.warnings {
+        println!("warning: {w}");
+    }
+    println!();
     if let Some(research) = &record.research {
         println!("Research: {} verified finding(s)\n", research.get("findings").and_then(Value::as_array).map_or(0, Vec::len));
     }
     if let Some(plan) = record.plan.as_ref().and_then(|p| Plan::from_json(p).ok()) {
-        println!("{}", plan.render());
+        println!("{}", plan_text(&plan));
     }
     for entry in &record.history {
         println!("  {} {}", local_time(entry.get("ts").and_then(Value::as_f64).unwrap_or(0.0), "%H:%M:%S"), entry.get("state").and_then(Value::as_str).unwrap_or(""));
     }
     if let Some(audit) = &record.audit {
-        let verdict = audit.get("verdict").and_then(Value::as_str).filter(|v| !v.is_empty());
-        println!("\nAudit: {}{}", if audit.get("tier1_ok").and_then(Value::as_bool).unwrap_or(false) { "passed" } else { "failed" }, verdict.map_or(String::new(), |v| format!(", verdict {v}")));
+        let verdict = audit.get("verdict").and_then(Value::as_str).filter(|v| !v.is_empty()).map(|v| match v {
+            "accept(tier1)" => "accepted on the deterministic checks".to_owned(),
+            other => format!("verdict {other}"),
+        });
+        println!("\nAudit: {}{}", if audit.get("tier1_ok").and_then(Value::as_bool).unwrap_or(false) { "passed" } else { "failed" }, verdict.map_or(String::new(), |v| format!(", {v}")));
         for failure in audit.get("failures").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
             println!("  - {}", failure.lines().next().unwrap_or(""));
         }
@@ -56,6 +66,29 @@ pub fn show_cmd(run_id: &str, as_json: bool, step: Option<&str>, attempt: Option
         }
     }
     0
+}
+
+/// The plan for a terminal: no Mermaid, no Markdown callouts. One line per step (`1. s1 name · low · scope a, b ·
+/// depends on — · worker · status`), its expected behavior under it, then the criteria. `plan.md` keeps `render()`.
+pub fn plan_text(plan: &Plan) -> String {
+    let mut out = vec![format!("Plan (v{}): {}", plan.version, plan.goal)];
+    for (i, step) in plan.steps.iter().enumerate() {
+        let scope = if step.file_scope.is_empty() { "—".to_owned() } else { step.file_scope.join(", ") };
+        let deps = if step.depends_on.is_empty() { "—".to_owned() } else { step.depends_on.join(", ") };
+        let worker = step.worker.as_deref().map_or(String::new(), |w| format!(" · {w}"));
+        out.push(format!("  {}. {} {} · {} · scope {scope} · depends on {deps}{worker} · {}", i + 1, step.step_id, step.name, step.complexity, step.status));
+        let behavior = if step.behavior.is_empty() { &step.description } else { &step.behavior };
+        if !behavior.is_empty() {
+            out.push(format!("       {}", behavior.lines().next().unwrap_or("")));
+        }
+    }
+    if !plan.acceptance_criteria.is_empty() {
+        out.push("Done when:".into());
+        for c in &plan.acceptance_criteria {
+            out.push(format!("  {} ({}) {}", c.id, c.kind, c.description));
+        }
+    }
+    out.join("\n")
 }
 
 pub fn show_step_tape(run_id: &str, step_id: &str, attempt: Option<usize>, follow: bool, as_json: bool) -> i32 {
@@ -86,10 +119,25 @@ pub fn show_step_tape(run_id: &str, step_id: &str, attempt: Option<usize>, follo
         }
     } else {
         use std::io::{BufRead, BufReader, Seek, SeekFrom};
+        let load_state = || store_sqlite::SqliteStore::open_default().ok().and_then(|s| machine::load(&s, run_id));
+        let Some(record) = load_state() else {
+            eprintln!("no run {run_id}");
+            return 2;
+        };
+        // A mistyped step would be waited on forever: say which steps there are instead.
+        if let Some(plan) = record.plan.as_ref().and_then(|p| Plan::from_json(p).ok())
+            && !plan.steps.iter().any(|s| s.step_id == step_id)
+        {
+            let ids: Vec<&str> = plan.steps.iter().map(|s| s.step_id.as_str()).collect();
+            eprintln!("no step {step_id} in {run_id}; steps: {}", ids.join(", "));
+            return 2;
+        }
         let mut pos = 0u64;
         let mut finished = false;
+        let mut quiet_since_stop = 0;
         println!("== Tailing step {step_id} (run {run_id}) ==");
         while !finished {
+            let before = pos;
             if path.exists()
                 && let Ok(mut file) = std::fs::File::open(&path)
             {
@@ -116,6 +164,13 @@ pub fn show_step_tape(run_id: &str, step_id: &str, attempt: Option<usize>, follo
                 }
             }
             if !finished {
+                // A run that stopped without this step writing its result: stop following after a last quiet look.
+                let stopped = load_state().is_none_or(|r| crate::detach::stopped(&r.state));
+                quiet_since_stop = if stopped && pos == before { quiet_since_stop + 1 } else { 0 };
+                if quiet_since_stop >= 3 {
+                    println!("== {run_id} stopped; step {step_id} wrote no result ==");
+                    return 1;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
         }
@@ -323,17 +378,17 @@ pub fn evolve_cmd(target: &str, threshold: f64, dry_run: bool, as_json: bool, cw
                 println!("Candidate Fitness: {:.4} ({})", cand.primary, cand.details);
                 println!("Delta Fitness:     {:+.4} (latency: {:.1}ms)", report.delta_fitness, cand.latency_ms);
             }
-            println!("\nIron Gate Results:");
+            println!("\nChecks:");
             for gate in &report.gates {
                 let mark = if gate.passed { "✓ PASS" } else { "✗ FAIL" };
                 println!("  Gate {}: {:<30} [{}] — {}", gate.gate_number, gate.name, mark, gate.output);
             }
             println!();
             if report.promoted {
-                println!("PROMOTED: Candidate passed all 4 Iron Gates and improved fitness by {:+.4}!", report.delta_fitness);
+                println!("Promoted: the change passed all four checks and improved fitness by {:+.4}.", report.delta_fitness);
                 0
             } else {
-                println!("NOT PROMOTED: Candidate did not satisfy all 4 Iron Gates (or dry-run requested).");
+                println!("Not promoted: the change did not pass all four checks (builds, tests pass, evaluator untouched, fitness up), or this was a dry run.");
                 1
             }
         }
@@ -347,6 +402,18 @@ pub fn evolve_cmd(target: &str, threshold: f64, dry_run: bool, as_json: bool, cw
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_terminal_plan_has_no_mermaid() {
+        let plan = Plan::from_json(&json!({"plan_id": "p", "goal": "add retries", "version": 1,
+            "acceptance_criteria": [{"id": "c1", "type": "test", "description": "cargo test passes"}],
+            "steps": [{"step_id": "s1", "name": "Retry loop", "description": "d", "file_scope": ["src/http.rs"], "status": "pending", "complexity": "low",
+                       "behavior": "a failed request is tried three times"}]})).unwrap();
+        let text = plan_text(&plan);
+        assert!(text.contains("  1. s1 Retry loop · low · scope src/http.rs · depends on — · pending"), "{text}");
+        assert!(text.contains("a failed request is tried three times") && text.contains("c1 (test) cargo test passes"), "{text}");
+        assert!(!text.contains("mermaid") && !text.contains("[!NOTE]") && !text.contains("-->"), "{text}");
+    }
 
     #[test]
     fn show_step_tape_and_timeline_read_from_tape() {

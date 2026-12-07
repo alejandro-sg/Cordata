@@ -130,9 +130,15 @@
         {
           "step_id": "s2",
           "question": "which format should b use?",
-          "answer": "cordata resume run-golden --direction \"…\""
+          "answer": "cordata answer run-golden \"…\""
         }
-      ]
+      ],
+      "progress": {
+        "done": 1,
+        "total": 2,
+        "step": null,
+        "worker": null
+      }
     }
   ],
   "handoffs": [

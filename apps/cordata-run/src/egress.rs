@@ -49,6 +49,15 @@ pub fn start(rules: &[String]) -> Result<RunProxy, String> {
     Ok(RunProxy { port, egress, task })
 }
 
+/// Do `rules` load, for the proxy and for the sandbox? The same errors as [`start`], without binding or serving anything
+/// (the parent of a `--detach` run checks before it forks).
+pub fn check(rules: &[String]) -> Result<(), String> {
+    let config = serde_json::json!({"allow": rules}).to_string();
+    harness_egress::Egress::from_json(&config, Arc::new(ProcessCredentials)).map_err(|e| format!("orchestrator.egress: {e:?}"))?;
+    let loaded = EgressRules::load(rules, ProxyEndpoint::Tcp(1)).map_err(|e| format!("orchestrator.egress: {e}"))?;
+    RulesEgress::new(&loaded).map(|_| ())
+}
+
 /// A loopback port free on `127.0.0.1` and on `[::1]`, bound on both. The sandbox's route (`localhost:PORT`) matches
 /// either family, so the proxy holds both: no other local process can listen on the IPv6 side of its port. `None` for
 /// the IPv6 side only where the host has no IPv6 loopback, so nothing can listen there either.

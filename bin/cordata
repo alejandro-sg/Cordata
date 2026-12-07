@@ -9,6 +9,9 @@
 #   cordata run "<goal>"                # Autonomous multi-worker coding run
 #   cordata status                      # Worker pool headroom & recent runs
 #   cordata show <run_id>               # Inspect plan, history, and audit
+#   cordata review <run_id>             # A finished run: diff, who did what, failing checks, cost
+#   cordata land <run_id>               # Commit what the run changed
+#   cordata reject <run_id>             # Put the run's files back as they were before it
 #   cordata resume <run_id>             # Continue paused batch run
 #   cordata attach <run_id>             # Follow a detached run until it stops
 #   cordata board <run_id>              # The run as a team: lanes, members, posts, stalls
@@ -47,6 +50,9 @@ Cordata — AI Coding Assistant & Autonomous Orchestrator
   cordata run "<goal>" [OPTIONS]   Run an orchestrated coding task across CLI workers
   cordata status                   Inspect worker headroom, recent runs and handoffs
   cordata show RUN_ID              Show one run's plan, history, and audit
+  cordata review RUN_ID [--stat]   A finished run: its diff, each step's worker and result, failing checks, cost
+  cordata land RUN_ID              Commit what the run changed, as "cordata: <goal>"
+  cordata reject RUN_ID [--undo]   Put the files the run changed back as they were before it (--undo reverses that)
   cordata resume RUN_ID            Continue a paused batch run
   cordata pause|stop RUN_ID        Pause or stop a running batch run
   cordata answer RUN_ID "TEXT"     Answer a question from a blocked step
@@ -54,11 +60,12 @@ Cordata — AI Coding Assistant & Autonomous Orchestrator
   cordata board RUN_ID [--upto N]  The run as a team: lanes, members, posts, waits, stalls (--json)
   cordata remote init|start|status|pull|destroy  A Cordata box on EC2: cost first, then your yes
   cordata learn [revert ID]        What the learning gate adopted; revert one byte for byte
-  cordata evolve [TARGET] [OPTS]   Recursive self-improvement cycle across Iron Gates
+  cordata evolve [TARGET] [OPTS]   Propose a change; keep it only if it builds, tests pass, the evaluator is untouched and fitness goes up
+  cordata export RUN_ID            A run as OpenTelemetry GenAI spans (JSON)
   cordata floorplan [OPTIONS]      Architectural map & active-work visualizer (--html to open)
   cordata doctor                   Check the CLIs, providers and settings Cordata leans on
   cordata relay [--to T] [--print]  Continue this claude session in agy or grok (relay install first)
-  cordata shunt install --host H    Block oversized reads for claude or grok here; bulk_read answers on Ollama
+  cordata shunt install --host H    Block oversized reads for claude, grok or agy here; bulk_read answers on Ollama
   cordata app [OPTIONS]            Launch native desktop application (GPUI Canvas)
   cordata tui [OPTIONS]            The terminal client with its own options
 
@@ -73,7 +80,7 @@ case "${1:-}" in
   doctor) bin="$(built cordata-doctor)"; shift; exec "$bin" "$@" ;;
   floorplan) bin="$(built cordata-floorplan)"; shift; exec "$bin" "$@" ;;
   shunt) bin="$(built cordata-shunt)"; shift; exec "$bin" "$@" ;;
-  run|status|show|board|resume|pause|stop|answer|attach|export|evolve|remote|learn|relay) exec "$(built cordata-run)" "$@" ;;
+  run|status|show|review|land|reject|board|resume|pause|stop|answer|attach|export|evolve|remote|learn|relay) exec "$(built cordata-run)" "$@" ;;
   app|gui)
     shift || true
     if [[ -d "$HOME/Applications/Cordata.app" ]]; then

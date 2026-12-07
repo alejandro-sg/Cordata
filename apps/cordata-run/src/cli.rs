@@ -156,11 +156,7 @@ impl StartedRun {
     }
 }
 
-fn has_native_worker(families: &[String], environ: &HashMap<String, String>) -> bool {
-    config::specs(families)
-        .iter()
-        .any(|s| config::family_available(&s.candidate.family, environ))
-}
+use crate::preflight::has_native_worker;
 
 pub fn cordata_home(environ: &HashMap<String, String>) -> PathBuf {
     environ
@@ -260,7 +256,8 @@ fn finish(record: &RunRecord, as_json: bool, receipt: &str) -> i32 {
             held && record.state == "paused",
             record.plan.as_ref().and_then(|p| Plan::from_json(p).ok()),
         ) {
-            println!("\n{}", plan.render());
+            println!("\n{}", crate::show::plan_text(&plan));
+            println!("  build it: cordata resume {} · drop it: cordata stop {}", record.run_id, record.run_id);
         }
         println!(
             "\n{}: {}{}",
@@ -277,6 +274,9 @@ fn finish(record: &RunRecord, as_json: bool, receipt: &str) -> i32 {
         }
         if !receipt.is_empty() {
             println!("{receipt}");
+        }
+        if matches!(record.state.as_str(), "to_review" | "done") {
+            println!("  review: cordata review {id} · land: cordata land {id} · reject: cordata reject {id}", id = record.run_id);
         }
     }
     i32::from(record.state != "done")
@@ -317,13 +317,12 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
     if args.allow_direct {
         environ.insert("CORDATA_VAULT_DIRECT".into(), "1".into());
     }
-    let requested: Vec<String> = match &args.workers {
-        Some(list) => list
-            .split(',')
-            .map(|f| f.trim().to_owned())
-            .filter(|f| config::KNOWN_FAMILIES.contains(&f.as_str()))
-            .collect(),
-        None => config::enabled_families(&settings),
+    let requested = match crate::preflight::check(args.workers.as_deref(), &settings, &environ) {
+        Ok(ready) => ready.families,
+        Err(refused) => {
+            eprintln!("cordata run: {}", refused.reason);
+            return Err(refused.code);
+        }
     };
     let mut notes = Vec::new();
     if config::setting(&settings, "orchestrator.pools").is_some() {
@@ -343,32 +342,21 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
             notes.push(format!("orchestrator.pools does not name {}: what it leaves out runs under those default caps (pass --workers to leave a family out)", added.join(", ")));
         }
     }
-    let skipped = config::unsupported(&requested);
-    if !skipped.is_empty() {
+    let missing: Vec<&String> = requested.iter().filter(|f| !config::family_available(f, &environ)).collect();
+    if !missing.is_empty() {
         notes.push(format!(
-            "{} has no worker and is left out of this run",
-            skipped.join(", ")
+            "left out: {} (not installed, or no OLLAMA_API_KEY for ollama)",
+            missing.iter().map(|f| f.as_str()).collect::<Vec<_>>().join(", ")
         ));
     }
-    if !has_native_worker(&requested, &environ) {
-        eprintln!(
-            "cordata-run: no worker is available for {} (claude or agy must be installed)",
-            if requested.is_empty() {
-                "an empty roster".to_owned()
-            } else {
-                requested.join(", ")
-            }
-        );
-        return Err(NO_NATIVE_WORKER);
-    }
     let route = config::route(&settings).map_err(|e| {
-        eprintln!("cordata-run: {e}");
+        eprintln!("cordata run: {e}");
         2
     })?;
     let proxy = match config::egress(&settings, &environ) {
         Ok(proxy) => proxy,
         Err(reason) => {
-            eprintln!("cordata-run: {reason}");
+            eprintln!("cordata run: {reason}");
             return Err(NO_EGRESS);
         }
     };
@@ -412,6 +400,17 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
     );
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);
+    if !args.json {
+        let mut families: Vec<&str> = Vec::new();
+        for spec in &specs {
+            if !families.contains(&spec.candidate.family.as_str()) {
+                families.push(&spec.candidate.family);
+            }
+        }
+        for line in header(&run_id, &families, config.max_usd, &config.land, &notes) {
+            println!("{line}");
+        }
+    }
 
     let (record_tx, record_rx) = tokio::sync::oneshot::channel();
     let (interrupt_tx, interrupt_rx) = tokio::sync::oneshot::channel();
@@ -488,6 +487,15 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
         runner,
         _proxy: proxy,
     })
+}
+
+/// What a run says as it starts: its id, who works on it, its cap and how it lands, each note, and how to watch it.
+pub fn header(run_id: &str, families: &[&str], max_usd: f64, land: &str, notes: &[String]) -> Vec<String> {
+    let land = if land.is_empty() { "all" } else { land };
+    let mut lines = vec![format!("{run_id} · workers {} · cap ${max_usd:.2} · land {land}", families.join(", "))];
+    lines.extend(notes.iter().filter(|n| !n.is_empty()).map(|n| format!("  note: {n}")));
+    lines.push(format!("  watch: cordata board {run_id} · pause: cordata pause {run_id}"));
+    lines
 }
 
 pub async fn run(args: RunArgs) -> i32 {

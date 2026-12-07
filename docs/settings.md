@@ -84,7 +84,7 @@ Each is capped at 20,000 characters. `/memory` lists what was found and `/init` 
 
 | key | values | default | what |
 |---|---|---|---|
-| `orchestrator.workers` | comma list of `claude_code`, `antigravity`, `ollama` | all three | which worker families may work; `ollama` runs Ollama Cloud models through Cordata's own engine and needs an Ollama key |
+| `orchestrator.workers` | `"claude_code,antigravity"` (a comma list) or `["claude_code", "antigravity"]`, of `claude_code`, `antigravity`, `ollama` | all three | which worker families may work; `ollama` runs Ollama Cloud models through Cordata's own engine and needs an Ollama key |
 | `orchestrator.models` | list of model ids | unset | a family with a model named here runs only the named models (for example `["gemini-3.8-flash-medium"]` keeps antigravity on that one model); other families keep their roster |
 | `orchestrator.pools` | list of pools | conservative caps | your real plans, so handoffs happen at the right moment (`docs/orchestrator.md`) |
 | `orchestrator.egress` | list of host rules (`"api.anthropic.com:443"`, `"*.googleapis.com"`) | empty | where the coding CLIs may connect (harness RFC M9c). With rules, the run serves its own allow-only proxy (`harness-egress`) on a loopback port for as long as it runs, gives the CLIs that proxy, and their Seatbelt profile denies every other route out, DNS included; a worker that cannot be sandboxed does not run, and rules that do not load (a bad rule, a tie) refuse the run. Empty keeps the vault switch (`vault.enabled` or `--allow-direct`) |
@@ -101,18 +101,22 @@ Each is capped at 20,000 characters. `/memory` lists what was found and `/init` 
 | `orchestrator.screen` | bool | true | a reviewer model screens the audit's commands before any runs (`--no-screen` for one run); the pattern guard runs either way |
 | `relay.targets` | object: name -> `{binary, args, pool?}` | the built-in `agy-claude`, `agy-gemini`, `grok` | adds or overrides where `cordata relay` can carry a session. `binary` is a name on PATH or an absolute path to an executable; `args` is the argv after it and must contain `{brief}` (the brief text, passed as one argv element, never through a shell); `{model}` is the Claude session's model; `pool` is the quota pool checked before the target is picked (omit for none). A new name goes after the built-ins in pick order; a built-in name replaces it. Example: `{"relay": {"targets": {"codex": {"binary": "codex", "args": ["exec", "{brief}"]}}}}`, then `cordata relay --to codex`. User file only; a bad entry stops the relay with the reason |
 | `orchestrator.dispatch`, `.lambda`, `.mu` | | | the learned dispatch policy and its cost and risk weights |
+| `orchestrator.allowFable` | bool | false | lets the Claude Code worker use `fable`; on Pro it bills usage credits |
+| `shunt.enabled` | bool | false | the Claude Code worker runs with the shunt (`cordata shunt`): oversized reads are answered by an Ollama model. User file only, since it sends file text to Ollama Cloud |
 
-A family whose CLI is not installed (or, for `ollama`, whose key is missing) is left out. `CORDATA_CLAUDE_BIN` and `CORDATA_AGY_BIN` name a binary explicitly.
+A family whose CLI is not installed (or, for `ollama`, whose key is missing) is left out. `CORDATA_CLAUDE_BIN` and `CORDATA_AGY_BIN` name a binary explicitly. How many steps run at once has no setting: `cordata run --max-parallel N` sets it for one run.
 
 ## Agent Vault (`vault.*`)
 
-The coding CLIs' traffic goes through the Agent Vault proxy, or the run is refused unless you pass `--allow-direct`.
+`cordata run` needs a network route for the coding CLIs. Pick one: pass `--allow-direct` for this run; set `"vault": {"allowDirect": true}` in `~/.cordata/settings.json` to always allow it; or list hosts in `orchestrator.egress` for an allow-only proxy. These are user-file settings: a project's own file cannot set them.
 
-| key | what |
-|---|---|
-| `vault.enabled` | route worker traffic through an Agent Vault proxy you run (Cordata does not ship one; default off, so `cordata run` needs `--allow-direct`) |
-| `vault.addr` | the proxy address (default `http://127.0.0.1:14322`) |
-| `CORDATA_VAULT_DIRECT` | environment; allow direct egress for orchestrator runs |
+| key | type | default | what |
+|---|---|---|---|
+| `vault.allowDirect` | bool | false | same as passing `--allow-direct` to every run: the coding CLIs reach the network directly, still inside the Seatbelt sandbox |
+| `vault.enabled` | bool | false | route worker traffic through an Agent Vault proxy you run (Cordata does not ship one) |
+| `vault.addr` | string | `http://127.0.0.1:14322` | the proxy address |
+| `vault.egressPolicy` | `deny`, `proxy` | `deny` | when the vault does not answer: `deny` refuses the run, `proxy` still routes through the address, without credentials |
+| `CORDATA_VAULT_DIRECT` | environment | unset | allow direct egress for orchestrator runs |
 
 ## Tool hooks (`hooks.json`)
 

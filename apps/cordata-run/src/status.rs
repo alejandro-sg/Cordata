@@ -27,16 +27,27 @@ pub fn usage_totals(rows: &[Value]) -> Value {
 }
 
 pub fn status_data(ledger: &Ledger, limit: usize) -> Value {
+    let home = crate::cli::cordata_home(&harness_security::env::vars());
     let runs: Vec<Value> = machine::recent(ledger.store(), limit)
         .iter()
         .map(|r| {
             let usage = if r.usage.is_empty() { ledger.run_usage(&r.run_id) } else { r.usage.clone() };
-            json!({
+            let mut run = json!({
                 "run_id": r.run_id, "state": r.state, "goal": r.goal.chars().take(120).collect::<String>(), "cwd": r.cwd, "updated": r.updated,
                 "handoffs": r.handoffs.len(), "drift_retries": r.drift_retries, "replans": r.replans, "reason": r.reason.chars().take(200).collect::<String>(),
                 "usage": usage_totals(&usage),
                 "needs_you": needs_you(r),
-            })
+            });
+            if let Some(progress) = progress(r) {
+                run["progress"] = progress;
+            }
+            // A run in a working state whose process is gone has stopped, whatever its record says.
+            if crate::idle::EXECUTING.contains(&r.state.as_str())
+                && let Some(alive) = crate::idle::runner_alive(&home, &r.run_id)
+            {
+                run["runner_alive"] = json!(alive);
+            }
+            run
         })
         .collect();
     let handoffs: Vec<Value> = ledger
@@ -148,8 +159,30 @@ pub fn open_runs(ledger: &Ledger) -> Result<Vec<(String, String)>, String> {
     })
 }
 
-/// The steps of a run that wait on the person: a question a worker stopped on, and how to answer it.
+/// How far a planned run is: steps completed of the plan's, and the first step in progress with its worker.
+pub fn progress(run: &machine::RunRecord) -> Option<Value> {
+    let steps = run.plan.as_ref()?.get("steps")?.as_array()?;
+    let status = |s: &Value| s.get("status").and_then(Value::as_str).unwrap_or("").to_owned();
+    let done = steps.iter().filter(|s| matches!(status(s).as_str(), "completed" | "skipped")).count();
+    let current = steps.iter().find(|s| !matches!(status(s).as_str(), "completed" | "skipped" | "failed" | "cancelled" | "blocked" | "pending" | ""));
+    let text = |s: Option<&Value>, k: &str| s.and_then(|s| s.get(k)).and_then(Value::as_str).map(str::to_owned);
+    Some(json!({"done": done, "total": steps.len(), "step": text(current, "step_id"), "worker": text(current, "worker")}))
+}
+
+/// What in a run waits on the person, and the command that answers it: a question a worker stopped on, a plan held
+/// for reading (`--review-plan`), or a result left to review (`to_review`).
 pub fn needs_you(run: &machine::RunRecord) -> Vec<Value> {
+    let id = &run.run_id;
+    let held_reason = run.history.last().and_then(|h| h.get("reason")).and_then(Value::as_str);
+    if run.state == "paused" && held_reason == Some("plan_review") {
+        return vec![json!({"step_id": "", "question": "plan ready to read", "answer": format!("cordata show {id}, then cordata resume {id}")})];
+    }
+    if run.state == "to_review" {
+        let failing = run.audit.as_ref().and_then(|a| a.get("checks")).and_then(Value::as_array)
+            .map_or(0, |c| c.iter().filter(|c| c.get("ok").and_then(Value::as_bool) == Some(false)).count());
+        let checks = if failing == 0 { String::new() } else { format!(" · {failing} check{} failing", if failing == 1 { "" } else { "s" }) };
+        return vec![json!({"step_id": "", "question": format!("ready to review{checks}"), "answer": format!("cordata review {id}")})];
+    }
     let steps = run
         .plan
         .as_ref()
@@ -164,7 +197,7 @@ pub fn needs_you(run: &machine::RunRecord) -> Vec<Value> {
             let step = s.get("step_id").and_then(Value::as_str).unwrap_or("");
             let reason = s.get("blocked_reason").and_then(Value::as_str).unwrap_or("needs you");
             let question = reason.strip_prefix(cordata_orchestrator::executor::ASKS).unwrap_or(reason);
-            json!({"step_id": step, "question": question.chars().take(300).collect::<String>(), "answer": format!("cordata resume {} --direction \"…\"", run.run_id)})
+            json!({"step_id": step, "question": question.chars().take(300).collect::<String>(), "answer": format!("cordata answer {} \"…\"", run.run_id)})
         })
         .collect()
 }
@@ -354,11 +387,15 @@ pub fn render(data: &Value, marks: bool) -> String {
         lines.push(format!("╭── Needs You {}╮", "─".repeat(width - 14)));
         for (run_id, n) in &waiting {
             let text = |k: &str| n.get(k).and_then(Value::as_str).unwrap_or("");
-            lines.push(format!(
-                "│  {run_id} · step {} asks: {}",
-                text("step_id"),
-                text("question")
-            ));
+            if text("step_id").is_empty() {
+                lines.push(format!("│  {run_id} · {}", text("question")));
+            } else {
+                lines.push(format!(
+                    "│  {run_id} · step {} asks: {}",
+                    text("step_id"),
+                    text("question")
+                ));
+            }
             lines.push(format!("│    answer: {}", text("answer")));
         }
         lines.push(bot.clone());
@@ -389,9 +426,17 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                json!({"step_id": "s1", "question": "sqlite or postgres?", "answer": "cordata resume run-9 --direction \"…\""})
+                json!({"step_id": "s1", "question": "sqlite or postgres?", "answer": "cordata answer run-9 \"…\""})
             ]
         );
+        let mut held = machine::RunRecord::new("run-p", "goal", "/p", "general", None);
+        held.state = "paused".into();
+        held.history.push(json!({"state": "paused", "reason": "plan_review"}));
+        assert_eq!(needs_you(&held)[0]["answer"], "cordata show run-p, then cordata resume run-p");
+        let mut review = machine::RunRecord::new("run-r", "goal", "/p", "general", None);
+        review.state = "to_review".into();
+        review.audit = Some(json!({"checks": [{"ok": true}, {"ok": false}]}));
+        assert_eq!(needs_you(&review), vec![json!({"step_id": "", "question": "ready to review · 1 check failing", "answer": "cordata review run-r"})]);
         let text = render(
             &json!({"pools": [], "handoffs": [], "runs": [{"run_id": "run-9", "state": "execute", "goal": "goal", "needs_you": rows}]}),
             false,
@@ -399,7 +444,7 @@ mod tests {
         assert!(
             text.contains("Needs You")
                 && text.contains("run-9 · step s1 asks: sqlite or postgres?")
-                && text.contains("answer: cordata resume run-9 --direction"),
+                && text.contains("answer: cordata answer run-9"),
             "{text}"
         );
         let quiet = render(&json!({"pools": [], "handoffs": [], "runs": []}), false);

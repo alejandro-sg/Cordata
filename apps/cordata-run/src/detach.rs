@@ -29,7 +29,7 @@ pub fn reexec_args(args: &[String], minted_id: Option<&str>) -> Vec<String> {
 }
 
 /// States where the run has stopped and is waiting on a person or is over.
-fn stopped(state: &str) -> bool {
+pub(crate) fn stopped(state: &str) -> bool {
     TERMINAL.contains(&state) || matches!(state, "paused" | "to_review" | "usage_low" | "awaiting_secrets")
 }
 
@@ -109,6 +109,10 @@ pub fn attach(run_id: &str) -> i32 {
     // An attached client keeps a box up (R4 idle rule) for as long as it is here.
     let _attached = crate::idle::AttachMarker::new(&home);
     let log = log_path(&home, run_id);
+    let events = crate::display::events_path(&home, run_id);
+    // A run started in another terminal (not --detach) has no console log: its recorded events are followed instead.
+    let mut via_events = false;
+    let mut last_usage = String::new();
     let mut pos = 0u64;
     let mut idle_after_stop = 0;
     loop {
@@ -117,17 +121,32 @@ pub fn attach(run_id: &str) -> i32 {
             eprintln!("no run {run_id}");
             return 2;
         };
+        if pos == 0 && !via_events && !log.exists() && !stopped(&state) {
+            println!("{run_id} is running in another terminal (not --detach); following its events instead");
+            via_events = true;
+        }
         let mut grew = false;
-        if let Ok(mut file) = std::fs::File::open(&log)
+        if let Ok(mut file) = std::fs::File::open(if via_events { &events } else { &log })
             && file.seek(SeekFrom::Start(pos)).is_ok()
         {
             let mut buf = Vec::new();
             if file.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
-                pos += buf.len() as u64;
-                print!("{}", String::from_utf8_lossy(&buf));
-                grew = true;
+                if via_events {
+                    let complete = buf.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+                    pos += complete as u64;
+                    for line in String::from_utf8_lossy(&buf[..complete]).lines() {
+                        if let Ok(ev) = harness_protocol::decode_ndjson_line::<harness_protocol::RunEvent>(line.trim()) {
+                            crate::display::print_run_event(false, &mut last_usage, &ev);
+                        }
+                    }
+                    grew = complete > 0;
+                } else {
+                    pos += buf.len() as u64;
+                    print!("{}", String::from_utf8_lossy(&buf));
+                    grew = true;
+                }
             }
-        } else if pos == 0 && !log.exists() && stopped(&state) {
+        } else if pos == 0 && !via_events && !log.exists() && stopped(&state) {
             println!("{run_id}: {state} (no console log: it was not started with --detach)");
             return i32::from(state != "done");
         }

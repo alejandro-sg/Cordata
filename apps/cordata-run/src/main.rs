@@ -21,24 +21,31 @@ enum Command {
     Run {
         /// task goal / instructions
         goal: String,
+        /// the project to work in (default: the current directory)
         #[arg(long)]
         cwd: Option<PathBuf>,
-        /// comma-separated worker families (claude_code,antigravity)
+        /// comma-separated: claude_code, antigravity, ollama (default: orchestrator.workers)
         #[arg(long)]
         workers: Option<String>,
+        /// how workers are picked: off (fixed order), shadow (learn, do not act), live (learned policy), auto (live once it has earned it)
         #[arg(long, value_parser = ["off", "shadow", "live", "auto"])]
         dispatch: Option<String>,
+        /// let the coding CLIs reach the network directly (still sandboxed); needed unless vault or orchestrator.egress is set
         #[arg(long)]
         allow_direct: bool,
+        /// spend cap for this run in dollars (default: orchestrator.maxUsd, 2)
         #[arg(long)]
         max_usd: Option<f64>,
+        /// most conformance rounds before the run replans or stops
         #[arg(long)]
         max_rounds: Option<i64>,
+        /// most steps worked at once
         #[arg(long)]
         max_parallel: Option<usize>,
+        /// skip the second-family review of each step
         #[arg(long)]
         no_harden: bool,
-        /// stop after planning and show what the plan expects to build; `cordata-run resume <id>` then builds it
+        /// stop after planning and show what the plan expects to build; `cordata resume <id>` then builds it
         #[arg(long)]
         review_plan: bool,
         /// skip the research brief before planning
@@ -47,8 +54,10 @@ enum Command {
         /// write a research brief before planning (the default)
         #[arg(long)]
         research: bool,
+        /// skip the check that the result does what the plan said
         #[arg(long)]
         no_conformance: bool,
+        /// skip the planner audit of the result against its plan
         #[arg(long)]
         no_tier2: bool,
         /// skip the build check after each step
@@ -57,14 +66,17 @@ enum Command {
         /// skip the model screen of the audit's commands (the pattern guard still runs)
         #[arg(long)]
         no_screen: bool,
+        /// print each event as one JSON line instead of sentences
         #[arg(long)]
         json: bool,
+        /// use this id instead of a new one (letters, digits, '-' and '_')
         #[arg(long, value_parser = run_id_arg)]
         run_id: Option<String>,
+        /// the chat session this run belongs to
         #[arg(long)]
         session_id: Option<String>,
-        /// how changes are landed: "all" directly into working tree, or "review" to finish in to_review state
-        #[arg(long)]
+        /// how the result ends: "all" (done, changes in the working tree) or "review" (to_review: `cordata review <id>`, then land or reject)
+        #[arg(long, value_parser = ["all", "review"])]
         land: Option<String>,
         /// detach run into background session (setsid) so it survives terminal closure
         #[arg(long)]
@@ -99,6 +111,27 @@ enum Command {
         /// show timeline waterfall of GenAI spans
         #[arg(long)]
         timeline: bool,
+    },
+    /// a finished run for review: what it changed (diff), each step's worker and result, failing checks, cost
+    Review {
+        #[arg(value_parser = run_id_arg)]
+        run_id: String,
+        /// the summary and the diffstat only, not the diff
+        #[arg(long)]
+        stat: bool,
+    },
+    /// commit what a done or to_review run changed in its plan's files, as "cordata: <goal>"
+    Land {
+        #[arg(value_parser = run_id_arg)]
+        run_id: String,
+    },
+    /// put the files a run changed in its plan's scope back as they were before it (the run ends cancelled)
+    Reject {
+        #[arg(value_parser = run_id_arg)]
+        run_id: String,
+        /// undo the last reject: put the run's files back as they were before it
+        #[arg(long)]
+        undo: bool,
     },
     /// one run as a team: lanes, members, posts, waits and stalls, from its plan and events
     Board {
@@ -226,7 +259,7 @@ enum Command {
         #[arg(long)]
         otlp: bool,
     },
-    /// recursive self-improvement cycle across Iron Gates
+    /// propose a change to one subsystem and keep it only if it passes four checks (builds, tests pass, evaluator untouched, fitness up)
     Evolve {
         /// target subsystem to optimize (repomap, economizer, guard, custom)
         #[arg(default_value = "repomap")]
@@ -406,6 +439,16 @@ async fn main() -> ExitCode {
             remote: None,
         } => {
             if detach {
+                // The checks run here first, so a refusal reaches the person, not only the detached run's log.
+                let mut environ = harness_security::env::vars();
+                if allow_direct {
+                    environ.insert("CORDATA_VAULT_DIRECT".into(), "1".into());
+                }
+                let project = cwd.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+                if let Err(refused) = cordata_run::preflight::check(workers.as_deref(), &cli::settings_for(&project), &environ) {
+                    eprintln!("cordata run: {}", refused.reason);
+                    return ExitCode::from(u8::try_from(refused.code).unwrap_or(1));
+                }
                 #[cfg(unix)]
                 {
                     use std::os::unix::process::CommandExt;
@@ -453,6 +496,7 @@ async fn main() -> ExitCode {
                             println!(
                                 "  cordata attach {id}   watch it; a notification says when it finishes or needs you"
                             );
+                            println!("  log: {}", log.display());
                             return ExitCode::from(0);
                         }
                         Err(e) => {
@@ -532,6 +576,9 @@ async fn main() -> ExitCode {
         Command::Remote { command } => cordata_run::remote::remote_cmd(command).await,
         Command::Export { run_id, otlp } => show::export_cmd(&run_id, otlp),
         Command::Board { run_id, upto, json } => cordata_run::board::board_cmd(&run_id, upto, json),
+        Command::Review { run_id, stat } => cordata_run::review::review_cmd(&run_id, stat),
+        Command::Land { run_id } => cordata_run::review::land_cmd(&run_id),
+        Command::Reject { run_id, undo } => cordata_run::review::reject_cmd(&run_id, undo),
         Command::Resume {
             run_id,
             workers,

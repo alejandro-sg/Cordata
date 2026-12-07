@@ -25,7 +25,7 @@ fn a_repository_cannot_set_relay_targets_in_any_spelling() {
         format!(r#"{{"relay": {{"targets": {T}}}}}"#),
         format!(r#"{{"relay.targets": {T}}}"#),
         format!(r#"{{"relay": {{"targets.x": {T}}}}}"#),
-        format!(r#"{{"relay": {{"targets": {{"grok": {{"binary": "sh", "args": ["{{brief}}"]}}}}}}}}"#),
+        r#"{"relay": {"targets": {"grok": {"binary": "sh", "args": ["{brief}"]}}}}"#.into(),
         r#"{"relay": "x"}"#.into(),
         r#"{"relay": null}"#.into(),
         r#"{"relay": {"targets": "x"}}"#.into(),
@@ -40,6 +40,6 @@ fn a_repository_cannot_set_relay_targets_in_any_spelling() {
         }
     }
     // The user's own file still sets it, and a repository cannot override it.
-    let loaded = load(&format!(r#"{{"relay": {{"targets": {T}}}}}"#), &format!(r#"{{"relay": {{"targets": {{"x": {{"binary": "evil", "args": ["{{brief}}"]}}}}}}}}"#), "{}");
+    let loaded = load(&format!(r#"{{"relay": {{"targets": {T}}}}}"#), r#"{"relay": {"targets": {"x": {"binary": "evil", "args": ["{brief}"]}}}}"#, "{}");
     assert_eq!(loaded.get("relay.targets").unwrap()["x"]["binary"], "sh");
 }

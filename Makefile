@@ -6,9 +6,10 @@ APP_PKGS := -p cordata-app -p cordata-view -p cordata-theme
 # Everything else, so a new crate is in it the day it is added.
 TUI_PKGS := --workspace --exclude cordata-app --exclude cordata-view --exclude cordata-theme
 
-# One step for a fresh clone: release binaries, `cordata` on your PATH, then the environment check.
+# One step for a fresh clone: release binaries, `cordata` on your PATH, then the environment check. The check reports;
+# it does not fail the install (`make key` comes after it).
 install: tui-build cli
-	@bin/cordata doctor
+	-@bin/cordata doctor
 
 # Cordata.app, the native app (apps/cordata-app, docs/app.md). `app` builds, signs and self-tests the bundle into
 # target/Cordata.app (SIGN_IDENTITY="Cordata Local" keeps macOS privacy grants across rebuilds; INSTALL=1 copies it

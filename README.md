@@ -64,7 +64,7 @@ You need macOS, [Rust](https://rustup.rs), Git and [ripgrep](https://github.com/
 ```bash
 git clone https://github.com/alejandro-sg/Cordata.git cordata && cd cordata
 make install                        # builds, links `cordata` into ~/.local/bin, runs `cordata doctor`
-make key                            # stores your Anthropic key in the Keychain (hidden prompt)
+make key                            # stores your Anthropic key in the Keychain (hidden prompt; the chat needs it, cordata run does not)
 cd ~/your/project && cordata        # start chatting
 ```
 
@@ -83,6 +83,9 @@ cordata run "…" --land review --detach   # leave the result for review; keep r
 cordata attach <run_id>                   # follow a detached run; a notification says when it stops
 cordata status                            # quota left in each pool, recent runs; spends nothing
 cordata show <run_id>                     # a run's plan, who did what, the audit (--step s3 --follow tails a step live)
+cordata review <run_id>                   # a finished run: its diff, each step's worker and result, failing checks, cost
+cordata land <run_id>                     # commit what the run changed, as "cordata: <goal>"
+cordata reject <run_id>                   # put the files the run changed back as they were before it
 cordata resume <run_id>                   # continue a paused or interrupted run
 cordata floorplan --html                  # map of the project and the files being worked on
 ```
@@ -91,7 +94,7 @@ In the chat prompt: `/` lists commands (`/run` starts an orchestrated run from t
 prompt, `/model` switches model), `@` attaches a file, `!git status` runs a command and shows the agent its output, `?`
 shows every key, ⇧⇥ switches between ask and auto mode.
 
-`cordata run` needs `--allow-direct` unless you run an Agent Vault proxy (Cordata does not ship one). Without it, the coding CLIs reach the network directly, still inside the Seatbelt sandbox. Set `orchestrator.pools` to your real plans so handoffs happen at the right moment. Details: [docs/orchestrator.md](docs/orchestrator.md).
+`cordata run` needs a network route for the coding CLIs. Pick one: pass `--allow-direct` for this run; set `"vault": {"allowDirect": true}` in `~/.cordata/settings.json` to always allow it; or list hosts in `orchestrator.egress` for an allow-only proxy. A direct route still runs the CLIs inside the Seatbelt sandbox. Set `orchestrator.pools` to your real plans so handoffs happen at the right moment. Details: [docs/orchestrator.md](docs/orchestrator.md).
 
 ## Documentation
 

@@ -9,8 +9,10 @@ use clap::Parser;
 #[derive(Parser)]
 #[command(about = "check the tools, services and settings Cordata depends on")]
 struct Args {
+    /// print the checks as JSON, with every settings warning
     #[arg(long)]
     json: bool,
+    /// the project to check (default: the current directory)
     #[arg(long)]
     cwd: Option<PathBuf>,
     /// list the doc sections whose covered files changed since they were reviewed (exit 1 when any are)

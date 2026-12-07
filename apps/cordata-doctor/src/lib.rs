@@ -197,6 +197,11 @@ impl Settings {
         Self { merged, warnings }
     }
 
+    /// Settings from one already-merged document, with no warnings (tests and callers that build their own).
+    pub fn from_value(merged: Value) -> Self {
+        Self { merged, warnings: Vec::new() }
+    }
+
     /// The merged settings document.
     pub fn merged(&self) -> &Value {
         &self.merged
@@ -382,24 +387,32 @@ pub fn check_grok() -> Check {
     }
 }
 
+/// What the local Ollama server is for: the chat. `cordata run`'s `ollama` worker is Ollama Cloud.
+const OLLAMA_SCOPE: &str = "chat only; cordata run's ollama worker is Ollama Cloud and needs OLLAMA_API_KEY";
+
 pub fn check_ollama() -> Check {
     let base = std::env::var("OLLAMA_BASE_URL").unwrap_or_else(|_| "http://localhost:11434".into());
     let base = base.trim_end_matches('/');
     if ping(&format!("{base}/api/version")) {
-        return check("Ollama", Level::Ok, format!("answering at {base}"), "");
+        return check(
+            "Ollama",
+            Level::Ok,
+            format!("local server answering at {base} ({OLLAMA_SCOPE})"),
+            "",
+        );
     }
     if on_path("ollama").is_some() {
         return check(
             "Ollama",
             Level::Warn,
-            "installed but not answering — the Ollama workers are out of the roster",
+            format!("installed but not answering ({OLLAMA_SCOPE})"),
             "ollama serve   (or open the Ollama app)",
         );
     }
     check(
         "Ollama",
         Level::Warn,
-        "not installed — the Ollama workers are out of the roster",
+        format!("not installed ({OLLAMA_SCOPE})"),
         "https://ollama.com/download",
     )
 }
@@ -433,7 +446,7 @@ fn key_for(model: &str) -> Option<(&'static str, &'static str, Option<&'static s
 /// Whether a key is on hand: the environment variable, or a Keychain entry (existence only: no -w / -g, so the secret is never read).
 fn have_key(var: &str, service: Option<&str>) -> bool {
     std::env::var(var).is_ok_and(|v| !v.is_empty())
-        || service.is_some_and(|service| harness_security::credentials::keychain::exists(service))
+        || service.is_some_and(harness_security::credentials::keychain::exists)
 }
 
 pub fn check_model_key() -> Check {
@@ -483,11 +496,28 @@ pub fn check_model_key() -> Check {
     } else {
         format!("export {var} in your shell")
     };
+    // `cordata run` signs in through the claude and agy CLIs; only the chat needs this key.
+    let coding_cli = which("claude", "CORDATA_CLAUDE_BIN", ".local/bin/claude").is_some()
+        || which("agy", "CORDATA_AGY_BIN", ".local/bin/agy").is_some();
+    model_key_missing(&model, provider, &fix, coding_cli)
+}
+
+/// No key for the chat model: a failure, unless a coding CLI is installed, since `cordata run` does not need the key.
+fn model_key_missing(model: &str, provider: &str, fix: &str, coding_cli: bool) -> Check {
+    if coding_cli {
+        let article = if provider.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+        return check(
+            "model API key",
+            Level::Warn,
+            format!("chat needs {article} {provider} key for {model} (none found); cordata run does not: it uses your claude/agy sign-in"),
+            fix,
+        );
+    }
     check(
         "model API key",
         Level::Fail,
         format!("{model} needs a key from {provider} and none was found: `cordata` cannot answer"),
-        &fix,
+        fix,
     )
 }
 
@@ -569,6 +599,15 @@ pub fn check_vault(settings: &Settings) -> Check {
             "",
         );
     }
+    let allowed = |key: &str| settings.get(key).and_then(Value::as_bool).unwrap_or(false);
+    if allowed("vault.allowDirect") || allowed("vault.allow_direct") {
+        return check(
+            "agent vault",
+            Level::Ok,
+            "off; vault.allowDirect lets the coding CLIs reach the network directly (still sandboxed)",
+            "",
+        );
+    }
     if std::env::var_os("CORDATA_VAULT_DIRECT").is_some_and(|v| !v.is_empty()) {
         return check(
             "agent vault",
@@ -580,18 +619,22 @@ pub fn check_vault(settings: &Settings) -> Check {
     check(
         "agent vault",
         Level::Warn,
-        "off — `cordata run` refuses to start the coding CLIs without a way out",
-        "list the hosts they may reach in orchestrator.egress (docs/orchestrator.md), or set vault.enabled",
+        "off, and no network route is set: `cordata run` refuses to start without --allow-direct",
+        NETWORK_ROUTE_FIX,
     )
 }
 
+/// What to do when `cordata run` has no network route for the coding CLIs: one wording for the run's refusal, this
+/// check's fix line and the README.
+pub const NETWORK_ROUTE_FIX: &str = "cordata run needs a network route for the coding CLIs. Pick one: pass --allow-direct for this run; set \"vault\": {\"allowDirect\": true} in ~/.cordata/settings.json to always allow it; or list hosts in orchestrator.egress for an allow-only proxy.";
+
 pub fn check_settings(settings: &Settings) -> Check {
     match settings.warnings.first() {
-        Some(first) => check(
+        Some(_) => check(
             "settings files",
             Level::Warn,
-            format!("{} problem(s): {first}", settings.warnings.len()),
-            "/config in the terminal client shows which file",
+            format!("{} problem(s): {}", settings.warnings.len(), settings.warnings.join("; ")),
+            "cordata doctor --json lists every settings warning",
         ),
         None => check("settings files", Level::Ok, "valid", ""),
     }
@@ -819,8 +862,19 @@ mod tests {
         let (_d, none) = settings_with("{}", "{}");
         assert_eq!(check_pools(&none).level, Level::Warn);
         assert!(check_vault(&none).fix.contains("orchestrator.egress"));
+        assert_eq!(check_vault(&none).fix, NETWORK_ROUTE_FIX);
+        let (_d, direct) = settings_with(r#"{"vault":{"allowDirect":true}}"#, "{}");
+        assert_eq!(check_vault(&direct).level, Level::Ok);
         let (_d, egress) = settings_with(r#"{"orchestrator":{"egress":["api.anthropic.com:443"]}}"#, "{}");
         assert_eq!(check_vault(&egress).level, Level::Ok);
+    }
+
+    #[test]
+    fn a_missing_chat_key_is_only_a_warning_when_a_coding_cli_can_run() {
+        let warn = model_key_missing("claude-sonnet-5-5", "Anthropic", "make key", true);
+        assert_eq!(warn.level, Level::Warn);
+        assert!(warn.detail.contains("chat needs an Anthropic key") && warn.detail.contains("cordata run does not"), "{}", warn.detail);
+        assert_eq!(model_key_missing("claude-sonnet-5-5", "Anthropic", "make key", false).level, Level::Fail);
     }
 
     #[test]
