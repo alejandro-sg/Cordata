@@ -4,6 +4,7 @@
 //! live above L2.
 
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
@@ -34,4 +35,29 @@ pub trait Checkpoints: Send + Sync {
     fn changes_since(&self, _project: &Path, _id: &str) -> Option<Vec<String>> {
         None
     }
+
+    /// An owned handle to the same store, so its blocking git work can run off the run's async thread (H6). `None`
+    /// (the default): the executor calls the store in place.
+    fn detached(&self) -> Option<Arc<dyn Checkpoints>> {
+        None
+    }
+}
+
+/// Snapshot, restore and diff on the runtime's blocking pool when the store can be detached, in place otherwise.
+pub(crate) async fn take_off_thread(store: &dyn Checkpoints, project: &Path, session_id: &str, turn: &str, call: &str) -> Snapshot {
+    let Some(owned) = store.detached() else { return store.take(project, session_id, turn, call) };
+    let (project, session_id, turn, call) = (project.to_path_buf(), session_id.to_owned(), turn.to_owned(), call.to_owned());
+    crate::blocking::run(move || owned.take(&project, &session_id, &turn, &call)).await
+}
+
+pub(crate) async fn restore_off_thread(store: &dyn Checkpoints, project: &Path, id: &str, paths: Option<&[String]>, session_id: &str) -> RestoreReport {
+    let Some(owned) = store.detached() else { return store.restore(project, id, paths, session_id) };
+    let (project, id, paths, session_id) = (project.to_path_buf(), id.to_owned(), paths.map(<[String]>::to_vec), session_id.to_owned());
+    crate::blocking::run(move || owned.restore(&project, &id, paths.as_deref(), &session_id)).await
+}
+
+pub(crate) async fn diff_off_thread(store: &dyn Checkpoints, project: &Path, id: &str, paths: Option<&[String]>) -> (String, String) {
+    let Some(owned) = store.detached() else { return store.diff_since(project, id, paths) };
+    let (project, id, paths) = (project.to_path_buf(), id.to_owned(), paths.map(<[String]>::to_vec));
+    crate::blocking::run(move || owned.diff_since(&project, &id, paths.as_deref())).await
 }

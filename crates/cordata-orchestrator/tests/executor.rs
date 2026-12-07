@@ -109,7 +109,7 @@ async fn a_provider_limit_at_step_2_of_5_rolls_back_hands_off_and_finishes_elsew
     let b = worker("b", 10, 0.0, |_, _| None);
     let cp = CopyCheckpoints::new(&e.store);
     let cands = vec![runnable(&a, "sonnet", "claude_code", "anthropic"), runnable(&b, "gemini", "antigravity", "google")];
-    let ex = exec(&e, plan_of(5, "rollback_checkpoint", 2.0), cands, &cp, Config::default());
+    let ex = exec(&e, plan_of(5, "rollback_checkpoint", 2.0), cands, &cp, Config { max_parallel: 1, ..Default::default() });
     let out = ex.run().await;
 
     assert_eq!(out.status, "completed", "{}", out.reason);
@@ -149,7 +149,8 @@ async fn keep_partial_carries_the_partial_diff_to_the_next_worker() {
     let b = worker("b", 10, 0.0, |_, _| None);
     let cp = CopyCheckpoints::new(&e.store);
     let cands = vec![runnable(&a, "sonnet", "claude_code", "anthropic"), runnable(&b, "gemini", "antigravity", "google")];
-    let ex = exec(&e, plan_of(2, "keep_partial", 2.0), cands, &cp, Config::default());
+    // One step after another: run together, s2 would start on `b` at once (the steps spread over the pools).
+    let ex = exec(&e, plan_of(2, "keep_partial", 2.0), cands, &cp, Config { max_parallel: 1, ..Default::default() });
     let out = ex.run().await;
     assert_eq!(out.status, "completed", "{}", out.reason);
     let packet = &out.handoffs[0];
@@ -168,7 +169,7 @@ async fn when_every_pool_is_spent_the_run_pauses_with_a_packet() {
     let b = worker("b", 1, 0.0, |_, _| Some(limited("b", true)));
     let cp = CopyCheckpoints::new(&e.store);
     let cands = vec![runnable(&a, "m", "claude_code", "anthropic"), runnable(&b, "m", "antigravity", "google")];
-    let ex = exec(&e, plan_of(3, "rollback_checkpoint", 2.0), cands, &cp, Config::default());
+    let ex = exec(&e, plan_of(3, "rollback_checkpoint", 2.0), cands, &cp, Config { max_parallel: 1, ..Default::default() });
     let out = ex.run().await;
     assert_eq!(out.status, "paused");
     assert!(out.reason.contains("no worker has quota left"));
@@ -291,7 +292,7 @@ async fn a_pause_request_stops_at_the_next_safe_point_with_a_resume_packet() {
     let e = env(two_pools(100_000.0));
     let a = worker("a", 1, 0.0, |_, _| None);
     let cp = CopyCheckpoints::new(&e.store);
-    let cfg = Config { controls: Some(Arc::new(PauseAfter(e.events.clone()))), ..Default::default() };
+    let cfg = Config { controls: Some(Arc::new(PauseAfter(e.events.clone()))), max_parallel: 1, ..Default::default() };
     let ex = exec(&e, plan_of(3, "rollback_checkpoint", 2.0), vec![runnable(&a, "m", "claude_code", "anthropic")], &cp, cfg);
     let out = ex.run().await;
     assert_eq!(out.status, "paused");
@@ -428,11 +429,17 @@ async fn parallel_steps_split_the_run_budget_so_together_they_cannot_pass_it() {
 #[tokio::test]
 async fn a_retry_in_a_wave_spends_its_own_share_not_a_siblings() {
     let e = env(two_pools(100_000.0));
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::new(Mutex::new(Vec::<(String, usize, f64)>::new()));
     let sink = seen.clone();
-    let a = ScriptedWorker::new("a", move |task, n| {
+    let a = ScriptedWorker::new("a", move |task, _| {
         let step = step_of(task);
-        sink.lock().unwrap().push((step.clone(), n, task.budget_usd.unwrap()));
+        // This step's attempt number: the steps run at once, so the worker's own call count is not it.
+        let n = {
+            let mut seen = sink.lock().unwrap();
+            let n = seen.iter().filter(|(s, ..)| *s == step).count() + 1;
+            seen.push((step.clone(), n, task.budget_usd.unwrap()));
+            n
+        };
         if step == "s1" && n == 1 {
             let mut r = WorkerResult::new("a", "failed");
             (r.cost_usd, r.error_message) = (0.4, Some("broke".into()));
@@ -453,18 +460,26 @@ async fn a_retry_in_a_wave_spends_its_own_share_not_a_siblings() {
     let retry = seen.iter().find(|(s, n, _)| s == "s1" && *n == 2).expect("s1 retried").2;
     // What is left of s1's $0.50 ($0.10), less half of it held back for one more $0.40 request; not the run's $1.10.
     assert!((retry - 0.05).abs() < 1e-9, "{seen:?}");
+    // The siblings start at once beside s1 (not after it), so their hold is the tenth of their own $0.50 share, or half
+    // of it once s1's $0.40 request is priced: never more than their share.
     for sib in ["s2", "s3"] {
-        assert!(seen.iter().any(|(s, _, b)| s == sib && (*b - 0.25).abs() < 1e-9), "{sib}: {seen:?}");
+        assert!(seen.iter().any(|(s, _, b)| s == sib && ((*b - 0.25).abs() < 1e-9 || (*b - 0.45).abs() < 1e-9)), "{sib}: {seen:?}");
     }
 }
 
 /// s1's first attempt fails after spending `cost` dollars and `tokens`; every attempt's budgets are recorded.
 async fn wave_of_three(e: &Env, cost: f64, tokens: i64, max_usd: f64) -> (ExecResult, Vec<(String, usize, Option<f64>, Option<i64>)>) {
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::new(Mutex::new(Vec::<(String, usize, Option<f64>, Option<i64>)>::new()));
     let sink = seen.clone();
-    let a = ScriptedWorker::new("a", move |task, n| {
+    let a = ScriptedWorker::new("a", move |task, _| {
         let step = step_of(task);
-        sink.lock().unwrap().push((step.clone(), n, task.budget_usd, task.budget_tokens));
+        // This step's attempt number: the steps run at once, so the worker's own call count is not it.
+        let n = {
+            let mut seen = sink.lock().unwrap();
+            let n = seen.iter().filter(|(s, ..)| *s == step).count() + 1;
+            seen.push((step.clone(), n, task.budget_usd, task.budget_tokens));
+            n
+        };
         if step == "s1" && n == 1 {
             let mut r = WorkerResult::new("a", "failed");
             (r.cost_usd, r.tokens_in, r.error_message) = (cost, tokens, Some("broke".into()));

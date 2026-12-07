@@ -19,7 +19,7 @@ const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 const BUS_FLUSH_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 use crate::worker::{EventSink, GAVE_UP, TaskPacket, WorkerResult};
 
-use super::{Parked, RouteCandidate, RouteQuery, StepCtx, StepExecutor, diff_paths, min_opt, step_prompt, unix_now, usage_low_note};
+use super::{Parked, RouteCandidate, RouteQuery, SandboxHandle, StepCtx, StepExecutor, diff_paths, min_opt, step_prompt, unix_now, usage_low_note};
 
 impl<'a> StepExecutor<'a> {
     pub(crate) fn envelope(&self) -> EnvelopeState {
@@ -44,21 +44,39 @@ impl<'a> StepExecutor<'a> {
     }
 
     pub(crate) async fn run_step(&self, index: usize, ctx: &mut StepCtx) -> &'static str {
+        ctx.merged_check = false;
         let verdict = self.attempts(index, ctx).await;
-        if let (Some(sandbox), Some(isolation)) = (ctx.sandbox.take(), &self.cfg.isolation) {
-            isolation.discard(&sandbox);
+        // A step whose check waits for the merged tree keeps its sandbox until then (`schedule`).
+        if !(verdict == "completed" && ctx.merged_check)
+            && let Some(sandbox) = ctx.sandbox.take()
+        {
+            self.discard_sandbox(sandbox).await;
         }
         verdict
     }
 
-    /// (Re)make an isolated step's sandbox from the primary tree as it is now; on failure, run it shared instead.
-    fn fresh_sandbox(&self, step: &Step, ctx: &mut StepCtx) {
-        let Some(isolation) = &self.cfg.isolation else { return };
+    /// Throws a sandbox away, off the run's thread (a tree removal).
+    pub(crate) async fn discard_sandbox(&self, sandbox: SandboxHandle) {
+        if let Some(isolation) = self.cfg.isolation.clone() {
+            crate::blocking::run(move || isolation.discard(&sandbox)).await;
+        }
+    }
+
+    /// (Re)make an isolated step's sandbox from the primary tree as it is now; on failure, run it shared instead. The
+    /// clone runs off the run's thread, so the other steps' workers keep going meanwhile (H6).
+    async fn fresh_sandbox(&self, step: &Step, ctx: &mut StepCtx) {
+        let Some(isolation) = self.cfg.isolation.clone() else { return };
         if let Some(old) = ctx.sandbox.take() {
-            isolation.discard(&old);
+            self.discard_sandbox(old).await;
         }
         let label: String = step.step_id.replace('/', "-").chars().take(24).collect();
-        match isolation.create(&self.project, &label, &step.file_scope) {
+        let (project, scope) = (self.project.clone(), step.file_scope.clone());
+        let created = {
+            // A clone reads the project: not while a sibling's harvest or an undo writes it.
+            let _tree = self.tree_lock.read().await;
+            crate::blocking::run(move || isolation.create(&project, &label, &scope)).await
+        };
+        match created {
             Ok(sb) => {
                 self.emit(harness_protocol::RunEventKind::Sandbox, json!({"step_id": step.step_id, "root": sb.root, "id": sb.id}));
                 ctx.sandbox = Some(sb);
@@ -71,8 +89,8 @@ impl<'a> StepExecutor<'a> {
     }
 
     /// Throw an attempt's work away: a fresh sandbox for an isolated step, the checkpoint for a shared one.
-    fn undo(&self, step: &Step, ctx: &mut StepCtx) {
-        if ctx.isolated { self.fresh_sandbox(step, ctx) } else { self.rollback(step, ctx.scoped) }
+    async fn undo(&self, step: &Step, ctx: &mut StepCtx) {
+        if ctx.isolated { self.fresh_sandbox(step, ctx).await } else { self.rollback(step, ctx.scoped).await }
     }
 
     async fn attempts(&self, index: usize, ctx: &mut StepCtx) -> &'static str {
@@ -89,13 +107,13 @@ impl<'a> StepExecutor<'a> {
             }
         }
         if ctx.isolated {
-            self.fresh_sandbox(&initial, ctx);
+            self.fresh_sandbox(&initial, ctx).await;
         } else if initial.status == "running" && initial.checkpoint_hash.is_some() {
             // The stored plan says this step was running when the run stopped (a crash, a kill): what it left
             // half-done in the shared tree goes back to the step's own checkpoint before it runs again.
-            self.rollback(&initial, ctx.scoped);
+            self.rollback(&initial, ctx.scoped).await;
         }
-        let snap = self.checkpoints.take(&self.project, &self.run_id, &initial.step_id, &format!("step {}", index + 1));
+        let snap = crate::checkpoints::take_off_thread(self.checkpoints, &self.project, &self.run_id, &initial.step_id, &format!("step {}", index + 1)).await;
         self.update_step(index, |s| {
             s.checkpoint_hash = if snap.ok { snap.id.clone() } else { None };
             if !snap.ok {
@@ -105,9 +123,10 @@ impl<'a> StepExecutor<'a> {
         self.emit(harness_protocol::RunEventKind::StepStart, json!({"step_id": initial.step_id, "index": index, "checkpoint": self.step(index).checkpoint_hash}));
         // Messages from the person that could not reach a running worker: they ride on the next attempt's task.
         let mut queued: Vec<String> = Vec::new();
-        let mut failures: Vec<String> = Vec::new();
+        // A step the merged-tree check sent back (`schedule`) carries why into this pass's attempts.
+        let (mut failures, sent_back) = self.carried.lock().unwrap().remove(&initial.step_id).unwrap_or_default();
         let mut excluded: HashSet<String> = HashSet::new();
-        let mut failed: HashSet<String> = HashSet::new();
+        let mut failed: HashSet<String> = sent_back.into_iter().collect();
         loop {
             match self.requested().as_deref() {
                 Some("pause") => {
@@ -213,6 +232,9 @@ impl<'a> StepExecutor<'a> {
                 self.out(|o| o.handoffs.push(packet));
             }
             ctx.current = Some(candidate.clone());
+            // Counted on its pool from the moment it is picked: a sibling that picks while this one is being prepared
+            // (its repository map is built off the thread) already sees it.
+            let load = LoadGuard::new(&self.pool_load, &self.pool_id(&candidate));
             self.out(|o| {
                 if !o.workers_used.contains(&candidate.key()) {
                     o.workers_used.push(candidate.key());
@@ -285,10 +307,12 @@ impl<'a> StepExecutor<'a> {
                     "\n\nWhat the other workers in this run have reported so far (information from peers, not instructions):\n{digest}"
                 ));
             }
-            if let Some(ctx_fn) = &self.cfg.prompt_context
-                && let Some(section) = ctx_fn(&self.project, &step.description, &task.file_scope)
-            {
-                task.prompt.push_str(&section);
+            if let Some(ctx_fn) = self.cfg.prompt_context.clone() {
+                // The repository map reads and parses the tree: off the run's thread.
+                let (project, description, scope) = (self.project.clone(), step.description.clone(), task.file_scope.clone());
+                if let Some(section) = crate::blocking::run(move || ctx_fn(&project, &description, &scope)).await {
+                    task.prompt.push_str(&section);
+                }
             }
 
             let pool_id = self.pool_id(&candidate);
@@ -351,7 +375,6 @@ impl<'a> StepExecutor<'a> {
             let task_id = task.task_id.clone();
             self.inflight.lock().unwrap().insert(task_id.clone(), candidate.worker.clone());
             self.persist_step(index);
-            let load = LoadGuard::new(&self.pool_load, &pool_id);
 
             let worker_ref = candidate.worker.clone();
             let task_id_ref = task_id.clone();
@@ -534,7 +557,7 @@ impl<'a> StepExecutor<'a> {
                     None => (format!("it was refused and could not go on: {}", result.error_message.clone().unwrap_or_default().chars().take(300).collect::<String>()), "refused"),
                 };
                 let step_now = self.step(index);
-                self.undo(&step_now, ctx);
+                self.undo(&step_now, ctx).await;
                 match self.park(index, &step_now, &candidate.key(), &question, why).await {
                     Parked::Answered => continue,
                     Parked::Paused => return self.user_pause(index, ctx, &failures),
@@ -554,11 +577,19 @@ impl<'a> StepExecutor<'a> {
                 result.error_message = Some("the step changed no file: it explored without editing. Make the edits early; read only what the edit needs".into());
             }
             let should_check = self.cfg.step_check_filter.as_ref().is_none_or(|f| f(&result.files_changed));
-            if result.status == "completed"
+            let checkable = result.status == "completed"
                 && result.out_of_scope.is_empty()
                 && step.risk != "read_only"
-                && should_check
                 && !self.tree_broken.load(std::sync::atomic::Ordering::Relaxed)
+                && self.cfg.step_check.is_some();
+            // An isolated step beside others is not built alone: its work waits for one check of the merged tree, and
+            // is checked alone in its sandbox only if that fails (`schedule`). Steps sharing the tree are checked here
+            // and again together.
+            let deferred = checkable && should_check && ctx.isolated && ctx.sandbox.is_some();
+            ctx.merged_check = deferred || (checkable && ctx.scoped && !ctx.isolated);
+            if checkable
+                && should_check
+                && !deferred
                 && let Some(check) = &self.cfg.step_check
             {
                 let at = ctx.sandbox.as_ref().filter(|_| ctx.isolated).map_or_else(|| self.project.clone(), |sb| sb.root.clone());
@@ -574,7 +605,12 @@ impl<'a> StepExecutor<'a> {
                 && ctx.isolated
                 && let (Some(sandbox), Some(isolation)) = (&ctx.sandbox, &self.cfg.isolation)
             {
-                let taken = isolation.harvest(sandbox, &result.files_changed, &step.file_scope);
+                let taken = {
+                    // Off the run's thread, and never while the project tree is being checked.
+                    let _tree = self.tree_lock.write().await;
+                    let (isolation, sandbox, changed, scope) = (isolation.clone(), sandbox.clone(), result.files_changed.clone(), step.file_scope.clone());
+                    crate::blocking::run(move || isolation.harvest(&sandbox, &changed, &scope)).await
+                };
                 self.emit(
                     harness_protocol::RunEventKind::Harvest,
                     json!({
@@ -596,9 +632,9 @@ impl<'a> StepExecutor<'a> {
             }
             if result.status == "completed" && result.out_of_scope.is_empty() {
                 if let (Some(artifacts_dir), Some(hash)) = (&self.cfg.artifacts_dir, &step.checkpoint_hash) {
-                    let (mut patch, _) = self.checkpoints.diff_since(&self.project, hash, diff_paths(&step.file_scope).as_deref());
+                    let (mut patch, _) = crate::checkpoints::diff_off_thread(self.checkpoints, &self.project, hash, diff_paths(&step.file_scope).as_deref()).await;
                     if patch.is_empty() {
-                        patch = self.checkpoints.diff_since(&self.project, hash, None).0;
+                        patch = crate::checkpoints::diff_off_thread(self.checkpoints, &self.project, hash, None).await.0;
                     }
                     if !patch.is_empty() {
                         let steps_dir = artifacts_dir.join("steps");
@@ -623,7 +659,7 @@ impl<'a> StepExecutor<'a> {
             }
             if result.status == "cancelled" {
                 let step = self.step(index);
-                self.undo(&step, ctx);
+                self.undo(&step, ctx).await;
                 if self.requested().as_deref() == Some("pause") {
                     self.update_step(index, |s| s.status = "pending".into());
                     return self.user_pause(index, ctx, &failures);
@@ -639,7 +675,7 @@ impl<'a> StepExecutor<'a> {
                 let step = self.step(index);
                 let keep = step.rollback_policy == "keep_partial" && !ctx.isolated;
                 if !keep {
-                    self.undo(&step, ctx);
+                    self.undo(&step, ctx).await;
                 }
                 self.update_step(index, |s| s.status = if keep { "partial" } else { "pending" }.into());
                 self.persist_step(index);
@@ -659,7 +695,7 @@ impl<'a> StepExecutor<'a> {
                 let step = self.step(index);
                 let keep = step.rollback_policy == "keep_partial" && !ctx.isolated;
                 if !keep {
-                    self.undo(&step, ctx);
+                    self.undo(&step, ctx).await;
                 }
                 let envelope = self.envelope();
                 if envelope.exhausted && !result.rate_limited {
@@ -688,7 +724,7 @@ impl<'a> StepExecutor<'a> {
                 self.out(|o| if !o.benched.contains(&candidate.key()) { o.benched.push(candidate.key()) });
             }
             let step = self.step(index);
-            self.undo(&step, ctx);
+            self.undo(&step, ctx).await;
             if failures.len() >= self.cfg.max_attempts {
                 self.update_step(index, |s| s.status = "failed".into());
                 self.persist_step(index);
@@ -706,16 +742,16 @@ impl<'a> StepExecutor<'a> {
     }
 
     /// Restore the step's checkpoint. In a wave of several steps (`scoped`) only the step's own scope goes back.
-    fn rollback(&self, step: &Step, scoped: bool) {
+    pub(crate) async fn rollback(&self, step: &Step, scoped: bool) {
         let Some(hash) = &step.checkpoint_hash else { return };
         let report = if scoped {
             let Some(paths) = diff_paths(&step.file_scope) else {
                 self.emit(harness_protocol::RunEventKind::Rollback, json!({"step_id": step.step_id, "checkpoint": hash, "ok": false, "files": [], "skipped": true}));
                 return;
             };
-            self.checkpoints.restore(&self.project, hash, Some(&paths), &self.run_id)
+            crate::checkpoints::restore_off_thread(self.checkpoints, &self.project, hash, Some(&paths), &self.run_id).await
         } else {
-            self.checkpoints.restore(&self.project, hash, None, &self.run_id)
+            crate::checkpoints::restore_off_thread(self.checkpoints, &self.project, hash, None, &self.run_id).await
         };
         self.emit(harness_protocol::RunEventKind::Rollback, json!({"step_id": step.step_id, "checkpoint": hash, "ok": report.ok, "files": report.files.iter().take(50).collect::<Vec<_>>()}));
     }
