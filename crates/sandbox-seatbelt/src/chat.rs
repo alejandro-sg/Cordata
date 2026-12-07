@@ -36,6 +36,20 @@ pub const DENY_HOME: &[&str] = &[
     ".config/gh",
     ".docker/config.json",
     ".kube/config",
+    // The credential stores of the coding CLIs and cloud tools a developer keeps next to Cordata.
+    ".claude/.credentials.json",
+    ".grok/auth.json",
+    ".grok/unified-install-secret",
+    ".codex",
+    ".ollama/id_ed25519",
+    ".config/anthropic",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".config/gcloud",
+    ".azure",
+    ".terraform.d/credentials.tfrc.json",
+    ".pgpass",
+    ".vault-token",
 ];
 
 /// `.env`, `.env.local` … but not the committed templates (`.env.example`).
@@ -45,9 +59,29 @@ pub fn quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Home-relative caches a build or a package manager writes on its own. Nothing here is executed from: `~/.cargo/bin` and
-/// the like stay read-only, so a command cannot plant a binary the next shell runs.
-const WRITABLE_HOME: &[&str] = &["Library/Caches", ".cache", ".cargo/registry", ".cargo/git", ".npm", ".pnpm-store", ".yarn/cache", "go/pkg/mod", ".gradle/caches", ".m2/repository"];
+/// Home-relative caches a build or a package manager writes on its own. `~/.cargo/bin` and the like stay read-only, so a
+/// command cannot plant a binary the next shell runs. Known gap: some of these hold sources a later build compiles
+/// without checking them again (`~/.cargo/registry/src`, `~/go/pkg/mod`); a build needs to unpack there, so they stay
+/// writable.
+pub(crate) const WRITABLE_HOME: &[&str] = &["Library/Caches", ".cache", ".cargo/registry", ".cargo/git", ".npm", ".pnpm-store", ".yarn/cache", "go/pkg/mod", ".gradle/caches", ".m2/repository"];
+
+/// Cargo's lock files and last-use database beside `~/.cargo/bin` (`.package-cache`, `.package-cache-mutate`,
+/// `.global-cache` and its journals): every build takes the locks. Nothing runs them.
+pub(crate) fn cargo_locks(home: &str) -> String {
+    format!("(regex #\"^{}/[.]cargo/[.](package-cache|global-cache)[^/]*$\")", ere(home))
+}
+
+/// `text` as a literal inside a Seatbelt (POSIX extended) regex.
+pub(crate) fn ere(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if ".[]()*+?{}|^$\\\"".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
 
 /// Where one command may write and whether it may reach the network.
 pub struct Confinement<'a> {
@@ -75,13 +109,30 @@ fn repository_root(project: &Path, home: &str) -> Option<PathBuf> {
 }
 
 /// Inside the writable roots, still read-only: npx runs what it caches in `_npx`.
-const READ_ONLY_HOME: &[&str] = &[".npm/_npx"];
+pub(crate) const READ_ONLY_HOME: &[&str] = &[".npm/_npx"];
 
 /// What git runs later, outside any sandbox: hooks, and the config that names programs (`core.fsmonitor`,
-/// `core.hooksPath`, filter drivers, aliases) or attributes that select them. Commits still write objects, refs and the
-/// index.
-pub const GIT_EXEC_DENY: &str =
-    r#"(deny file-write* (regex #"/\.git/(config|hooks(/|$)|info/attributes$|modules/.+/(config|hooks(/|$)))"))"#;
+/// `core.hooksPath`, filter drivers, aliases) or attributes that select them. `commondir` and `gitdir` would point git
+/// at a config and hooks elsewhere, so they are shut too, and so is a worktree's own config. Commits still write
+/// objects, refs and the index.
+pub const GIT_EXEC_DENY: &str = r#"(deny file-write* (regex #"/\.git/(config|hooks(/|$)|commondir|gitdir|info/attributes$|worktrees/[^/]+/(config|commondir|gitdir)|modules/.+/(config|commondir|hooks(/|$)))"))"#;
+
+/// `.git` itself, anywhere: renaming the folder away, or replacing it with a gitfile (`gitdir: /elsewhere`), would hand
+/// git a config and hooks [`GIT_EXEC_DENY`] never sees. Creating one fails too (`git init`, `git clone`), as writing
+/// its config already did.
+pub const GIT_DIR_DENY: &str = r#"(deny file-write* (regex #"/\.git$"))"#;
+
+/// …except inside the package caches, where tools keep their own checkouts and markers (`~/.cache/uv/…/.git`), and
+/// no git runs unsandboxed. Follows [`GIT_DIR_DENY`].
+pub fn git_dir_cache_allow(home: &str) -> String {
+    let caches = WRITABLE_HOME.iter().map(|relative| ere(&format!("{home}/{relative}"))).collect::<Vec<_>>().join("|");
+    format!("(allow file-write* (regex #\"^({caches})/(.*/)?[.]git$\"))")
+}
+
+/// The Keychain's server. Without it a command cannot run `security find-generic-password … -w` (or call
+/// Security.framework) and read a key `make key` stored, which trusts `/usr/bin/security`. Shut offline only: a command
+/// that asked for the network (and was approved as such) may need git's or gh's Keychain credentials.
+pub const KEYCHAIN_DENY: &str = r#"(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd") (global-name "com.apple.securityd.xpc"))"#;
 
 /// Local daemons that would carry a request out on a command's behalf.
 const DENY_SOCKETS: &[&str] = &["/private/var/run/docker.sock"];
@@ -98,9 +149,11 @@ pub fn profile(home: &str, confinement: &Confinement<'_>) -> String {
         "(allow default)".to_owned(),
         // Later rules win: deny every write, allow the roots, then deny the secrets inside them.
         "(deny file-write*)".to_owned(),
-        format!("(allow file-write* {})", roots.iter().map(|r| format!("(subpath {})", quote(r))).collect::<Vec<_>>().join(" ")),
+        format!("(allow file-write* {} {})", roots.iter().map(|r| format!("(subpath {})", quote(r))).collect::<Vec<_>>().join(" "), cargo_locks(home)),
         format!("(deny file-write* {})", READ_ONLY_HOME.iter().map(|r| format!("(subpath {})", quote(&format!("{home}/{r}")))).collect::<Vec<_>>().join(" ")),
         GIT_EXEC_DENY.to_owned(),
+        GIT_DIR_DENY.to_owned(),
+        git_dir_cache_allow(home),
         DOTENV_DENY.to_owned(),
         DOTENV_TEMPLATES_ALLOW.to_owned(),
     ];
@@ -112,14 +165,20 @@ pub fn profile(home: &str, confinement: &Confinement<'_>) -> String {
     if !confinement.network {
         // Loopback stays open for tests that bind a port.
         lines.extend(["(deny network-outbound)".to_owned(), r#"(allow network-outbound (remote ip "localhost:*"))"#.to_owned()]);
+        lines.push(KEYCHAIN_DENY.to_owned());
     }
-    // Unix sockets lead to local daemons that act outside this sandbox (herdr and other multiplexers start programs,
-    // Docker runs containers, ssh-agent signs): a command may reach only the sockets under the roots it may write,
-    // which is where a test's own server listens, online or not. The rules follow the network rules so they win.
+    // Unix sockets lead to local daemons that act outside this sandbox (herdr, tmux and other multiplexers start
+    // programs, Docker runs containers, ssh-agent signs, an IDE's IPC opens files): a command may reach only the
+    // sockets in the project (its repository) and the folders the person named, online or not, plus the private
+    // temporary folder the runner makes for each command ([`socket_dir_rule`]). The shared temporary folders are not
+    // among them: tmux's default server and IDE sockets live there. The rules follow the network rules so they win.
     // One rule per root: Seatbelt does not OR several filters inside one `(remote unix-socket …)`, so a combined
     // rule matches nothing and shuts every socket.
     lines.push("(deny network-outbound (remote unix-socket))".to_owned());
-    lines.extend(roots.iter().filter(|r| *r != "/dev").map(|r| format!("(allow network-outbound (remote unix-socket (subpath {})))", quote(r))));
+    let shared = ["/dev", "/private/tmp", "/private/var/folders"];
+    let caches: Vec<String> = WRITABLE_HOME.iter().map(|relative| format!("{home}/{relative}")).collect();
+    let socket_roots = roots.iter().filter(|r| !shared.contains(&r.as_str()) && !caches.contains(r));
+    lines.extend(socket_roots.map(|r| format!("(allow network-outbound (remote unix-socket (subpath {})))", quote(r))));
     lines.push(LAUNCHD_SOCKETS_DENY.to_owned());
     let sockets = DENY_SOCKETS.iter().map(|s| (*s).to_owned()).chain(DENY_HOME_SOCKETS.iter().map(|s| format!("{home}/{s}")));
     lines.extend(sockets.map(|s| format!("(deny network-outbound (remote unix-socket (path-literal {})))", quote(&s))));
@@ -165,13 +224,75 @@ pub fn scrubbed_env() -> Vec<(String, String)> {
     ENV_ALLOW.iter().filter_map(|name| std::env::var(name).ok().map(|v| ((*name).to_owned(), v))).collect()
 }
 
+/// The home folder as Seatbelt sees it: resolved, so a symlinked `HOME` or one with a trailing slash still matches
+/// every home denial (`/Users/x//.ssh` would match nothing). Falls back to the text without trailing slashes.
+pub fn resolved_home(raw: &str) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    match Path::new(raw).canonicalize() {
+        Ok(real) => real.to_string_lossy().into_owned(),
+        Err(_) => match raw.trim_end_matches('/') {
+            "" => "/".to_owned(),
+            trimmed => trimmed.to_owned(),
+        },
+    }
+}
+
+fn process_home() -> String {
+    resolved_home(&harness_security::env::var_home_text().unwrap_or_default())
+}
+
+/// A command's own temporary folder (`TMPDIR`), the one temporary place whose Unix sockets it may reach: a test that
+/// binds a socket in `std::env::temp_dir()` still works, while tmux's and the IDEs' sockets in the shared folders stay
+/// shut. Created `0700` under `/private/tmp` (short: socket paths are capped at 104 bytes) and removed when dropped.
+pub struct PrivateTmp(PathBuf);
+
+impl PrivateTmp {
+    /// `None` when no folder could be made; the command then runs with the inherited `TMPDIR` and no temp sockets.
+    pub fn new() -> Option<Self> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        for _ in 0..4 {
+            let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+            let dir = PathBuf::from(format!("/private/tmp/cordata-{}-{n}-{nanos:x}", std::process::id()));
+            // `create` (not `create_all`) fails on anything already there, a planted symlink included.
+            if std::fs::DirBuilder::new().mode(0o700).create(&dir).is_ok() {
+                return Some(Self(dir));
+            }
+        }
+        None
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// The profile line that lets the command reach sockets in this folder; appended last, so it wins.
+    pub fn socket_rule(&self) -> String {
+        socket_dir_rule(&self.0)
+    }
+}
+
+impl Drop for PrivateTmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A connect allowance for Unix sockets under `dir` (a command's or a run's private temporary folder).
+pub fn socket_dir_rule(dir: &Path) -> String {
+    format!("(allow network-outbound (remote unix-socket (subpath {})))", quote(&real(dir)))
+}
+
 /// A project hook's shell, confined like `run_command`: offline, writing only the project and temp folders, with the
 /// scrubbed environment. `None` when the sandbox cannot be applied here (the caller then refuses to run it).
 pub fn hook_command(cmd: &str, project: &Path) -> Option<std::process::Command> {
     if !available() {
         return None;
     }
-    let home = harness_security::env::var_home_text().unwrap_or_default();
+    let home = process_home();
     let confinement = Confinement { project, network: false, writable: &[] };
     let mut command = std::process::Command::new(SANDBOX_EXEC);
     command.args(["-p", &process_profile(&home, &confinement), "/bin/sh", "-c", cmd]).env_clear().envs(scrubbed_env());
@@ -208,24 +329,29 @@ pub async fn run(cmd: &str, confinement: &Confinement<'_>, timeout: Duration) ->
     }
 }
 
-fn build_command(argv: &[String], cwd: &Path, env: &BTreeMap<String, String>, confinement: &Confinement<'_>) -> Result<Command, SandboxError> {
+fn build_command(argv: &[String], cwd: &Path, env: &BTreeMap<String, String>, confinement: &Confinement<'_>) -> Result<(Command, Option<PrivateTmp>), SandboxError> {
     if !available() {
         return Err(SandboxError::Unavailable(UNAVAILABLE.into()));
     }
-    let home = harness_security::env::var_home_text().unwrap_or_default();
+    let home = process_home();
+    let tmp = PrivateTmp::new();
+    let mut profile = process_profile(&home, confinement);
+    if let Some(tmp) = &tmp {
+        profile.push_str(&tmp.socket_rule());
+        profile.push('\n');
+    }
     let mut command = Command::new(SANDBOX_EXEC);
+    command.arg("-p").arg(profile).args(argv).env_clear().envs(scrubbed_env());
+    if let Some(tmp) = &tmp {
+        command.env("TMPDIR", tmp.path());
+    }
     command
-        .arg("-p")
-        .arg(process_profile(&home, confinement))
-        .args(argv)
-        .env_clear()
-        .envs(scrubbed_env())
         .envs(env)
         .current_dir(cwd)
         // Its own process group, so what the child started in the background dies with it.
         .process_group(0)
         .kill_on_drop(true);
-    Ok(command)
+    Ok((command, tmp))
 }
 
 /// Runs `argv` confined: its own process group, the scrubbed environment, output capped per stream. The one place a
@@ -237,7 +363,8 @@ pub(crate) async fn exec(
     confinement: &Confinement<'_>,
     timeout: Duration,
 ) -> Result<Exit, SandboxError> {
-    let mut command = build_command(argv, cwd, env, confinement)?;
+    // `_tmp` lives until the output is read; dropping it removes the command's temporary folder.
+    let (mut command, _tmp) = build_command(argv, cwd, env, confinement)?;
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -276,7 +403,7 @@ pub(crate) async fn spawn_stdio(
     env: &BTreeMap<String, String>,
     confinement: &Confinement<'_>,
 ) -> Result<ConfinedChild, SandboxError> {
-    let mut command = build_command(argv, cwd, env, confinement)?;
+    let (mut command, tmp) = build_command(argv, cwd, env, confinement)?;
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -296,12 +423,14 @@ pub(crate) async fn spawn_stdio(
         .into_owned_fd()
         .map_err(|e| SandboxError::Spawn(format!("stdout fd: {e}")))?;
     let pid = child.id();
-    Ok(ConfinedChild { stdin, stdout, process: Box::new(SeatbeltHandle { child: Some(child), pid }) })
+    Ok(ConfinedChild { stdin, stdout, process: Box::new(SeatbeltHandle { child: Some(child), pid, _tmp: tmp }) })
 }
 
 struct SeatbeltHandle {
     child: Option<tokio::process::Child>,
     pid: Option<u32>,
+    /// The server's temporary folder, removed with the handle.
+    _tmp: Option<PrivateTmp>,
 }
 
 impl Drop for SeatbeltHandle {
@@ -457,6 +586,41 @@ mod tests {
         assert!(!project.path().join(".git/hooks/pre-commit").exists());
         let commit = "echo a > a.txt && git add a.txt && git -c user.name=t -c user.email=t@t commit -qm a && git log --oneline";
         assert!(run(commit, &c, Duration::from_secs(10)).await.unwrap().contains(" a"));
+        // H6: git cannot be pointed at a config and hooks elsewhere.
+        for redirect in ["echo /private/tmp/x > .git/commondir", "mv .git .git-away", "mkdir sub && echo 'gitdir: /private/tmp/x' > sub/.git", "mkdir -p .git/worktrees/w && echo x > .git/worktrees/w/gitdir"] {
+            assert!(run(redirect, &c, Duration::from_secs(10)).await.is_err(), "{redirect}");
+        }
+        assert!(project.path().join(".git/HEAD").exists() && !project.path().join(".git/commondir").exists());
+    }
+
+    #[test]
+    fn the_keychain_is_shut_offline_and_the_home_is_resolved() {
+        // H3: offline, `security find-generic-password -w` cannot reach the Keychain's server.
+        let offline_profile = profile("/Users/x", &offline(Path::new("/p")));
+        assert!(offline_profile.contains(KEYCHAIN_DENY));
+        assert!(!profile("/Users/x", &Confinement { project: Path::new("/p"), network: true, writable: &[] }).contains(KEYCHAIN_DENY));
+        // M8: a trailing slash or a symlinked home would make every home denial match nothing.
+        assert_eq!(resolved_home("/nonexistent/home/x/"), "/nonexistent/home/x");
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        assert_eq!(resolved_home(&format!("{}/", link.display())), real(dir.path()));
+        assert_eq!(resolved_home(""), "");
+    }
+
+    #[tokio::test]
+    async fn offline_commands_cannot_reach_the_keychain() {
+        if !available() || !Path::new("/usr/bin/security").exists() {
+            return;
+        }
+        // Listing the keychain search list reads nothing secret, and needs the Keychain's server like any read does:
+        // unconfined it works, confined offline it cannot even start.
+        let probe = "/usr/bin/security list-keychains >/dev/null 2>&1";
+        if !std::process::Command::new("/bin/sh").args(["-c", probe]).status().is_ok_and(|s| s.success()) {
+            return; // no Keychain here (a CI box): nothing to compare with
+        }
+        let tmp = std::env::temp_dir();
+        assert!(run(probe, &offline(&tmp), Duration::from_secs(20)).await.is_err(), "the Keychain answered from inside the sandbox");
     }
 
     #[tokio::test]
@@ -479,6 +643,17 @@ mod tests {
         assert!(run(&reach(Path::new(MDNS_SOCKET)), &c, Duration::from_secs(10)).await.is_err(), "address lookup blocked offline");
         assert!(run(&reach(&away), &c, Duration::from_secs(10)).await.is_err(), "a daemon's socket elsewhere, offline");
         assert!(run(&reach(&away), &online, Duration::from_secs(10)).await.is_err(), "…and online");
+        // H1: a daemon in the shared temporary folders (tmux's default server lives in /private/tmp) is shut too…
+        let daemon = tempfile::Builder::new().prefix("cdt").tempdir_in("/private/tmp").unwrap();
+        let tmux = daemon.path().join("s");
+        servers[1].kill().unwrap();
+        servers[1] = listen(tmux.clone());
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(run(&reach(&tmux), &c, Duration::from_secs(10)).await.is_err(), "a socket in /private/tmp, offline");
+        assert!(run(&reach(&tmux), &online, Duration::from_secs(10)).await.is_err(), "…and online");
+        // …while a test's own server in the command's private TMPDIR is reachable.
+        let own = "/usr/bin/nc -lU \"$TMPDIR/own\" >/dev/null & sleep 0.4; echo hi | /usr/bin/nc -U -w1 \"$TMPDIR/own\"; s=$?; kill %1; exit $s";
+        assert!(run(own, &c, Duration::from_secs(10)).await.is_ok(), "a socket in the command's own TMPDIR");
         for server in &mut servers {
             let _ = server.kill();
         }

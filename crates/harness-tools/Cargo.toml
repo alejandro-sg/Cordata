@@ -16,6 +16,7 @@ harness-sandbox = { path = "../harness-sandbox" }
 harness-security = { path = "../harness-security" }
 futures.workspace = true
 ignore.workspace = true
+libc.workspace = true
 regex.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

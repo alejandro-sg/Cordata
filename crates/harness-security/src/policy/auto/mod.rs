@@ -10,7 +10,9 @@
 //!   the project, carries no secret and reaches no raw-IP or local host;
 //! - anything else, and anything it cannot parse, asks with a reason for the card.
 //!
-//! It never calls a model and never touches the disk, so a decision is instant and the tests are hermetic.
+//! It never calls a model, so a decision is instant and the tests are hermetic. The only disk access is resolving the
+//! symlinks of a path an edit or a fetch's output names (`policy::relative`), so a link cannot carry an edit out of
+//! the project.
 
 use std::net::Ipv4Addr;
 use std::path::Path;
@@ -355,7 +357,7 @@ fn judge_command(args: &Value, cwd: &Path, policy: &Policy) -> Judgement {
 // ── Parsing ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Tok {
+pub(crate) enum Tok {
     Word(String),
     /// An unquoted operator run: `|`, `&&`, `;`, `>`, `>>`, `2>` is `Word("2")` then `Op(">")`, …
     Op(String),
@@ -365,7 +367,7 @@ enum Tok {
 /// double quotes that escapes something (`$`, `` ` ``, `"`, `\`, newline) are refused: the judge does not guess how
 /// the shell would read them. Inside double quotes any other backslash is literal in sh and bash (`grep "a\|b"`), so
 /// it is kept as a plain character.
-fn tokenize(cmd: &str) -> Result<Vec<Tok>, &'static str> {
+pub(crate) fn tokenize(cmd: &str) -> Result<Vec<Tok>, &'static str> {
     let mut out = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
@@ -450,7 +452,7 @@ fn destructive(cmd: &str, tokens: &[Tok]) -> Option<String> {
 /// Words that wrap a command without changing what it runs, as `policy`'s splitter drops them.
 const WRAPPERS: [&str; 16] = ["then", "do", "else", "elif", "if", "while", "until", "!", "time", "exec", "command", "builtin", "env", "nohup", "sudo", "xargs"];
 
-fn strip_wrappers(mut words: Vec<String>) -> Vec<String> {
+pub(crate) fn strip_wrappers(mut words: Vec<String>) -> Vec<String> {
     while let Some(first) = words.first() {
         let assignment = first.split_once('=').is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
         if WRAPPERS.contains(&first.as_str()) || assignment || (first.starts_with('-') && words.len() > 1) {

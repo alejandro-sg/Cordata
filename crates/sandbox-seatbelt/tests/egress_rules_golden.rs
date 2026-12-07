@@ -19,6 +19,14 @@ fn golden(name: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(name)).unwrap()
 }
 
+/// `UPDATE_GOLDEN=1` re-records.
+fn check(name: &str, text: &str) {
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(name), text).unwrap();
+    }
+    assert_eq!(text, golden(name), "{name}");
+}
+
 /// The offline profile without its open loopback: what every egress profile starts with.
 fn offline_shut() -> String {
     let offline = chat::profile(HOME, &chat::Confinement { project: Path::new(PROJECT), network: false, writable: &[] });
@@ -29,9 +37,9 @@ fn offline_shut() -> String {
 #[test]
 fn compiled_rules_keep_their_bytes() {
     let tcp = EgressRules::load(&RULES, ProxyEndpoint::Tcp(3128)).unwrap();
-    assert_eq!(egress_profile(HOME, Path::new(PROJECT), &[], &tcp), golden("egress-tcp.sb"));
+    check("egress-tcp.sb", &egress_profile(HOME, Path::new(PROJECT), &[], &tcp));
     let unix = EgressRules::load(&RULES, ProxyEndpoint::Unix(PathBuf::from(GOLDEN_SOCKET))).unwrap();
-    assert_eq!(egress_profile(HOME, Path::new(PROJECT), &[], &unix), golden("egress-unix.sb"));
+    check("egress-unix.sb", &egress_profile(HOME, Path::new(PROJECT), &[], &unix));
 }
 
 #[test]

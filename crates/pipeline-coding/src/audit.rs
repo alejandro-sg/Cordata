@@ -281,21 +281,49 @@ impl AuditReport {
 /// The environment allowlist a confined command inherits (same as the sandboxes').
 const ENV_ALLOW: [&str; 13] = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "LANG", "TZ", "LC_ALL", "LC_CTYPE", "COLORTERM", "NO_COLOR"];
 
-/// Where a criterion command runs: no network but localhost, no writes in the project but tool caches.
+/// Where a criterion command runs: no network but localhost, no writes in the project but tool caches, and outside it
+/// only the temporary folders and package caches (`sandbox_seatbelt::worker::tool_writes`). Unix sockets only in the
+/// project (and the command's private `TMPDIR`, added by [`run_command`]): a daemon's socket elsewhere (Docker, tmux,
+/// ssh-agent, Cordata.app's control socket) would run what a build script asks outside the sandbox. No Keychain.
 pub fn audit_profile(root: &str, home: &str) -> String {
     let real = std::fs::canonicalize(root).map_or_else(|_| root.to_owned(), |p| p.to_string_lossy().into_owned());
     let caches = CACHE_DIRS.iter().map(|c| scope::ere(c)).collect::<Vec<_>>().join("|");
     let base = sandbox_seatbelt::worker::base_profile(home);
-    let rules = [
+    let mut rules = vec![
         "(deny network-outbound)".to_owned(),
-        r#"(allow network-outbound (remote ip "localhost:*") (remote unix-socket))"#.to_owned(),
+        r#"(allow network-outbound (remote ip "localhost:*"))"#.to_owned(),
+        "(deny network-outbound (remote unix-socket))".to_owned(),
+        format!("(allow network-outbound (remote unix-socket (subpath {})))", sandbox_seatbelt::chat::quote(&real)),
+        sandbox_seatbelt::chat::KEYCHAIN_DENY.to_owned(),
+    ];
+    rules.extend(sandbox_seatbelt::worker::tool_writes(home));
+    rules.extend([
         format!("(deny file-write* (subpath \"{real}\"))"),
         format!("(allow file-write* (regex #\"^{}/(.*/)?({caches})(/|$)\"))", scope::ere(&real)),
         // Cargo makes a missing `target` as a temporary sibling (`target` and six random characters) and renames it (spelled out: Seatbelt's regex has no `{6}`),
         // so a fresh checkout's first build needs that one name too; without it the build check is turned off.
         format!("(allow file-write* (regex #\"^{}/target[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9](/|$)\"))", scope::ere(&real)),
-    ];
+    ]);
     base[..2].iter().chain(rules.iter()).chain(base[2..].iter()).cloned().collect::<Vec<_>>().join("\n") + "\n"
+}
+
+/// Bytes of a criterion's output kept per stream: the last ones, where a test runner prints its summary. The rest is
+/// read and dropped, so a command that prints without end fills no memory before its timeout (M5).
+const KEEP_OUTPUT: usize = 64 * 1024;
+
+async fn read_tail(mut pipe: impl tokio::io::AsyncRead + Unpin) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut buf = [0u8; 8192];
+    while let Ok(n @ 1..) = pipe.read(&mut buf).await {
+        kept.extend_from_slice(&buf[..n]);
+        if kept.len() > 2 * KEEP_OUTPUT {
+            kept.drain(..kept.len() - KEEP_OUTPUT);
+        }
+    }
+    if kept.len() > KEEP_OUTPUT {
+        kept.drain(..kept.len() - KEEP_OUTPUT);
+    }
+    kept
 }
 
 fn py_g(x: f64) -> String {
@@ -370,8 +398,19 @@ pub async fn run_command(root: &str, command: &str, guard: &dyn CommandGuard, ti
     if !env.iter().any(|(k, _)| k == "PATH") {
         env.push(("PATH".into(), "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin".into()));
     }
+    // A private TMPDIR, the one temporary folder whose sockets the command reaches (a test's own server); removed when
+    // `_tmp` drops at the end of this call.
+    let home = sandbox_seatbelt::chat::resolved_home(&home);
+    let mut profile = audit_profile(root, &home);
+    let _tmp = sandbox_seatbelt::chat::PrivateTmp::new();
+    if let Some(tmp) = &_tmp {
+        profile.push_str(&tmp.socket_rule());
+        profile.push('\n');
+        env.retain(|(k, _)| k != "TMPDIR");
+        env.push(("TMPDIR".into(), tmp.path().display().to_string()));
+    }
     let mut cmd = Command::new("/usr/bin/sandbox-exec");
-    cmd.args(["-p", &audit_profile(root, &home), "/bin/sh", "-c", command])
+    cmd.args(["-p", &profile, "/bin/sh", "-c", command])
         .env_clear()
         .envs(env)
         .current_dir(root)
@@ -382,10 +421,9 @@ pub async fn run_command(root: &str, command: &str, guard: &dyn CommandGuard, ti
         .kill_on_drop(true);
     let Ok(mut child) = cmd.spawn() else { return (false, "no result".into()) };
     let pid = child.id();
-    let (mut out, mut err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
+    let (out, err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
     let collect = async {
-        let (mut a, mut b) = (Vec::new(), Vec::new());
-        let _ = tokio::join!(out.read_to_end(&mut a), err.read_to_end(&mut b));
+        let (a, b) = tokio::join!(read_tail(out), read_tail(err));
         let status = child.wait().await;
         (a, b, status)
     };
@@ -953,9 +991,67 @@ mod tests {
         let lines: Vec<&str> = p.lines().collect();
         assert_eq!(&lines[..2], ["(version 1)", "(allow default)"]);
         assert_eq!(lines[2], "(deny network-outbound)");
-        assert!(lines[5].contains("__pycache__|") && lines[5].contains("node_modules/\\.cache"), "{}", lines[5]);
+        let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("no line with {needle}: {p}"));
+        let project = at("(deny file-write* (subpath \"/nonexistent/root\"))");
+        assert!(lines[project + 1].contains("__pycache__|") && lines[project + 1].contains("node_modules/\\.cache"), "{}", lines[project + 1]);
+        assert!(lines[project + 2].contains("/target[A-Za-z0-9][A-Za-z0-9]"), "{}", lines[project + 2]);
         assert!(p.contains(".aws"));
-        assert!(lines[6].contains("/target[A-Za-z0-9][A-Za-z0-9]"), "{}", lines[6]);
+        // H2: every write outside the project refused but the temporary folders and caches, before the project rules.
+        assert!(at("(deny file-write*)") < at("(subpath \"/private/tmp\")") && at("(subpath \"/private/tmp\")") < project);
+        // …and no socket but the project's: the old rule allowed every Unix socket (Docker, tmux, ssh-agent).
+        assert!(at("(deny network-outbound (remote unix-socket))") < at("(allow network-outbound (remote unix-socket (subpath"));
+        assert!(!lines.iter().any(|l| l.starts_with("(allow") && l.ends_with("(remote unix-socket))")), "{p}");
+        assert!(p.contains("(allow network-outbound (remote unix-socket (subpath \"/nonexistent/root\")))"));
+        assert!(p.contains(sandbox_seatbelt::chat::KEYCHAIN_DENY));
+    }
+
+    /// H2 under real Seatbelt: a criterion (or a `build.rs` the build check compiles) reaches no daemon's socket in
+    /// the temporary folders and writes nothing outside the project but temp and caches; its own TMPDIR works.
+    #[tokio::test]
+    async fn a_criterion_reaches_no_daemon_and_writes_nothing_outside() {
+        if !sandbox_seatbelt::chat::available() || !Path::new("/usr/bin/nc").exists() {
+            return eprintln!("skipped: no sandbox-exec or nc here");
+        }
+        let home = harness_security::env::var_home_text().unwrap();
+        let environ: HashMap<String, String> = [("HOME".to_owned(), home.clone()), ("PATH".to_owned(), "/usr/bin:/bin".to_owned())].into();
+        let project = tempfile::Builder::new().prefix("cap").tempdir_in("/private/tmp").unwrap();
+        let daemon = tempfile::Builder::new().prefix("cad").tempdir_in("/private/tmp").unwrap();
+        let socket = daemon.path().join("s");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let outside = tempfile::Builder::new().prefix(".cordata-audit").tempdir_in(&home).unwrap();
+        let planted = outside.path().join("planted");
+        let root = project.path().to_str().unwrap();
+        let run = |cmd: String| {
+            let environ = environ.clone();
+            async move { run_command(root, &cmd, &Trusted, 10.0, 0, &environ).await }
+        };
+        let (reached, detail) = run(format!("echo hi | /usr/bin/nc -U -w1 '{}'", socket.display())).await;
+        assert!(!reached, "a daemon's socket in /private/tmp: {detail}");
+        let (wrote, detail) = run(format!("echo x > '{}'", planted.display())).await;
+        assert!(!wrote && !planted.exists(), "a write in the home folder: {detail}");
+        let own = "/usr/bin/nc -lU \"$TMPDIR/own\" >/dev/null & sleep 0.4; echo hi | /usr/bin/nc -U -w1 \"$TMPDIR/own\"; s=$?; kill %1; exit $s";
+        let (ok, detail) = run(own.to_owned()).await;
+        assert!(ok, "the command's own TMPDIR socket: {detail}");
+        // The orchestrator's build check still compiles a fresh checkout under the tighter profile.
+        let Some(path) = std::env::var_os("PATH").filter(|_| std::process::Command::new("cargo").arg("--version").output().is_ok()) else { return };
+        std::fs::create_dir_all(project.path().join("src")).unwrap();
+        std::fs::write(project.path().join("Cargo.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        std::fs::write(project.path().join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+        // A checkout has its lockfile; the project stays read-only to the check.
+        assert!(std::process::Command::new("cargo").args(["generate-lockfile", "--offline", "-q"]).current_dir(project.path()).status().unwrap().success());
+        let environ: HashMap<String, String> = [("HOME".to_owned(), home), ("PATH".to_owned(), path.to_string_lossy().into_owned())].into();
+        let failed = build_check(root, "cargo check --offline --quiet", 120.0, &environ).await;
+        assert_eq!(failed, None, "the build check failed under the audit profile");
+    }
+
+    /// M5: output past the kept tail is read and dropped, and the tail is what stays.
+    #[tokio::test]
+    async fn endless_output_keeps_only_its_tail() {
+        let mut body = vec![b'y'; 8 * KEEP_OUTPUT];
+        body.extend_from_slice(b"END");
+        let kept = read_tail(&body[..]).await;
+        assert_eq!(kept.len(), KEEP_OUTPUT);
+        assert!(kept.ends_with(b"yEND"));
     }
 }
 
