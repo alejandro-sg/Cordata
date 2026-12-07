@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::handoff::{self, Build, HandoffPacket};
 use crate::observer::{ObserveEvent, Observer};
 use crate::plan::Step;
-use crate::quota::{Allowance, EnvelopeState, Headroom};
+use crate::quota::{Allowance, EnvelopeState, Headroom, bounded_envelope, is_subscription};
 use crate::roster::Runnable;
 use crate::scope;
 use crate::types::Role;
@@ -24,7 +24,14 @@ use super::{Parked, RouteCandidate, RouteQuery, StepCtx, StepExecutor, diff_path
 impl<'a> StepExecutor<'a> {
     pub(crate) fn envelope(&self) -> EnvelopeState {
         let budget = self.plan.lock().unwrap().budget_envelope.clone();
-        self.quota.envelope(&self.run_id, budget.get("max_usd").and_then(Value::as_f64), budget.get("max_tokens").and_then(Value::as_i64))
+        let (usd, tokens) = (budget.get("max_usd").and_then(Value::as_f64), budget.get("max_tokens").and_then(Value::as_i64));
+        bounded_envelope(self.quota, &self.run_id, usd, tokens, self.cfg.max_usd_explicit)
+    }
+
+    /// Whether the run's dollars bound `candidate`: always for pay-as-you-go, for a subscription family only when the
+    /// person set `--max-usd` themselves.
+    fn usd_bounds(&self, candidate: &Runnable) -> bool {
+        self.cfg.max_usd_explicit || !is_subscription(&candidate.candidate.family)
     }
 
     fn record(&self, step_id: &str, candidate: &Runnable, result: &WorkerResult) {
@@ -83,6 +90,10 @@ impl<'a> StepExecutor<'a> {
         }
         if ctx.isolated {
             self.fresh_sandbox(&initial, ctx);
+        } else if initial.status == "running" && initial.checkpoint_hash.is_some() {
+            // The stored plan says this step was running when the run stopped (a crash, a kill): what it left
+            // half-done in the shared tree goes back to the step's own checkpoint before it runs again.
+            self.rollback(&initial, ctx.scoped);
         }
         let snap = self.checkpoints.take(&self.project, &self.run_id, &initial.step_id, &format!("step {}", index + 1));
         self.update_step(index, |s| {
@@ -92,6 +103,8 @@ impl<'a> StepExecutor<'a> {
             }
         });
         self.emit(harness_protocol::RunEventKind::StepStart, json!({"step_id": initial.step_id, "index": index, "checkpoint": self.step(index).checkpoint_hash}));
+        // Messages from the person that could not reach a running worker: they ride on the next attempt's task.
+        let mut queued: Vec<String> = Vec::new();
         let mut failures: Vec<String> = Vec::new();
         let mut excluded: HashSet<String> = HashSet::new();
         let mut failed: HashSet<String> = HashSet::new();
@@ -158,7 +171,21 @@ impl<'a> StepExecutor<'a> {
                     }
                 }
             }
-            let Some(candidate) = self.pick_fresh(&excluded, &failed, &step.complexity, &roomy) else {
+            // A pool already running all it may (`concurrency`) is passed over while another can take the step; when
+            // none can, the step waits for a slot instead of piling onto the full pool.
+            let (picked, wait) = {
+                let full = self.full_pools(&roomy);
+                let open: HashSet<String> = excluded.union(&full).cloned().collect();
+                let picked = self.pick_fresh(&open, &failed, &step.complexity, &roomy);
+                let wait = picked.is_none() && !full.is_empty() && self.pick_fresh(&excluded, &failed, &step.complexity, &roomy).is_some();
+                (picked, wait)
+            };
+            if wait {
+                // Back to the top: the person's pause or cancel is honoured while it waits (the route hook dedupes).
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                continue;
+            }
+            let Some(candidate) = picked else {
                 let usage_low = !short.is_empty() && self.pick_fresh(&excluded, &failed, &step.complexity, &ctx.candidates).is_some();
                 let reason = if usage_low { "usage_low".to_owned() } else { self.out(|o| o.handoffs.last().map_or("worker_unavailable".to_owned(), |h| h.reason.clone())) };
                 let packet = self.packet_for(index, &step, &reason, ctx.current.as_ref(), None, &failures, false, None);
@@ -199,8 +226,14 @@ impl<'a> StepExecutor<'a> {
                 return "deferred";
             }
             let (run_usd, run_tokens) = if ctx.wave > 1 { ctx.share } else { (envelope.remaining_usd, envelope.remaining_tokens) };
+            // A subscription's dollars are a list-price estimate: the run's budget does not cut it off (its pool does).
+            let usd_bounds = self.usd_bounds(&candidate);
+            let run_usd = run_usd.filter(|_| usd_bounds);
             let budget_usd = self.quota.hold_back(&self.run_id, min_opt(pool_usd, run_usd));
             let budget_tokens = min_opt(pool_tokens, run_tokens);
+            // Which line a budget stop would be: the pool's (its room is gone) or the run's (the step needs more).
+            let pool_line = |pool: Option<f64>, run: Option<f64>| pool.is_some_and(|p| run.is_none_or(|r| p <= r));
+            let (usd_is_pool, tokens_is_pool) = (pool_line(pool_usd, run_usd), pool_line(pool_tokens.map(|t| t as f64), run_tokens.map(|t| t as f64)));
             let attempt = self.update_step(index, |s| {
                 s.status = "running".into();
                 s.blocked_reason = None;
@@ -213,7 +246,10 @@ impl<'a> StepExecutor<'a> {
                 (Some(sb), true) => sb.root.to_string_lossy().into_owned(),
                 _ => self.project.to_string_lossy().into_owned(),
             };
-            let failure_note = if failures.is_empty() { String::new() } else { format!("\n\nEarlier attempts at this step failed:\n- {}", failures.join("\n- ")) };
+            let mut failure_note = if failures.is_empty() { String::new() } else { format!("\n\nEarlier attempts at this step failed:\n- {}", failures.join("\n- ")) };
+            if !queued.is_empty() {
+                failure_note.push_str(&format!("\n\n{}", queued.iter().map(|t| said_line(t)).collect::<Vec<_>>().join("\n")));
+            }
             let step_now = self.step(index);
             let mut task = TaskPacket::new(
                 &format!("{}:{}:{attempt}", self.run_id, step.step_id),
@@ -303,6 +339,8 @@ impl<'a> StepExecutor<'a> {
             });
             let task_id = task.task_id.clone();
             self.inflight.lock().unwrap().insert(task_id.clone(), candidate.worker.clone());
+            self.persist_step(index);
+            let load = LoadGuard::new(&self.pool_load, &pool_id);
 
             let worker_ref = candidate.worker.clone();
             let task_id_ref = task_id.clone();
@@ -315,6 +353,7 @@ impl<'a> StepExecutor<'a> {
             let mut poll_interval = tokio::time::interval(std::time::Duration::from_millis(200));
             let mut result;
             let mut asked: Option<String> = None;
+            let mut interrupted = false;
             // M8c: a durable sign of life at most once a minute while output flows, and the bus reported every 30 s.
             let (mut ticked, mut ticked_n, mut flushed) = (std::time::Instant::now(), 0u64, std::time::Instant::now());
             loop {
@@ -355,9 +394,16 @@ impl<'a> StepExecutor<'a> {
                                             event_type: "user_say",
                                             payload: &json!({"from": "person", "text": text}),
                                         });
-                                        let delivered = worker_ref.send_input(&task_id_ref, text);
-                                        if !delivered {
-                                            let _ = worker_ref.cancel(&task_id_ref).await;
+                                        // A worker that takes no input mid-run keeps running: the words wait for its next attempt.
+                                        if !worker_ref.send_input(&task_id_ref, text) {
+                                            queued.push(text.chars().filter(|c| !c.is_control() || *c == '\n').take(2000).collect());
+                                            self.notify(&ObserveEvent::WorkerEvent {
+                                                run_id: &self.run_id,
+                                                step_id: &step_id_ref,
+                                                attempt: attempt_num,
+                                                event_type: "user_say_queued",
+                                                payload: &json!({"delivered": false, "why": "this worker takes no input while it runs; the message goes with its next attempt"}),
+                                            });
                                         }
                                         ctrl.clear();
                                     }
@@ -369,6 +415,8 @@ impl<'a> StepExecutor<'a> {
                                         event_type: "user_interrupt",
                                         payload: &json!({"from": "person"}),
                                     });
+                                    // One failed attempt, never the end of the run.
+                                    interrupted = true;
                                     let _ = worker_ref.cancel(&task_id_ref).await;
                                     ctrl.clear();
                                 }
@@ -378,6 +426,11 @@ impl<'a> StepExecutor<'a> {
                 }
             }
             self.inflight.lock().unwrap().remove(&task_id);
+            drop(load);
+            if interrupted && result.status == "cancelled" {
+                result.status = "failed".into();
+                result.error_message = Some("interrupted by the person".into());
+            }
             {
                 let mut epochs = self.epochs.lock().unwrap();
                 let check = epochs.verify_dispatched_result(&step.step_id, dispatched_epoch, &result);
@@ -414,7 +467,7 @@ impl<'a> StepExecutor<'a> {
                 bus.post_system(&step.step_id, &candidate.key(), "run", "finding", summary);
             }
             self.record(&step.step_id, &candidate, &result);
-            ctx.share = (ctx.share.0.map(|u| u - result.cost_usd), ctx.share.1.map(|t| t - result.tokens_in - result.tokens_out));
+            ctx.share = (ctx.share.0.map(|u| if usd_bounds { u - result.cost_usd } else { u }), ctx.share.1.map(|t| t - result.tokens_in - result.tokens_out));
             let spent_in_unit = if matches!(allowance, Allowance::Usd(_)) { result.cost_usd } else { (result.tokens_in + result.tokens_out) as f64 };
             if let Some(left) = ctx.pool_share.get_mut(&pool) {
                 *left -= spent_in_unit;
@@ -427,7 +480,9 @@ impl<'a> StepExecutor<'a> {
                 o.results.entry(step.step_id.clone()).or_default().push(json!({
                     "worker": candidate.key(), "status": result.status, "error_message": result.error_message, "tokens_in": result.tokens_in,
                     "tokens_out": result.tokens_out, "cost_usd": result.cost_usd, "files_changed": result.files_changed,
-                    "out_of_scope": result.out_of_scope, "rate_limited": result.rate_limited,
+                    "out_of_scope": result.out_of_scope, "rate_limited": result.rate_limited, "budget_stop": result.budget_stop,
+                    // What the worker said it did, for the lead's hand-in (its account, not proof).
+                    "summary": harness_security::redact::scrub(&result.raw_output.chars().take(1500).collect::<String>()).0,
                 }));
             });
             self.emit(
@@ -451,6 +506,12 @@ impl<'a> StepExecutor<'a> {
             // M8c: what the step said before it stopped reaches the record now, not at the end of the wave.
             self.report_bus();
             let refused = result.status == "failed" && result.error_message.as_deref().is_some_and(|e| e.starts_with(GAVE_UP));
+            // A refusal is routine (agy cannot run commands): it parks for the person only when no other worker could
+            // take the step; otherwise the attempt fails and the next worker goes on at once.
+            let refused = refused && asked.is_none() && {
+                let benched = self.out(|o| o.benched.clone());
+                !ctx.candidates.iter().any(|c| c.key() != candidate.key() && !benched.contains(&c.key()) && matches!(self.level(c), "ok" | "soft"))
+            };
             if (asked.is_some() || refused) && self.cfg.blocked_wait_s <= 0.0 {
                 if let Some(q) = &asked {
                     result.status = "failed".into();
@@ -536,6 +597,7 @@ impl<'a> StepExecutor<'a> {
                     }
                 }
                 self.update_step(index, |s| s.status = "completed".into());
+                self.persist_step(index);
                 if let Some(route) = &self.cfg.route {
                     let _ = route(&RouteQuery {
                         step_id: self.step(index).step_id,
@@ -559,6 +621,27 @@ impl<'a> StepExecutor<'a> {
                 let why = if self.requested().as_deref() == Some("cancel") { "cancelled by the person" } else { "cancelled" };
                 self.fail_with(ctx, why);
                 return "cancelled";
+            }
+            let usd_crossed = budget_usd.is_some_and(|b| result.cost_usd >= b * 0.999);
+            if result.status == "quota_limit" && result.budget_stop && !result.rate_limited && !(if usd_crossed { usd_is_pool } else { tokens_is_pool }) {
+                // The step hit the run's budget, not its pool's line: the pool still has room and stays in play.
+                let step = self.step(index);
+                let keep = step.rollback_policy == "keep_partial" && !ctx.isolated;
+                if !keep {
+                    self.undo(&step, ctx);
+                }
+                self.update_step(index, |s| s.status = if keep { "partial" } else { "pending" }.into());
+                self.persist_step(index);
+                let envelope = self.envelope();
+                if ctx.wave > 1 && !envelope.exhausted {
+                    // Its share of a wave ran out: it runs again in a later wave, with what the siblings left.
+                    self.emit(harness_protocol::RunEventKind::ShareSpent, json!({"step_id": step.step_id, "budget_stop": true}));
+                    return "deferred";
+                }
+                let why = result.error_message.clone().unwrap_or_else(|| "it passed its budget".into());
+                self.fail_with(ctx, format!("step {} stopped at the run's budget ({why}); raise --max-usd (or the token budget) and resume the run", step.step_id));
+                self.emit(harness_protocol::RunEventKind::BudgetExhausted, json!({"step_id": step.step_id, "envelope": envelope, "budget_stop": true}));
+                return "budget_exhausted";
             }
             if result.status == "quota_limit" {
                 let reason = if result.rate_limited { "provider_rate_limit" } else { "quota_hard_limit_reached" };
@@ -597,6 +680,7 @@ impl<'a> StepExecutor<'a> {
             self.undo(&step, ctx);
             if failures.len() >= self.cfg.max_attempts {
                 self.update_step(index, |s| s.status = "failed".into());
+                self.persist_step(index);
                 self.fail_with(ctx, format!("step {} failed {} times: {}", step.step_id, failures.len(), failures.last().cloned().unwrap_or_default()));
                 return "failed";
             }
@@ -664,5 +748,33 @@ impl<'a> StepExecutor<'a> {
         .expect("executor only uses known handoff reasons");
         handoff::save(self.handoffs, self.events, &packet);
         packet
+    }
+}
+
+/// A message the person sent while an earlier attempt ran, as it rides on the next one.
+pub(crate) fn said_line(text: &str) -> String {
+    format!("A message from the person, sent while an earlier attempt at this step ran (follow it where it differs from the above): {text}")
+}
+
+/// Counts one task on a pool while it runs; dropped (the task ended, or the run was dropped mid-call), it is uncounted.
+struct LoadGuard<'m> {
+    load: &'m std::sync::Mutex<std::collections::HashMap<String, usize>>,
+    pool: String,
+}
+
+impl<'m> LoadGuard<'m> {
+    fn new(load: &'m std::sync::Mutex<std::collections::HashMap<String, usize>>, pool: &str) -> Self {
+        *load.lock().unwrap().entry(pool.to_owned()).or_insert(0) += 1;
+        Self { load, pool: pool.to_owned() }
+    }
+}
+
+impl Drop for LoadGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut load) = self.load.lock()
+            && let Some(n) = load.get_mut(&self.pool)
+        {
+            *n = n.saturating_sub(1);
+        }
     }
 }

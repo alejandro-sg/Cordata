@@ -22,7 +22,7 @@ use crate::executor::{self, Config as ExecConfig, ExecResult, StepExecutor};
 use crate::handoff::{self, HandoffPacket};
 use crate::observer::{FanoutObserver, ObserveEvent, Observer};
 use crate::plan::Plan;
-use crate::quota::{Allowance, QuotaLedger};
+use crate::quota::{Allowance, QuotaLedger, bounded_envelope, is_subscription};
 use crate::record::{ConfigDrift, HandoffStore, RunConfig, RunRecord, config_drift, load_run, recent_runs, save_run, short_id};
 use crate::roster::{Candidate, Outcome, Roster, Runnable};
 use crate::tape::TapeObserver;
@@ -197,10 +197,26 @@ impl<'a> Kernel<'a> {
         artifacts_dir(&self.home, &self.record.run_id)
     }
 
+    /// Saves the record. The kernel's record is the run's state: when a step saved itself since (the executor writes
+    /// its steps as they go), the newer version is read and the save retried, never silently dropped (audit R9).
     pub fn persist(&mut self) {
         self.record.updated = now();
-        if let Ok(v) = save_run(self.runs, &self.record, self.run_version) {
-            self.run_version = Some(v);
+        for _ in 0..3 {
+            match save_run(self.runs, &self.record, self.run_version) {
+                Ok(v) => {
+                    self.run_version = Some(v);
+                    return;
+                }
+                Err(harness_store::StoreError::Conflict(_)) => match self.runs.load_run(&self.record.run_id) {
+                    Ok(stored) => self.run_version = Some(stored.version),
+                    Err(_) => break,
+                },
+                Err(_) => break,
+            }
+        }
+        let note = "the run's record could not be saved; `cordata status` may show an older state".to_owned();
+        if !self.record.warnings.contains(&note) {
+            self.record.warnings.push(note);
         }
     }
 
@@ -259,7 +275,7 @@ impl<'a> Kernel<'a> {
         let rows = self.quota.run_usage(&self.record.run_id);
         let sum_i = |k: &str| rows.iter().map(|r| r.get(k).and_then(Value::as_i64).unwrap_or(0)).sum::<i64>();
         let cost: f64 = rows.iter().map(|r| r.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0)).sum::<f64>() + 0.0;
-        let envelope = self.quota.envelope(&self.record.run_id, Some(self.config.max_usd), self.config.max_tokens);
+        let envelope = bounded_envelope(self.quota, &self.record.run_id, Some(self.config.max_usd), self.config.max_tokens, self.config.max_usd_explicit);
         self.emit(
             RunEventKind::Usage,
             json!({
@@ -298,9 +314,38 @@ impl<'a> Kernel<'a> {
         self.roster.observe(role, &class, candidate, &outcome);
     }
 
+    /// What the run's budget has left. Without an explicit `--max-usd` its dollars count pay-as-you-go spend only.
     pub fn envelope_left(&self) -> (Option<f64>, Option<i64>, bool) {
-        let env = self.quota.envelope(&self.record.run_id, Some(self.config.max_usd), self.config.max_tokens);
+        let env = bounded_envelope(self.quota, &self.record.run_id, Some(self.config.max_usd), self.config.max_tokens, self.config.max_usd_explicit);
         (env.remaining_usd, env.remaining_tokens, env.exhausted)
+    }
+
+    /// Why nothing can run here, asked of every worker the roster ranks before the run spends anything (audit H11):
+    /// `Err` with each worker's reason when no worker of the plan or execute role can run at all.
+    pub fn preflight(&mut self) -> Result<(), String> {
+        let mut reasons: Vec<String> = Vec::new();
+        for role in ["plan", "execute"] {
+            let ranked = self.rank(role);
+            if ranked.is_empty() {
+                continue;
+            }
+            let mut ok = false;
+            for c in &ranked {
+                match c.worker.preflight() {
+                    None => ok = true,
+                    Some(why) => {
+                        let line = format!("{}: {why}", c.candidate.worker_id);
+                        if !reasons.contains(&line) {
+                            reasons.push(line);
+                        }
+                    }
+                }
+            }
+            if !ok {
+                return Err(format!("no worker can run the {role} role here: {}", reasons.join("; ")));
+            }
+        }
+        Ok(())
     }
 
     /// Rewards at the end of a run.
@@ -351,6 +396,8 @@ impl<'a> Kernel<'a> {
         let allowance = self.quota.step_allowance(&candidate.candidate.family, candidate.candidate.model.as_deref());
         let mut task = TaskPacket::new(&format!("{}:{label}:{}", self.record.run_id, self.record.history.len()), role, prompt, &self.project);
         task.file_scope = scope;
+        // A subscription's dollars are a list-price estimate: the run's budget bounds them only when set explicitly.
+        let usd = usd.filter(|_| self.config.max_usd_explicit || !is_subscription(&candidate.candidate.family));
         task.budget_usd = self.quota.hold_back(&self.record.run_id, json_min(usd, if let Allowance::Usd(v) = allowance { Some(v) } else { None }));
         task.budget_tokens = json_min(tokens, if let Allowance::Tokens(v) = allowance { Some(v) } else { None });
         task.timeout_s = timeout;
@@ -419,6 +466,7 @@ impl<'a> Kernel<'a> {
         if cfg.observers.is_empty() {
             cfg.observers = self.observers.clone();
         }
+        cfg.max_usd_explicit = self.config.max_usd_explicit;
         let ex = StepExecutor::new(
             &self.record.run_id,
             Path::new(&self.project),
@@ -438,6 +486,11 @@ impl<'a> Kernel<'a> {
         drop(ex);
         if let Ok(v) = self.runs.load_run(&self.record.run_id) {
             self.run_version = Some(v.version);
+        }
+        for note in &result.warnings {
+            if !self.record.warnings.contains(note) {
+                self.record.warnings.push(note.clone());
+            }
         }
         for key in &result.benched {
             if !self.benched.contains(key) {
@@ -590,6 +643,13 @@ impl<'a> Kernel<'a> {
             self.record.start_checkpoint = if snap.ok { snap.id.clone() } else { None };
             if !snap.ok {
                 self.record.warnings.push(format!("no plan-start checkpoint ({}); a failed run cannot be rolled back", snap.reason));
+            }
+            if let Err(why) = self.preflight() {
+                // Before any worker is paid: name what is missing instead of failing every call on its own.
+                self.record.reason = why.clone();
+                self.transition_with("failed", json!({"reason": why, "preflight": true}), &|r| pipeline.on_transition(r, &home));
+                pipeline.on_finish(self);
+                return &self.record;
             }
             let first = pipeline.initial_state(&self.record, &self.config);
             self.transition_with(&first, json!({}), &|r| pipeline.on_transition(r, &home));

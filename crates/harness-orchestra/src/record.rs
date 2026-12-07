@@ -77,6 +77,15 @@ pub struct RunConfig {
     /// shown as stalled (`Silent`) on the board. Tune it from the trial log, never inside a gate.
     #[serde(default = "d_quiet_after")]
     pub quiet_after_s: f64,
+    /// The person set `max_usd` themselves (`--max-usd`, `orchestrator.maxUsd`): it then bounds every dollar a run
+    /// reports, the subscription families' list-price estimates included. Otherwise it bounds pay-as-you-go spend only
+    /// ([`crate::quota::bounded_envelope`]).
+    #[serde(default)]
+    pub max_usd_explicit: bool,
+    /// The lead that reviews the combined work against the plan (`orchestrator.lead`): a candidate key or its prefix
+    /// (`claude_code:opus`, `claude_code`). `None`: the strongest usable candidate that can run commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
 }
 
 impl Default for RunConfig {
@@ -105,6 +114,8 @@ impl Default for RunConfig {
             review: false,
             blocked_wait_s: 600.0,
             quiet_after_s: 600.0,
+            max_usd_explicit: false,
+            lead: None,
         }
     }
 }

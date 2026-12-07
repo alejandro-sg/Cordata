@@ -171,6 +171,7 @@ pub struct TestPool {
     pub window_limit: Option<f64>,
     pub soft_threshold_pct: f64,
     pub hard_threshold_pct: f64,
+    pub concurrency: Option<u32>,
 }
 
 impl TestPool {
@@ -182,7 +183,13 @@ impl TestPool {
             window_limit: None,
             soft_threshold_pct: 0.80,
             hard_threshold_pct: 0.95,
+            concurrency: None,
         }
+    }
+
+    pub fn concurrency(mut self, n: u32) -> Self {
+        self.concurrency = Some(n);
+        self
     }
 
     pub fn unit(mut self, unit: Unit) -> Self {
@@ -426,6 +433,10 @@ impl QuotaLedger for PoolQuota {
             ts,
         });
         pool_id
+    }
+
+    fn concurrency(&self, family: &str, _model: Option<&str>) -> Option<u32> {
+        self.pool_for(family).concurrency
     }
 
     fn run_usage(&self, run_id: &str) -> Vec<serde_json::Value> {

@@ -51,7 +51,10 @@ pub use handoff::{Build as HandoffBuild, HandoffPacket, UnknownReason};
 pub use kernel::{EventListener, Kernel, KernelWorld, PhasePipeline, artifacts_dir, exec_controls, start, start_kernel};
 pub use observer::{FanoutObserver, NoopObserver, ObserveEvent, Observer};
 pub use plan::{Criterion, Options as PlanOptions, Plan, PlanError, Step};
-pub use quota::{Allowance, EnvelopeState, Headroom, NoopQuota, PoolState, QuotaLedger, Unit, UsageOutcome};
+pub use quota::{
+    Allowance, EnvelopeState, Headroom, NoopQuota, PoolState, QuotaLedger, SUBSCRIPTION_FAMILIES, Unit, UsageOutcome, bounded_envelope,
+    is_subscription,
+};
 pub use record::{ConfigDrift, HandoffStore, RunConfig, RunRecord, config_drift, load_run, recent_runs, save_run, short_id};
 pub use recovery::{
     CONFIRMED_ESCALATION_STREAK, DEFAULT_BLOCKED_WAIT_S, DEFAULT_MAX_ATTEMPTS, DEFAULT_MAX_ESCALATIONS_PER_STEP,
