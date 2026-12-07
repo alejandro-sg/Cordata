@@ -437,7 +437,7 @@ impl<'a> StepExecutor<'a> {
                 epochs.retire(&step.step_id);
                 if let Err(err) = check {
                     result.status = "failed".into();
-                    result.error_message = Some(format!("stale worker epoch rejected (H-11): {err}"));
+                    result.error_message = Some(format!("the answer came from an earlier attempt of this step and was set aside: {err}"));
                 }
             }
             let res_json = serde_json::to_value(&result).unwrap_or(json!({}));

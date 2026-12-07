@@ -50,7 +50,7 @@ pub fn show_cmd(run_id: &str, as_json: bool, step: Option<&str>, attempt: Option
     }
     if let Some(audit) = &record.audit {
         let verdict = audit.get("verdict").and_then(Value::as_str).filter(|v| !v.is_empty()).map(|v| match v {
-            "accept(tier1)" => "accepted on the deterministic checks".to_owned(),
+            "accept (deterministic checks)" | "accept(tier1)" => "accepted on the deterministic checks".to_owned(),
             other => format!("verdict {other}"),
         });
         println!("\nAudit: {}{}", if audit.get("tier1_ok").and_then(Value::as_bool).unwrap_or(false) { "passed" } else { "failed" }, verdict.map_or(String::new(), |v| format!(", {v}")));

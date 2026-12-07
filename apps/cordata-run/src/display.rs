@@ -107,7 +107,7 @@ pub fn human_line(kind: &str, event: &Value) -> Option<String> {
             let mut detail: Vec<String> = Vec::new();
             match s("verdict").as_str() {
                 "" => {}
-                "accept(tier1)" => detail.push("accepted on the deterministic checks".into()),
+                "accept (deterministic checks)" | "accept(tier1)" => detail.push("accepted on the deterministic checks".into()),
                 v => detail.push(format!("verdict {v}")),
             }
             for (key, label) in [("round", "round"), ("recovery", "recovery"), ("drift_retry", "retry"), ("replan", "replan")] {

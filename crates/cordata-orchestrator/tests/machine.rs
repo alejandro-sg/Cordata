@@ -565,7 +565,7 @@ async fn an_unusable_conformance_answer_accepts_on_the_deterministic_checks() {
         m.record.clone()
     };
     assert_eq!(record.state, "done");
-    assert_eq!(record.history.last().unwrap()["verdict"], "accept(tier1)");
+    assert_eq!(record.history.last().unwrap()["verdict"], "accept (deterministic checks)");
     assert!(record.warnings.iter().any(|w| w.contains("conformance check by anth:sonnet unavailable (no usable verdict in the answer)")));
 }
 
