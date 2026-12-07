@@ -8,18 +8,20 @@
 //! and save a [`HandoffPacket`], resume the same step on the next pool; failed or out-of-scope → roll back, try another
 //! candidate, fail the phase after `max_attempts`.
 //!
-//! A plan runs in **waves** (strictly in plan order only with `max_parallel` 1 and no `depends_on` at all): pending
-//! steps whose dependencies are done, greedily taken in plan order while their scopes are pairwise disjoint and no
-//! earlier pending step's scope overlaps theirs (two steps that could collide keep their plan order). With an
-//! [`Isolation`] a step in a multi-step wave runs in a sandbox of its own; without one the wave shares the tree and a
-//! step rolls back only its own scope. A wave's steps are spread over the pools: each attempt takes the least busy pool
-//! among equally good candidates, and a pool with a known `concurrency` never runs more at once.
+//! A plan runs from a **ready queue** (`schedule.rs`; strictly in plan order only with `max_parallel` 1 and no
+//! `depends_on` at all): a step starts as soon as its dependencies are done and a slot is free, taken in plan order
+//! while scopes stay pairwise disjoint and no earlier open step's scope overlaps its own (two steps that could collide
+//! keep their plan order). With an [`Isolation`] a step that runs beside another runs in a sandbox of its own and its
+//! build check waits for one check of the merged tree; without one, steps that run together start together and share
+//! the tree, and a step rolls back only its own scope. Running steps are spread over the pools: each attempt takes the
+//! least busy pool among equally good candidates, and a pool with a known `concurrency` never runs more at once.
 //!
 //! A step that fails for good does not stop its siblings: the steps that do not depend on it go on, and the run ends
 //! `failed` with their work kept. Every step's state is saved to the run's record when it starts and when it ends
 //! ([`crate::ensure::ensure_sync`]), so a crash or a stop resumes past the finished steps.
 
 mod persist;
+mod schedule;
 mod step;
 
 use std::collections::{HashMap, HashSet};
@@ -241,6 +243,9 @@ pub(crate) struct StepCtx {
     pub(crate) wave: usize,
     pub(crate) share: (Option<f64>, Option<i64>),
     pub(crate) pool_share: HashMap<String, f64>,
+    /// Set when the step completed and its build check is left for the merged tree (`schedule`): its sandbox is kept
+    /// until then.
+    pub(crate) merged_check: bool,
 }
 
 impl StepCtx {
@@ -258,6 +263,7 @@ impl StepCtx {
             wave: 1,
             share: (None, None),
             pool_share: HashMap::new(),
+            merged_check: false,
         }
     }
 }
@@ -322,7 +328,15 @@ pub struct StepExecutor<'a> {
     pub epochs: Mutex<EpochFence>,
     /// pool id → tasks running on it now: what spreads a wave over the pools and holds a full one back.
     pub(crate) pool_load: Mutex<HashMap<String, usize>>,
+    /// Read while the project tree is checked or cloned, written by a harvest or an undo, so a check or a clone never
+    /// sees a tree that a sibling's harvest is half-way through.
+    pub(crate) tree_lock: tokio::sync::RwLock<()>,
+    /// step id → what a step carries into its next attempts: the merged-tree check sent it back.
+    pub(crate) carried: Mutex<HashMap<String, Carried>>,
 }
+
+/// Failures and the workers that made them.
+pub(crate) type Carried = (Vec<String>, Vec<String>);
 
 pub(crate) fn min_opt<T: PartialOrd + Copy>(a: Option<T>, b: Option<T>) -> Option<T> {
     match (a, b) {
@@ -371,6 +385,8 @@ impl<'a> StepExecutor<'a> {
             bus_reported: Mutex::new(0),
             epochs: Mutex::new(epochs),
             pool_load: Mutex::new(HashMap::new()),
+            tree_lock: tokio::sync::RwLock::new(()),
+            carried: Mutex::new(HashMap::new()),
         }
     }
 
@@ -588,7 +604,7 @@ impl<'a> StepExecutor<'a> {
         }
         let ordered = self.cfg.max_parallel <= 1 && self.plan.lock().unwrap().steps.iter().all(|s| s.depends_on.is_empty());
         if !ordered {
-            self.run_waves().await;
+            self.run_ready().await;
         } else {
             let mut ctx = StepCtx::new(self.candidates.lock().unwrap().clone(), self.current.lock().unwrap().clone(), self.packet.lock().unwrap().clone());
             let count = self.plan.lock().unwrap().steps.len();
@@ -607,114 +623,6 @@ impl<'a> StepExecutor<'a> {
             }
         }
         self.out(|o| o.clone())
-    }
-
-    async fn run_waves(&self) {
-        let mut start_packet = self.packet.lock().unwrap().clone();
-        // Steps that failed for good this pass, and why: what depends on them cannot run, the rest goes on.
-        let mut given_up: Vec<(String, String)> = Vec::new();
-        loop {
-            let (done, pending, stuck): (HashSet<String>, Vec<Step>, Vec<String>) = {
-                let plan = self.plan.lock().unwrap();
-                let done = plan.steps.iter().filter(|s| matches!(s.status.as_str(), "completed" | "skipped")).map(|s| s.step_id.clone()).collect();
-                let lost = downstream(&plan.steps, given_up.iter().map(|(id, _)| id.as_str()));
-                let open = plan.steps.iter().filter(|s| !matches!(s.status.as_str(), "completed" | "skipped"));
-                let (pending, stuck): (Vec<&Step>, Vec<&Step>) = open.partition(|s| !lost.contains(&s.step_id));
-                (done, pending.into_iter().cloned().collect(), stuck.into_iter().map(|s| s.step_id.clone()).collect())
-            };
-            if pending.is_empty() {
-                if let Some((id, why)) = given_up.first() {
-                    let blocked: Vec<String> = stuck.iter().filter(|s| !given_up.iter().any(|(g, _)| g == *s)).cloned().collect();
-                    self.out(|o| {
-                        o.status = "failed".into();
-                        o.reason = if blocked.is_empty() {
-                            why.clone()
-                        } else {
-                            format!("{why} (not run, they depend on step {id}: {}; every other step is done and kept)", blocked.join(", "))
-                        };
-                    });
-                }
-                return;
-            }
-            if let Some(asked) = self.requested() {
-                let (status, reason) = if asked == "pause" { ("paused", "paused by the person") } else { ("cancelled", "cancelled by the person") };
-                self.out(|o| (o.status, o.reason) = (status.into(), reason.into()));
-                return;
-            }
-            let mut wave = form_wave(&pending, &done, self.cfg.max_parallel);
-            let left = self.envelope();
-            if left.remaining_tokens.is_some_and(|t| t < wave.len() as i64) {
-                wave.truncate(1);
-            }
-            if wave.is_empty() {
-                let ids: Vec<&str> = pending.iter().map(|s| s.step_id.as_str()).collect();
-                self.out(|o| {
-                    o.status = "failed".into();
-                    o.reason = format!("dependency deadlock: no pending step has all of its depends_on completed ({})", ids.join(", "));
-                });
-                self.emit(harness_protocol::RunEventKind::Deadlock, json!({"pending": ids}));
-                return;
-            }
-            self.emit(harness_protocol::RunEventKind::WaveStart, json!({"steps": wave.iter().map(|s| s.step_id.clone()).collect::<Vec<_>>()}));
-            let index_of: HashMap<String, usize> = self.plan.lock().unwrap().steps.iter().enumerate().map(|(i, s)| (s.step_id.clone(), i)).collect();
-            let mut contexts: Vec<StepCtx> = Vec::new();
-            for step in &wave {
-                let siblings: Vec<String> = wave.iter().filter(|o| o.step_id != step.step_id).flat_map(|o| o.file_scope.clone()).collect();
-                let mut ctx = StepCtx::new(self.candidates.lock().unwrap().clone(), self.current.lock().unwrap().clone(), start_packet.take());
-                ctx.scoped = wave.len() > 1;
-                ctx.wave = wave.len();
-                if wave.len() > 1 {
-                    ctx.share = (left.remaining_usd.map(|r| r / wave.len() as f64), left.remaining_tokens.map(|r| r / wave.len() as i64));
-                }
-                ctx.sibling_scope = siblings;
-                ctx.isolated = self.cfg.isolate && wave.len() > 1 && self.cfg.isolation.is_some();
-                contexts.push(ctx);
-            }
-            let verdicts: Vec<&'static str> = {
-                let runs = wave.iter().zip(contexts.iter_mut()).map(|(s, c)| self.run_step(index_of[&s.step_id], c));
-                futures::future::join_all(runs).await
-            };
-            if wave.len() > 1
-                && verdicts.iter().all(|v| *v == "completed")
-                && !self.tree_broken.load(std::sync::atomic::Ordering::Relaxed)
-                && let Some(check) = &self.cfg.step_check
-                && let Some(problem) = check(self.project.clone()).await
-            {
-                self.tree_broken.store(true, std::sync::atomic::Ordering::Relaxed);
-                self.emit(
-                    harness_protocol::RunEventKind::WaveCheck,
-                    json!({"steps": wave.iter().map(|s| s.step_id.clone()).collect::<Vec<_>>(), "ok": false, "problem": problem.chars().take(600).collect::<String>()}),
-                );
-            }
-            self.report_bus();
-            if let Some(last) = contexts.iter().rev().find_map(|c| c.current.clone()) {
-                *self.current.lock().unwrap() = Some(last);
-            }
-            *self.packet.lock().unwrap() = None;
-            for ((ctx, verdict), step) in contexts.iter().zip(&verdicts).zip(&wave) {
-                if *verdict == "failed" {
-                    // The rest of the plan that does not need this step goes on; the run still ends failed.
-                    given_up.push((step.step_id.clone(), ctx.reason.clone()));
-                    if ctx.last_packet.is_some() {
-                        self.out(|o| o.last_packet = ctx.last_packet.clone());
-                    }
-                    continue;
-                }
-                if !matches!(*verdict, "completed" | "deferred") {
-                    self.out(|o| {
-                        o.status = (*verdict).into();
-                        if !ctx.reason.is_empty() {
-                            o.reason = ctx.reason.clone();
-                        }
-                        if ctx.last_packet.is_some() {
-                            o.last_packet = ctx.last_packet.clone();
-                        }
-                    });
-                    *self.packet.lock().unwrap() = ctx.packet.clone();
-                    return;
-                }
-            }
-        }
     }
 }
 
@@ -761,6 +669,8 @@ pub fn scopes_overlap(a: &[String], b: &[String]) -> bool {
     pa.iter().any(|x| pb.iter().any(|y| x == y || x.starts_with(&format!("{y}/")) || y.starts_with(&format!("{x}/"))))
 }
 
+/// The steps that could start together from nothing running (the ready queue's first pick, `schedule.rs`).
+///
 /// Pending steps whose dependencies are all done, taken in plan order while their scopes stay pairwise disjoint. A
 /// step never overtakes an earlier pending step whose scope overlaps its own (or is unknown): steps that could collide
 /// run in plan order, whatever `depends_on` says.

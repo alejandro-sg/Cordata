@@ -69,4 +69,9 @@ impl Checkpoints for GitCheckpoints {
     fn changes_since(&self, project: &Path, id: &str) -> Option<Vec<String>> {
         Some(self.store.changes_since(project, id, None)?.into_iter().map(|c| c.path).collect())
     }
+
+    /// The store is a path and a home: a copy is the same store, so its git work can run off the run's thread.
+    fn detached(&self) -> Option<std::sync::Arc<dyn Checkpoints>> {
+        Some(std::sync::Arc::new(Self { store: self.store.clone() }))
+    }
 }

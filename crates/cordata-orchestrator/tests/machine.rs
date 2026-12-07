@@ -741,3 +741,30 @@ async fn a_sound_change_that_fails_one_badly_written_check_is_kept_for_review_no
     assert_eq!(record.state, "failed");
     assert_ne!(a.as_deref(), Some("ok a"), "with the setting off the project is restored as before");
 }
+
+#[tokio::test]
+async fn research_tries_the_first_researcher_and_one_fallback_then_plans_without_a_brief() {
+    let mut r = rig(Script { drafts: [draft(&["a"])].into(), audits: [accept()].into(), ..Default::default() });
+    let failing = |id: &'static str| {
+        ScriptedWorker::new(id, move |_, _| {
+            let mut res = WorkerResult::new(id, "failed");
+            res.error_message = Some("no network".into());
+            res
+        })
+    };
+    let (x, y, z) = (failing("x"), failing("y"), failing("z"));
+    let planner = r.roster.roles["plan"][0].clone();
+    r.roster.roles.insert("plan".into(), vec![runnable(&x, "m", "fx", "vx"), runnable(&y, "m", "fy", "vy"), runnable(&z, "m", "fz", "vz"), planner]);
+    let project = r.project.to_string_lossy().into_owned();
+    let research = FakeResearch;
+    let record = {
+        let world = r.world(None, Some(&research), None);
+        let mut m = Machine::new("g", &project, RunConfig { research: true, ..config() }, world, Some("run-research-cap"), None, None);
+        m.run().await;
+        m.record.clone()
+    };
+    let research_calls = |w: &Arc<ScriptedWorker>| w.calls.lock().unwrap().iter().filter(|t| label_of(t) == "research").count();
+    assert_eq!((research_calls(&x), research_calls(&y), research_calls(&z)), (1, 1, 0), "two researchers at most, not every planner in turn");
+    assert_eq!(states(&record)[..2], ["research".to_owned(), "plan".to_owned()]);
+    assert!(record.warnings.iter().any(|w| w.starts_with("research skipped: no usable planner produced a brief")), "{:?}", record.warnings);
+}

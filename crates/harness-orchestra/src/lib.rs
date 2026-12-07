@@ -14,12 +14,16 @@
 //! * [`plan`]        Plan artifact, schema checks, DAG validation, and rendering.
 //! * [`handoff`]     Typed, secret-scrubbed step handoff packets.
 //! * [`checkpoints`] Checkpoint store trait seam (`Checkpoints`, `Snapshot`, `RestoreReport`).
+//! * [`digest`]      Content digest of a project tree (what lets a passed check be skipped).
+//! * [`blocking`]    Blocking work off the run's async thread.
 //! * [`roster`]      `Candidate`, `Runnable`, `Outcome`, `Roster`, `StaticRoster`.
 //! * [`executor`]    Generic DAG/wave `StepExecutor`, `Config`, `ExecResult`, `PeerBus`.
 //! * [`kernel`]      Generic durable `Kernel` state-machine runner and `PhasePipeline` trait.
 
+pub mod blocking;
 pub mod brief;
 pub mod checkpoints;
+pub mod digest;
 pub mod ensure;
 pub mod epoch;
 pub mod executor;
