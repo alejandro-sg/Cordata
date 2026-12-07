@@ -542,9 +542,34 @@ pub fn graduate(logs: &[Logged], specs: &[Spec], lam: f64) -> (Mode, String) {
     if good { (Mode::Live, format!("routing learned from {} outcomes and now decides ({summary})", logs.len())) } else { (Mode::Shadow, format!("routing has not yet beaten the default order ({summary}); it keeps learning")) }
 }
 
+/// The families a `--workers` list (or `orchestrator.workers`) names, each one of `known`; a name that is not one is
+/// an error naming every valid family, never silently dropped (audit H11: `--workers grok` ran nothing it said).
+pub fn check_families(raw: &str, known: &[&str]) -> Result<Vec<String>, String> {
+    let names: Vec<&str> = raw.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+    let unknown: Vec<&str> = names.iter().copied().filter(|n| !known.contains(n)).collect();
+    if !unknown.is_empty() {
+        return Err(format!("unknown worker famil{} {}: the valid ones are {}", if unknown.len() == 1 { "y" } else { "ies" }, unknown.join(", "), known.join(", ")));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for n in names {
+        if !out.iter().any(|o| o == n) {
+            out.push(n.to_owned());
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_worker_family_is_an_error_naming_the_valid_ones() {
+        let known = ["claude_code", "antigravity", "ollama"];
+        assert_eq!(check_families(" claude_code, ollama,claude_code", &known).unwrap(), ["claude_code", "ollama"]);
+        let err = check_families("claude_code,grok", &known).unwrap_err();
+        assert_eq!(err, "unknown worker family grok: the valid ones are claude_code, antigravity, ollama");
+    }
 
     #[test]
     fn auto_mode_goes_live_only_when_the_learned_policy_holds_up_on_replay() {

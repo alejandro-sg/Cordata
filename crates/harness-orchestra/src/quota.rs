@@ -115,6 +115,46 @@ pub trait QuotaLedger: Send + Sync {
         worker: Option<&str>,
     ) -> String;
     fn run_usage(&self, run_id: &str) -> Vec<Value>;
+    /// Simultaneous tasks the pool serving `family`/`model` allows (`orchestrator.pools[].concurrency`). `None`: the
+    /// ledger does not know, and the executor only spreads work, it does not hold any back.
+    fn concurrency(&self, _family: &str, _model: Option<&str>) -> Option<u32> {
+        None
+    }
+}
+
+/// Families reached through the person's own flat-rate login (Claude Code's `claude`, Antigravity's `agy`, Grok
+/// Build's `grok`). The dollars they report are a list-price estimate, not money spent: a run's `--max-usd` does not
+/// bound them unless the person set it explicitly ([`bounded_envelope`]). Their pools still bound them.
+pub const SUBSCRIPTION_FAMILIES: [&str; 3] = ["claude_code", "antigravity", "grok_build"];
+
+/// Whether `family` (or a pool id or worker key that starts with one, such as `antigravity_claude` or
+/// `claude_code:opus`) is billed by subscription, so its `cost_usd` is notional.
+pub fn is_subscription(family: &str) -> bool {
+    SUBSCRIPTION_FAMILIES.iter().any(|f| family == *f || family.strip_prefix(f).is_some_and(|rest| rest.starts_with([':', '_', '@'])))
+}
+
+/// The run's envelope as the orchestrator enforces it. With `count_all` (the person passed `--max-usd`), every
+/// dollar counts, list-price estimates included. Without it, `max_usd` bounds only pay-as-you-go spend: the
+/// subscription families' notional dollars are left out of `spent_usd`, so a default budget never cuts off work the
+/// person's plan already pays for. The token bound always counts everything.
+pub fn bounded_envelope(quota: &dyn QuotaLedger, session_id: &str, max_usd: Option<f64>, max_tokens: Option<i64>, count_all: bool) -> EnvelopeState {
+    if count_all || max_usd.is_none() {
+        return quota.envelope(session_id, max_usd, max_tokens);
+    }
+    let mut env = quota.envelope(session_id, None, max_tokens);
+    let paid: f64 = quota
+        .run_usage(session_id)
+        .iter()
+        .filter(|row| !row.get("worker").and_then(Value::as_str).is_some_and(is_subscription))
+        .map(|row| row.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0))
+        .sum::<f64>()
+        + 0.0;
+    let max = max_usd.unwrap_or(f64::INFINITY);
+    env.spent_usd = (paid * 1e6).round() / 1e6;
+    env.max_usd = max_usd;
+    env.remaining_usd = Some((((max - paid).max(0.0)) * 1e6).round() / 1e6);
+    env.exhausted = env.exhausted || paid >= max;
+    env
 }
 
 /// Unbounded no-op quota oracle for tests or embedded runs without quota pools.

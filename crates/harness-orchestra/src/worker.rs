@@ -86,6 +86,10 @@ pub struct WorkerResult {
     /// The stop was the provider's limit (a 429, "usage limit reached"), not the task's own budget.
     #[serde(default)]
     pub rate_limited: bool,
+    /// The stop was the task's own budget (`budget_usd` / `budget_tokens`), not the pool's or the provider's limit:
+    /// the step needs a bigger budget, the pool may still have room.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub budget_stop: bool,
     /// Files changed outside the task's writable scope. Must be empty; the audit fails the step otherwise.
     #[serde(default)]
     pub out_of_scope: Vec<String>,
@@ -127,6 +131,7 @@ impl WorkerResult {
             model: None,
             structured: None,
             rate_limited: false,
+            budget_stop: false,
             out_of_scope: Vec::new(),
             denied: Vec::new(),
             requests: 1,
@@ -174,5 +179,17 @@ pub trait Worker: Send + Sync {
     /// Sends mid-run input (steering, answers) into a running task's stdin if supported.
     fn send_input(&self, _task_id: &str, _text: &str) -> bool {
         false
+    }
+
+    /// False when the worker cannot run shell commands (agy headless): a lead or reviewer that must run the checks
+    /// prefers one that can.
+    fn can_run_commands(&self) -> bool {
+        true
+    }
+
+    /// Why this worker cannot run here at all (no CLI, no sandbox), checked once before a run spends anything.
+    /// `None`: nothing known to stop it.
+    fn preflight(&self) -> Option<String> {
+        None
     }
 }

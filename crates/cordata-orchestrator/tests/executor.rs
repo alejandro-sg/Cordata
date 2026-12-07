@@ -187,7 +187,7 @@ async fn the_soft_line_at_a_step_boundary_switches_pools_with_a_note() {
     let b = worker("b", 5, 0.0, |_, _| None);
     let cp = CopyCheckpoints::new(&e.store);
     let cands = vec![runnable(&a, "m", "claude_code", "anthropic"), runnable(&b, "m", "antigravity", "google")];
-    let ex = exec(&e, plan_of(2, "rollback_checkpoint", 2.0), cands, &cp, Config::default());
+    let ex = exec(&e, plan_of(2, "rollback_checkpoint", 2.0), cands, &cp, Config { max_parallel: 1, ..Default::default() });
     let out = ex.run().await;
     assert_eq!(out.status, "completed", "{}", out.reason);
     assert_eq!(out.workers_used, ["a:m", "b:m"]);
@@ -209,7 +209,7 @@ async fn the_hard_line_bounds_a_step_by_what_the_pool_has_left() {
         WorkerResult::new("a", "completed")
     });
     let cp = CopyCheckpoints::new(&e.store);
-    let ex = exec(&e, plan_of(1, "rollback_checkpoint", 2.0), vec![runnable(&a, "m", "claude_code", "anthropic")], &cp, Config::default());
+    let ex = exec(&e, plan_of(1, "rollback_checkpoint", 2.0), vec![runnable(&a, "m", "claude_code", "anthropic")], &cp, Config { max_usd_explicit: true, ..Default::default() });
     ex.run().await;
     assert_eq!(seen.lock().unwrap()[0], (Some(95), Some(1.8)), "95% of the pool's cap; the envelope's dollars less a tenth held back");
 }
@@ -221,7 +221,7 @@ async fn a_spent_envelope_stops_the_run_instead_of_spending_elsewhere() {
     let b = worker("b", 10, 1.0, |_, _| None);
     let cp = CopyCheckpoints::new(&e.store);
     let cands = vec![runnable(&a, "m", "claude_code", "anthropic"), runnable(&b, "m", "antigravity", "google")];
-    let ex = exec(&e, plan_of(3, "rollback_checkpoint", 0.5), cands, &cp, Config::default());
+    let ex = exec(&e, plan_of(3, "rollback_checkpoint", 0.5), cands, &cp, Config { max_parallel: 1, max_usd_explicit: true, ..Default::default() });
     let out = ex.run().await;
     assert_eq!(out.status, "budget_exhausted");
     assert!(out.reason.contains("budget envelope is spent"));
@@ -241,7 +241,7 @@ async fn a_failing_step_rotates_workers_then_fails_after_max_attempts() {
     let (a, b) = (fail("a"), fail("b"));
     let cp = CopyCheckpoints::new(&e.store);
     let cands = vec![runnable(&a, "m", "claude_code", "anthropic"), runnable(&b, "m", "antigravity", "google")];
-    let ex = exec(&e, plan_of(2, "rollback_checkpoint", 2.0), cands, &cp, Config::default());
+    let ex = exec(&e, plan_of(2, "rollback_checkpoint", 2.0), cands, &cp, Config { max_parallel: 1, ..Default::default() });
     let out = ex.run().await;
     assert_eq!(out.status, "failed");
     assert!(out.reason.starts_with("step s1 failed 3 times: "), "{}", out.reason);
@@ -416,7 +416,7 @@ async fn parallel_steps_split_the_run_budget_so_together_they_cannot_pass_it() {
     let mut d = draft(4, "rollback_checkpoint");
     d["steps"][3]["depends_on"] = json!(["s1", "s2", "s3"]);
     let plan = plan::from_draft(&d, "/x", Options { max_usd: 1.5, ..Default::default() }, None).unwrap();
-    let ex = exec(&e, plan, vec![runnable(&a, "m", "claude_code", "anthropic")], &cp, Config::default());
+    let ex = exec(&e, plan, vec![runnable(&a, "m", "claude_code", "anthropic")], &cp, Config { max_usd_explicit: true, ..Default::default() });
     let out = ex.run().await;
     assert_eq!(out.status, "completed", "{}", out.reason);
     let budgets: Vec<f64> = seen.lock().unwrap().iter().map(|b| b.unwrap()).collect();
@@ -447,7 +447,7 @@ async fn a_retry_in_a_wave_spends_its_own_share_not_a_siblings() {
     let mut d = draft(4, "rollback_checkpoint");
     d["steps"][3]["depends_on"] = json!(["s1", "s2", "s3"]);
     let plan = plan::from_draft(&d, "/x", Options { max_usd: 1.5, ..Default::default() }, None).unwrap();
-    let ex = exec(&e, plan, vec![runnable(&a, "m", "claude_code", "anthropic")], &cp, Config::default());
+    let ex = exec(&e, plan, vec![runnable(&a, "m", "claude_code", "anthropic")], &cp, Config { max_usd_explicit: true, ..Default::default() });
     ex.run().await;
     let seen = seen.lock().unwrap().clone();
     let retry = seen.iter().find(|(s, n, _)| s == "s1" && *n == 2).expect("s1 retried").2;
@@ -479,7 +479,7 @@ async fn wave_of_three(e: &Env, cost: f64, tokens: i64, max_usd: f64) -> (ExecRe
     let mut d = draft(4, "rollback_checkpoint");
     d["steps"][3]["depends_on"] = json!(["s1", "s2", "s3"]);
     let plan = plan::from_draft(&d, "/x", Options { max_usd, ..Default::default() }, None).unwrap();
-    let ex = exec(e, plan, vec![runnable(&a, "m", "claude_code", "anthropic")], &cp, Config::default());
+    let ex = exec(e, plan, vec![runnable(&a, "m", "claude_code", "anthropic")], &cp, Config { max_usd_explicit: true, ..Default::default() });
     let out = ex.run().await;
     let seen = seen.lock().unwrap().clone();
     (out, seen)
@@ -579,11 +579,14 @@ async fn an_unprotected_step_keeps_partial_work_rather_than_claiming_a_rollback(
 fn waves_take_disjoint_scopes_in_plan_order_up_to_the_limit() {
     let plan = plan_of(4, "rollback_checkpoint", 2.0);
     let mut steps = plan.steps.clone();
-    steps[1].file_scope = vec!["calc/".into()]; // overlaps s2's dir with s1's file
-    steps[0].file_scope = vec!["calc/s1.txt".into()];
+    steps[1].file_scope = vec!["calc/s1.txt".into(), "calc/extra.txt".into()]; // overlaps s1's file only
     let wave = form_wave(&steps, &HashSet::new(), 3);
     assert_eq!(wave.iter().map(|s| s.step_id.as_str()).collect::<Vec<_>>(), ["s1", "s3", "s4"], "s2 overlaps s1 and waits");
     assert_eq!(form_wave(&steps, &HashSet::new(), 1).len(), 1);
+    // A step never overtakes an earlier pending step it could collide with: calc/ covers s3's and s4's files.
+    steps[1].file_scope = vec!["calc/".into()];
+    let wave = form_wave(&steps, &HashSet::new(), 3);
+    assert_eq!(wave.iter().map(|s| s.step_id.as_str()).collect::<Vec<_>>(), ["s1"], "s3 and s4 keep their place after s2");
     let _ = UsageOutcome::default();
 }
 
@@ -610,7 +613,7 @@ async fn the_fault_injection_scenario_also_holds_on_the_real_shadow_git_store() 
     let git = GitCheckpoints::new(harness_checkpoints::Store::new(e.store.parent().unwrap().join("shadow-home")));
     let cands = vec![runnable(&a, "sonnet", "claude_code", "anthropic"), runnable(&b, "gemini", "antigravity", "google")];
     let events = e.events.clone();
-    let cfg = Config { on_event: Some(Arc::new(move |ev| events.lock().unwrap().push(ev))), ..Default::default() };
+    let cfg = Config { on_event: Some(Arc::new(move |ev| events.lock().unwrap().push(ev))), max_parallel: 1, ..Default::default() };
     let ex = StepExecutor::new("run-git", &e.project, plan_of(3, "rollback_checkpoint", 2.0), cands, &e.db, &e.db, &e.db, &e.quota, &git, cfg);
     let out = ex.run().await;
     assert_eq!(out.status, "completed", "{}", out.reason);

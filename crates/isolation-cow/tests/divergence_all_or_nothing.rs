@@ -104,3 +104,15 @@ fn cow_isolation_trait_enforces_all_or_nothing_on_divergence() {
     assert_eq!(read(&root, "src/shared.txt").as_deref(), Some("concurrent edit\n"));
     iso.discard(&handle);
 }
+
+#[test]
+fn a_dropped_isolation_leaves_no_sandbox_behind() {
+    let (dir, root) = project();
+    write(&root, "src/a.txt", "v0\n");
+    let iso = CowIsolation::default().parent(dir.path());
+    let handle = iso.create(&root, "dropped", &scope(&["src/"])).unwrap();
+    assert!(handle.root.exists());
+    drop(iso);
+    assert!(!handle.root.exists(), "the run was dropped mid-wave: its sandbox goes with it");
+    assert_eq!(read(&root, "src/a.txt").as_deref(), Some("v0\n"));
+}

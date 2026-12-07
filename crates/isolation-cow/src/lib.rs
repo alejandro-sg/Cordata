@@ -596,6 +596,16 @@ impl Isolation for CowIsolation {
     }
 }
 
+/// A run dropped mid-wave (Ctrl+C, SIGTERM) leaves no sandbox behind for the 24-hour sweep (R4).
+impl Drop for CowIsolation {
+    fn drop(&mut self) {
+        let boxes = std::mem::take(self.boxes.get_mut().unwrap_or_else(|e| e.into_inner()));
+        for sandbox in boxes.into_values() {
+            sandbox.discard();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

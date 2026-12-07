@@ -239,6 +239,7 @@ async fn going_over_the_task_budget_kills_the_run_and_reports_quota_limit() {
     assert_eq!(r.status, "quota_limit");
     assert_eq!(r.error_message.as_deref(), Some("used 1200 tokens, over the task budget of 1000"));
     assert!(!r.rate_limited, "the cut-off was ours, not the provider's");
+    assert!(r.budget_stop, "a budget stop, which is not the pool's limit");
     assert!(events.iter().any(|e| e.event_type == "quota" && e.payload["reason"] == "task_budget"));
 }
 
@@ -257,6 +258,7 @@ exit 1"##,
     let (r, events) = run(&w, f.task(Role::Execute, &["calc/a.txt"])).await;
     assert_eq!((r.status.as_str(), r.rate_limited), ("quota_limit", true));
     assert_eq!(r.error_message.as_deref(), Some("You have reached your usage limit"));
+    assert!(!r.budget_stop);
     assert_eq!(r.provider_quota["windows"]["five_hour"], json!({"utilization": 0.91, "resets_at": 1900000000}));
     assert_eq!(r.provider_quota["windows"]["seven_day"]["utilization"], 0.3);
     assert_eq!(w.last_quota()["source"], "provider");

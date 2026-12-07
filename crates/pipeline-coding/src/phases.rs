@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use crate::audit::{self, AuditEnv, AuditReport, ErgonomicsLinter, Gap};
 use crate::research::Research;
 
-pub const PLAN_BRIEF: &str = "Plan the work below for this project. Steps must be small and ordered; each lists exactly the files it may create or change (file_scope, project-relative). Acceptance criteria must be checkable without judgement: a command or test with its expected exit code, a file that must exist or must not change, or 'path::regex'. To require that something is gone, use the regex_absent type ('path::regex', where path is a file or a directory): it passes when nothing there matches or the path no longer exists; never use regex_match on a file the plan deletes. Every verifier command must exit 0 exactly when the work is right: a bare grep for text that should be absent exits 1 on success, so write `! grep ...` or use regex_absent, and never end a command with `; echo ...` or `|| true`. Prefer the project's own test command as a criterion. For every step also give `behavior` (what a person can observe once the step is done, in plain words, no file names) and `because` (the problem it removes).";
+pub const PLAN_BRIEF: &str = "Plan the work below for this project. Steps must be small and ordered; each lists exactly the files it may create or change (file_scope, project-relative). Give every step `depends_on`: the step_ids of earlier steps whose result it needs, `[]` when it needs none. Steps run at the same time on different assistants unless one depends on the other, so make steps independent wherever their file_scopes are disjoint and neither needs the other's result; never let two steps that do not depend on each other share a file. Acceptance criteria must be checkable without judgement: a command or test with its expected exit code, a file that must exist or must not change, or 'path::regex'. To require that something is gone, use the regex_absent type ('path::regex', where path is a file or a directory): it passes when nothing there matches or the path no longer exists; never use regex_match on a file the plan deletes. Every verifier command must exit 0 exactly when the work is right: a bare grep for text that should be absent exits 1 on success, so write `! grep ...` or use regex_absent, and never end a command with `; echo ...` or `|| true`. Prefer the project's own test command as a criterion. For every step also give `behavior` (what a person can observe once the step is done, in plain words, no file names) and `because` (the problem it removes).";
 
 /// The draft schema a planner answers against.
 pub fn draft_schema() -> Value {
@@ -37,7 +37,8 @@ pub fn draft_schema() -> Value {
         "steps": {"type": "array", "minItems": 1, "maxItems": plan::MAX_STEPS, "items": {"type": "object", "required": ["step_id", "name", "description", "file_scope"], "properties": {
             "step_id": {"type": "string"}, "name": {"type": "string"}, "description": {"type": "string"}, "file_scope": {"type": "array", "items": {"type": "string"}},
             "risk": {"enum": plan::RISKS}, "rollback_policy": {"enum": plan::ROLLBACK}, "grounded_in": {"type": "array", "items": {"type": "string"}},
-            "complexity": {"enum": plan::COMPLEXITIES}, "depends_on": {"type": "array", "items": {"type": "string"}},
+            "complexity": {"enum": plan::COMPLEXITIES},
+            "depends_on": {"type": "array", "items": {"type": "string"}, "description": "step_ids of earlier steps this one needs; [] when it can start at once"},
             "behavior": {"type": "string"}, "because": {"type": "string"}, "lane": {"type": "string"}}}},
         "verifier_commands": {"type": "array", "items": {"type": "string"}}, "assumptions": {"type": "array", "items": {"type": "string"}}}})
 }
@@ -57,157 +58,7 @@ pub trait LessonHook {
 /// Returns `None` when disabled or unconfigured, `Some(Err(..))` only when starting failed.
 pub type BusFactory = Box<dyn FnMut(&Path, &str) -> Option<Result<Arc<dyn PeerBus>, String>>>;
 
-/// What the run did, for a person: the outcome, each step with its worker, the audit, handoffs and warnings, from the
-/// record (no model writes it).
-pub fn walkthrough(record: &RunRecord) -> String {
-    let first = |role: &str, default: &str| record.workers_of(role).first().cloned().unwrap_or_else(|| default.to_owned());
-    let (plan_worker, harden_worker, audit_worker) = (first("plan", "planner"), first("harden", "reviewer"), first("audit", "auditor"));
-    let mut lines = vec![
-        format!("# Walkthrough — {}", record.run_id),
-        String::new(),
-        format!("**Goal:** {}", record.goal),
-        String::new(),
-        format!("**Outcome:** {}{}", record.state, if record.reason.is_empty() { String::new() } else { format!(" — {}", record.reason) }),
-        String::new(),
-        "```mermaid".into(),
-        "flowchart TD".into(),
-    ];
-    if record.research.is_some() {
-        let research_worker = record.planner.clone().unwrap_or_else(|| first("research", "researcher"));
-        lines.push(format!("    Start([\"Start\"]) --> Research[\"Research ({research_worker})\"]"));
-        lines.push(format!("    Research --> Plan[\"Plan ({plan_worker})\"]"));
-    } else {
-        lines.push(format!("    Start([\"Start\"]) --> Plan[\"Plan ({plan_worker})\"]"));
-    }
-    let steps: Vec<&Value> = record.plan.as_ref().and_then(|p| p.get("steps")).and_then(Value::as_array).into_iter().flatten().collect();
-    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
-    let mut prev = "Plan".to_owned();
-    for (i, step) in steps.iter().enumerate() {
-        let name = text(step, "name").filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Step {}", i + 1)).replace('"', "'");
-        let worker = text(step, "worker").filter(|w| !w.is_empty()).unwrap_or_else(|| "executor".into());
-        lines.push(format!("    {prev} --> Step_{}[\"{name} ({worker})\"]", i + 1));
-        prev = format!("Step_{}", i + 1);
-    }
-    lines.push(format!("    {prev} --> Harden[\"Harden ({harden_worker})\"]"));
-    lines.push(format!("    Harden --> Audit[\"Audit ({audit_worker})\"]"));
-    lines.push(format!("    Audit --> End([\"{}\"])", record.state.to_uppercase()));
-    lines.push("```".into());
-
-    if record.plan.is_some() {
-        lines.extend(["".into(), "## Steps".into()]);
-        for step in &steps {
-            let attempts = step.get("attempts").and_then(Value::as_i64).unwrap_or(0);
-            lines.push(format!(
-                "- [{}] **{}** (`{}`) — {}{}",
-                text(step, "status").unwrap_or_default(),
-                text(step, "name").unwrap_or_default(),
-                text(step, "step_id").unwrap_or_default(),
-                text(step, "worker").filter(|w| !w.is_empty()).unwrap_or_else(|| "not run".into()),
-                if attempts > 1 { format!(", {attempts} attempt(s)") } else { String::new() }
-            ));
-        }
-    }
-    if let Some(audit) = record.audit.as_ref().filter(|a| a.as_object().is_some_and(|o| !o.is_empty())) {
-        let verdict = text(audit, "verdict").filter(|v| !v.is_empty());
-        lines.extend([
-            "".into(),
-            "## Audit".into(),
-            format!(
-                "- deterministic checks: {}{}",
-                if audit.get("tier1_ok").and_then(Value::as_bool).unwrap_or(false) { "passed" } else { "FAILED" },
-                verdict.map_or(String::new(), |v| format!("; reviewer verdict: {v}"))
-            ),
-        ]);
-        for c in audit.get("checks").and_then(Value::as_array).into_iter().flatten() {
-            let detail = text(c, "detail").map(|d| d.lines().next().unwrap_or("").to_owned()).unwrap_or_default();
-            lines.push(format!(
-                "- {} ({}): {} — {}",
-                text(c, "id").unwrap_or_default(),
-                text(c, "kind").unwrap_or_default(),
-                if c.get("ok").and_then(Value::as_bool).unwrap_or(false) { "ok" } else { "FAIL" },
-                detail
-            ));
-        }
-        for refused in audit.get("screened_out").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-            lines.push(format!("- refused by the command screen: `{refused}`"));
-        }
-        let changed: Vec<&str> = audit.get("changed").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(200).collect();
-        if !changed.is_empty() {
-            lines.extend(["".into(), "## Changed files".into()]);
-            lines.extend(changed.iter().map(|p| format!("- `{p}`")));
-        }
-    }
-    if !record.handoffs.is_empty() || record.drift_retries > 0 || record.replans > 0 {
-        lines.extend([
-            "".into(),
-            "## Recovery".into(),
-            format!("- handoffs: {} · fix passes: {} · replans: {}", record.handoffs.len(), record.drift_retries, record.replans),
-            "> [!NOTE]".into(),
-            format!("> Autonomous self-correction invoked: {} handoff(s), {} drift fix pass(es), {} replan(s).", record.handoffs.len(), record.drift_retries, record.replans),
-        ]);
-    }
-    if !record.usage.is_empty() {
-        lines.extend([
-            "".into(),
-            "## Usage".into(),
-            "| role | worker | calls | tokens in | tokens out | cost |".into(),
-            "| --- | --- | ---: | ---: | ---: | ---: |".into(),
-        ]);
-        for row in &record.usage {
-            let n = |k: &str| row.get(k).and_then(Value::as_i64).unwrap_or(0);
-            lines.push(format!(
-                "| {} | `{}` | {} | {} | {} | ${:.4} |",
-                text(row, "role").unwrap_or_default(),
-                text(row, "worker").unwrap_or_default(),
-                n("calls"),
-                n("tokens_in"),
-                n("tokens_out"),
-                row.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0)
-            ));
-        }
-    }
-    if !record.warnings.is_empty() {
-        lines.extend(["".into(), "## Warnings".into(), "> [!WARNING]".into()]);
-        lines.extend(record.warnings.iter().map(|w| format!("> - {w}")));
-    }
-    let mut artifacts: Vec<&str> = Vec::new();
-    if record.research.is_some() {
-        artifacts.push("research.md");
-    }
-    if record.plan.is_some() {
-        artifacts.push("plan.md");
-    }
-    artifacts.push("walkthrough.md");
-    lines.extend(["".into(), "## Artifacts".into()]);
-    lines.extend(artifacts.iter().map(|a| format!("- `{a}`")));
-    lines.join("\n") + "\n"
-}
-
-/// Writes `research.md`, `plan.md`, and `walkthrough.md` into `<home>/orchestrator/<run_id>/`.
-pub fn render_artifacts(home: &Path, record: &RunRecord, research: Option<&dyn Research>) {
-    use std::os::unix::fs::PermissionsExt;
-    let target = artifacts_dir(home, &record.run_id);
-    let private = |p: &Path, mode: u32| {
-        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode));
-    };
-    if std::fs::create_dir_all(&target).is_err() {
-        return;
-    }
-    private(&target, 0o700);
-    let mut files: Vec<(&str, String)> = Vec::new();
-    if let (Some(brief), Some(research)) = (&record.research, research) {
-        files.push(("research.md", research.render(brief)));
-    }
-    if let Some(plan) = record.plan.as_ref().and_then(|p| Plan::from_json(p).ok()) {
-        files.push(("plan.md", plan.render()));
-    }
-    files.push(("walkthrough.md", walkthrough(record)));
-    for (name, text) in files {
-        if std::fs::write(target.join(name), text).is_ok() {
-            private(&target.join(name), 0o600);
-        }
-    }
-}
+pub use crate::artifacts::{render_artifacts, walkthrough};
 
 /// Coding-specific phases and state owned by [`CodingMachine`].
 pub struct CodingPipeline<'a> {
@@ -521,6 +372,11 @@ impl<'a> CodingPipeline<'a> {
         let timeout = kernel.config.step_timeout_s;
         let result = kernel.one_shot(Role::Harden, &candidate, &prompt, None, scope, timeout, "harden").await;
         let bad = result.status != "completed" || !result.out_of_scope.is_empty();
+        // What the reviewer did, for the lead's hand-in (H7).
+        kernel.record.step_log.entry("harden".into()).or_default().push(json!({
+            "worker": candidate.key(), "status": if bad { "discarded" } else { result.status.as_str() }, "files_changed": result.files_changed,
+            "summary": redact::scrub(&result.raw_output.chars().take(1500).collect::<String>()).0,
+        }));
         if bad && snap.ok
             && let Some(id) = &snap.id
         {
@@ -626,9 +482,25 @@ impl<'a> CodingPipeline<'a> {
         report
     }
 
+    /// The lead that judges the finished run (H7): `orchestrator.lead` when it names a usable worker, otherwise the
+    /// strongest usable planner that can run commands (it can check the change itself), the run's planner first among
+    /// equals; else the old rule (the planner, or a standard-tier stand-in).
     fn conformance_candidate(&mut self, kernel: &mut Kernel<'_>) -> Option<Runnable> {
         let ranked = kernel.rank("plan");
         let planner = kernel.record.planner.clone();
+        let usable = kernel.usable(ranked.clone());
+        if let Some(lead) = kernel.config.lead.clone().filter(|l| !l.trim().is_empty()) {
+            let named = |c: &Runnable| c.key() == lead || c.candidate.worker_id == lead || c.candidate.family == lead || c.key().starts_with(&format!("{lead}:"));
+            match usable.iter().find(|c| named(c)) {
+                Some(c) => return Some(c.clone()),
+                None => kernel.record.warnings.push(format!("conformance: the lead {lead} (orchestrator.lead) is not enabled or has no quota; choosing one instead")),
+            }
+        }
+        let profile = kernel.roster.profile();
+        let tier = |c: &Runnable| profile.get(&c.key()).map_or(1, |p| p.0);
+        if let Some(best) = usable.iter().filter(|c| c.worker.can_run_commands()).max_by_key(|c| (tier(c), Some(c.key()) == planner)) {
+            return Some(best.clone());
+        }
         let found = planner.as_ref().and_then(|p| ranked.iter().find(|c| &c.key() == p)).cloned();
         if let Some(p) = found.as_ref().filter(|p| matches!(kernel.level(p), "ok" | "soft")) {
             return Some(p.clone());
@@ -674,7 +546,10 @@ impl<'a> CodingPipeline<'a> {
             return None;
         };
         let brief_text = kernel.record.research.as_ref().zip(self.research).map(|(b, r)| r.render(b));
-        let prompt = audit::conformance_request(&plan, brief_text.as_deref(), &report, &kernel.project, start.as_deref(), kernel.checkpoints);
+        let diff = start.as_deref().map(|id| kernel.checkpoints.diff_since(Path::new(&kernel.project), id, None).0).unwrap_or_default();
+        let handin_path = artifacts_dir(&kernel.home, &kernel.record.run_id).join("handin.md");
+        let (prompt, handin) = crate::lead::hand_in(&plan, brief_text.as_deref(), &report, &diff, &kernel.record, &handin_path.display().to_string());
+        write_private(&handin_path, &handin);
         let timeout = kernel.config.plan_timeout_s;
         let called = kernel.one_shot(Role::Plan, &candidate, &prompt, Some(audit::conformance_schema()), Vec::new(), timeout, "conformance").await;
         let (verdict, gaps, result) = audit::conformance_verdict(called);
@@ -845,6 +720,12 @@ impl<'a> CodingPipeline<'a> {
                 result.reason.chars().take(400).collect::<String>()
             );
             self.transition(kernel, "execute", json!({"recovery": kernel.record.recoveries, "step": failed, "reason": result.reason.chars().take(300).collect::<String>()}));
+        } else if let Some(done) = kernel.plan.as_ref().map(|p| p.steps.iter().filter(|s| s.status == "completed").map(|s| s.step_id.clone()).collect::<Vec<_>>()).filter(|d| !d.is_empty()) {
+            // Finished steps stay in the project for review instead of being restored by a replan (R5).
+            let open: Vec<String> = kernel.plan.as_ref().into_iter().flat_map(|p| p.steps.iter()).filter(|s| !matches!(s.status.as_str(), "completed" | "skipped")).map(|s| format!("{} ({})", s.step_id, s.status)).collect();
+            kernel.record.reason = format!("kept for review: {} of the plan's steps finished; not done: {}. {}", done.len(), open.join(", "), result.reason.chars().take(400).collect::<String>());
+            kernel.record.warnings.push(format!("the finished steps ({}) were kept in the project, not restored; finish or discard the rest by hand, or resume with a direction", done.join(", ")));
+            self.transition(kernel, "to_review", json!({"kept": true, "completed": done, "not_done": open, "reason": result.reason.chars().take(300).collect::<String>()}));
         } else {
             self.replan_or_fail(kernel, std::slice::from_ref(&result.reason), "execution failed");
             *feedback = vec![result.reason];
@@ -1116,4 +997,17 @@ pub fn across_families(ranked: Vec<Runnable>) -> Vec<Runnable> {
         *n += 1;
     }
     rounds.into_iter().flatten().collect()
+}
+
+/// Writes `text` to `path`, readable by the owner alone; a write that fails leaves nothing to read, which is all.
+fn write_private(path: &Path, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(dir) = path.parent()
+        && std::fs::create_dir_all(dir).is_ok()
+    {
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    if std::fs::write(path, text).is_ok() {
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
 }

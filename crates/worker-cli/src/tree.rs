@@ -42,6 +42,27 @@ pub fn snapshot(root: &Path) -> Option<Snapshot> {
     Some(out)
 }
 
+/// A snapshot of the `scope` prefixes alone (a file or a folder each), for a project too large to walk whole.
+pub fn snapshot_within(root: &Path, scope: &[String]) -> Option<Snapshot> {
+    let mut out = Snapshot::new();
+    for prefix in scope {
+        let rel = prefix.trim_start_matches("./").trim_end_matches('/');
+        let path = root.join(rel);
+        if rel.is_empty() || rel.split('/').any(|c| c == "..") {
+            continue;
+        }
+        if path.is_dir() {
+            for (k, v) in snapshot(&path)? {
+                out.insert(format!("{rel}/{k}"), v);
+            }
+        } else if let Ok(meta) = std::fs::metadata(&path) {
+            let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+            out.insert(rel.to_owned(), (meta.len(), mtime));
+        }
+    }
+    Some(out)
+}
+
 pub fn changed(before: Option<&Snapshot>, after: Option<&Snapshot>) -> Option<Vec<String>> {
     let (before, after) = (before?, after?);
     let mut paths: Vec<String> = before.keys().chain(after.keys()).filter(|p| before.get(*p) != after.get(*p)).cloned().collect();
@@ -134,5 +155,21 @@ mod tests {
         std::fs::write(root.join("b.txt"), "n").unwrap();
         let stat = diff_stat(root, &["a.txt".into(), "b.txt".into()]);
         assert!(stat.contains("1 file changed") && stat.ends_with("1 new file(s)"), "{stat}");
+    }
+
+    #[test]
+    fn a_scoped_snapshot_sees_edits_in_the_scope_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src/deep")).unwrap();
+        std::fs::write(root.join("src/deep/a.rs"), "a").unwrap();
+        std::fs::write(root.join("other.txt"), "o").unwrap();
+        let scope = vec!["src/".to_owned(), "README.md".to_owned(), "../escape".to_owned()];
+        let before = snapshot_within(root, &scope);
+        std::fs::write(root.join("src/deep/a.rs"), "changed").unwrap();
+        std::fs::write(root.join("README.md"), "new").unwrap();
+        std::fs::write(root.join("other.txt"), "outside").unwrap();
+        let after = snapshot_within(root, &scope);
+        assert_eq!(changed(before.as_ref(), after.as_ref()).unwrap(), ["README.md", "src/deep/a.rs"]);
     }
 }

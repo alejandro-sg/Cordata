@@ -55,13 +55,32 @@ const ENV_ALLOW: [&str; 13] = [
     "NO_COLOR",
 ];
 
-/// Provider wording for "you are out of quota", across Anthropic, Google and OpenAI-compatible errors.
+/// Provider wording for "you are out of quota", across Anthropic, Google and OpenAI-compatible errors. Only phrases
+/// a provider uses for a limit count: a bare "quota", "limit reached" or "429" in a compiler or test message (this
+/// repository has a `cordata-quota` crate) is not one, and a transient "overloaded" is retried, not a limit (R7).
 pub fn rate_limit(text: &str) -> bool {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)usage limit|rate[ _-]?limit|too many requests|\b429\b|quota|resource[_ ]exhausted|limit reached|overloaded").expect("static")
+        Regex::new(concat!(
+            r"(?i)usage limit|rate[ _-]?limit(ed|_error| exceeded| reached)?\b|too many requests|",
+            r"(http|status|error|code)[ :=]*429\b|\b429 too many|quota (exceeded|exhausted)|exceeded (your |the )?(current )?quota|",
+            r"insufficient_quota|resource[_ ]exhausted|(session|weekly|daily|hourly|5-hour|plan) limit"
+        ))
+        .expect("static")
     });
     RE.is_match(text)
 }
+
+/// A provider saying it is busy right now (Anthropic's 529, "overloaded"): worth the same worker again shortly.
+pub fn overloaded(text: &str) -> bool {
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)overloaded|\b529\b").expect("static"));
+    RE.is_match(text)
+}
+
+/// Waits before each retry of an overloaded provider.
+const OVERLOAD_BACKOFF_S: [u64; 2] = [10, 30];
+
+/// Largest spool a confined worker may hand back; more is not a ledger, and is not read (M4).
+const MAX_SPOOL_BYTES: u64 = 4 << 20;
 
 fn model_name_ok(model: &str) -> bool {
     static RE: LazyLock<Regex> =
@@ -196,13 +215,22 @@ struct Outcome {
 
 /// Moves the shunt's ledger lines a confined worker wrote to `spool` into `ledger`. A worker can write that file too,
 /// so only lines that parse as an object with a string `kind` are kept; the ledger is shown, never acted on.
+/// The spool is opened without following a link (a worker could point it at any file it can name) and must be a
+/// regular file; at most [`MAX_SPOOL_BYTES`] of it are read.
 fn fold_spool(spool: &std::path::Path, ledger: &std::path::Path) -> std::io::Result<usize> {
-    use std::io::Write as _;
-    let text = match std::fs::read_to_string(spool) {
-        Ok(t) => t,
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(spool) {
+        Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(e),
     };
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "the spool is not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_SPOOL_BYTES).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
     let lines: Vec<&str> = text
         .lines()
         .take(10_000)
@@ -240,6 +268,16 @@ fn kill_group(pid: Option<u32>) {
     if let Some(pid) = pid.filter(|p| *p > 0) {
         // SAFETY: killpg only sends a signal; a stale or foreign pgid fails with ESRCH/EPERM, which is ignored.
         unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
+    }
+}
+
+/// Kills the CLI's whole process group when dropped: a run future dropped by Ctrl+C or SIGTERM takes the worker's
+/// shell, builds and MCP servers with it (`kill_on_drop` alone reaches only the direct child) (R4).
+struct GroupGuard(Option<u32>);
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        kill_group(self.0);
     }
 }
 
@@ -310,7 +348,9 @@ impl CliWorker {
             .filter(|s| !s.is_empty());
         let on_path = || {
             self.environ.get("PATH").and_then(|p| {
+                // A relative entry (`.`, `bin`) would resolve against whatever folder this runs in (L3).
                 p.split(':')
+                    .filter(|d| d.starts_with('/'))
                     .map(|d| Path::new(d).join(self.dialect.binary_name()))
                     .find(|c| c.is_file())
             })
@@ -589,6 +629,9 @@ impl CliWorker {
         let mut parser = self.dialect.new_parser();
         let mut outcome = Outcome::default();
         let before = tree::snapshot(&root);
+        // Too large to walk whole: the scope alone is walked, so an edit is still seen (out-of-scope writes are not).
+        let scoped = before.is_none() && !writable.is_empty();
+        let before = if scoped { tree::snapshot_within(&root, &writable) } else { before };
 
         let confined = match self.confinement_ok() {
             // Egress rules are enforced by the profile: unconfined, the CLI would have a direct route out.
@@ -631,7 +674,7 @@ impl CliWorker {
             .unwrap()
             .remove(&task.task_id)
             .is_some_and(|r| r.cancelled);
-        let after = tree::snapshot(&root);
+        let after = if scoped { tree::snapshot_within(&root, &writable) } else { tree::snapshot(&root) };
         let changes = tree::changed(before.as_ref(), after.as_ref());
         let changed = changes.clone().unwrap_or_default();
         let mut result = self.finish(
@@ -760,6 +803,7 @@ impl CliWorker {
             }
         };
         let pid = child.id();
+        let _group = GroupGuard(pid);
         // The bus serves this token only to this process and what it starts (its MCP server).
         if let (Some(bus), Some(pid)) = (task.extensions.get::<peer_bus::BusGrant>(), pid) {
             bus.pid.set(pid);
@@ -975,6 +1019,8 @@ impl CliWorker {
         r.model = st.model.clone().or_else(|| self.model(task));
         r.structured = structured;
         r.rate_limited = st.rate_limited;
+        // The task's own budget stopped it (Cordata's kill or the CLI's `--max-budget-usd`), not the provider (H1).
+        r.budget_stop = status == "quota_limit" && (!outcome.budget_reason.is_empty() || st.budget_exhausted);
         r.out_of_scope = out_of_scope;
         r.denied = st.denied.iter().take(50).cloned().collect();
         r.requests = st.requests.max(1);
@@ -1028,7 +1074,31 @@ impl Worker for CliWorker {
     }
 
     fn run<'a>(&'a self, task: TaskPacket, events: EventSink) -> BoxFuture<'a, WorkerResult> {
-        Box::pin(async move { self.execute(task, None, events).await })
+        Box::pin(async move {
+            let mut result = self.execute(task.clone(), None, events.clone()).await;
+            // A busy provider is asked again, after a wait, when the attempt changed nothing (R7).
+            for wait in OVERLOAD_BACKOFF_S {
+                let busy = result.status == "failed" && result.files_changed.is_empty() && result.error_message.as_deref().is_some_and(overloaded);
+                if !busy {
+                    break;
+                }
+                events(WorkerEvent { event_type: "retry".into(), payload: json!({"reason": "provider_overloaded", "wait_s": wait}) });
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                result = combine(result, self.execute(task.clone(), None, events.clone()).await);
+            }
+            result
+        })
+    }
+
+    fn can_run_commands(&self) -> bool {
+        self.dialect.can_run_commands()
+    }
+
+    fn preflight(&self) -> Option<String> {
+        if self.find_binary().is_none() {
+            return Some(format!("the {} CLI is not installed (set {} to its path)", self.dialect.binary_name(), self.dialect.binary_env()));
+        }
+        self.confinement_ok().err()
     }
 
     fn cancel<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, bool> {
@@ -1085,5 +1155,33 @@ mod tests {
         assert_eq!(super::fold_spool(&spool, &ledger).unwrap(), 2);
         let text = std::fs::read_to_string(&ledger).unwrap();
         assert_eq!(text, "{\"kind\":\"deny\",\"avoided_est\":9}\n{\"kind\":\"bulk\"}\n");
+    }
+
+    #[test]
+    fn a_spool_that_is_a_link_or_huge_is_not_followed_or_read_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("secret.txt");
+        std::fs::write(&secret, "{\"kind\":\"leak\"}\n").unwrap();
+        let spool = dir.path().join("spool.jsonl");
+        std::os::unix::fs::symlink(&secret, &spool).unwrap();
+        let ledger = dir.path().join("ledger.jsonl");
+        assert!(super::fold_spool(&spool, &ledger).is_err(), "a link is refused");
+        assert!(!ledger.exists());
+        std::fs::remove_file(&spool).unwrap();
+        let line = "{\"kind\":\"bulk\"}\n";
+        std::fs::write(&spool, line.repeat((super::MAX_SPOOL_BYTES as usize / line.len()) + 100)).unwrap();
+        let folded = super::fold_spool(&spool, &ledger).unwrap();
+        assert!(folded <= 10_000, "{folded}");
+    }
+
+    #[test]
+    fn only_a_providers_own_limit_wording_is_a_rate_limit() {
+        for limit in ["Claude AI usage limit reached|1700000000", "rate_limit_error", "HTTP 429 Too Many Requests", "RESOURCE_EXHAUSTED", "You exceeded your current quota", "5-hour limit reached"] {
+            assert!(super::rate_limit(limit), "{limit}");
+        }
+        for not in ["error[E0433]: failed to resolve: use of undeclared crate `cordata_quota`", "test quota::tests::spent ... FAILED", "a limit reached in the loop", "expected 429 items", "Overloaded"] {
+            assert!(!super::rate_limit(not), "{not}");
+        }
+        assert!(super::overloaded("API Error: 529 {\"type\":\"overloaded_error\"}"));
     }
 }

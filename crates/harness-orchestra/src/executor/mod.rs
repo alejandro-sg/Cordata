@@ -8,10 +8,18 @@
 //! and save a [`HandoffPacket`], resume the same step on the next pool; failed or out-of-scope → roll back, try another
 //! candidate, fail the phase after `max_attempts`.
 //!
-//! A plan with `depends_on` runs in **waves**: pending steps whose dependencies are done, greedily taken in plan order
-//! while their scopes are pairwise disjoint. With an [`Isolation`] a step in a multi-step wave runs in a sandbox of its
-//! own; without one the wave shares the tree and a step rolls back only its own scope.
+//! A plan runs in **waves** (strictly in plan order only with `max_parallel` 1 and no `depends_on` at all): pending
+//! steps whose dependencies are done, greedily taken in plan order while their scopes are pairwise disjoint and no
+//! earlier pending step's scope overlaps theirs (two steps that could collide keep their plan order). With an
+//! [`Isolation`] a step in a multi-step wave runs in a sandbox of its own; without one the wave shares the tree and a
+//! step rolls back only its own scope. A wave's steps are spread over the pools: each attempt takes the least busy pool
+//! among equally good candidates, and a pool with a known `concurrency` never runs more at once.
+//!
+//! A step that fails for good does not stop its siblings: the steps that do not depend on it go on, and the run ends
+//! `failed` with their work kept. Every step's state is saved to the run's record when it starts and when it ends
+//! ([`crate::ensure::ensure_sync`]), so a crash or a stop resumes past the finished steps.
 
+mod persist;
 mod step;
 
 use std::collections::{HashMap, HashSet};
@@ -28,7 +36,7 @@ use crate::handoff::HandoffPacket;
 use crate::observer::{FanoutObserver, ObserveEvent, Observer};
 use crate::plan::{Plan, Step};
 use crate::quota::{Headroom, QuotaLedger, Unit};
-use crate::record::{HandoffStore, load_run};
+use crate::record::HandoffStore;
 use crate::roster::Runnable;
 use crate::scope;
 use crate::transport::ControlRequest;
@@ -51,6 +59,8 @@ pub struct ExecResult {
     pub conflicts: Vec<String>,
     /// Workers that gave up after a refusal (`worker::GAVE_UP`), this run: passed over while another can take the step.
     pub benched: Vec<String>,
+    /// Things the person should know that did not stop the run (a step state that could not be saved).
+    pub warnings: Vec<String>,
 }
 
 use std::collections::BTreeMap;
@@ -180,6 +190,9 @@ pub struct Config {
     pub blocked_wait_s: f64,
     /// Initial H-11 epoch fence (seeded from `RunRecord::epochs` across pause/resume).
     pub epochs: EpochFence,
+    /// `RunConfig::max_usd_explicit`: the run's dollars bound the subscription families' list-price estimates too.
+    /// Off, a subscription step is bounded by its pool alone ([`crate::quota::bounded_envelope`]).
+    pub max_usd_explicit: bool,
 }
 
 impl Default for Config {
@@ -208,6 +221,7 @@ impl Default for Config {
             prompt_context: None,
             blocked_wait_s: 0.0,
             epochs: EpochFence::new(),
+            max_usd_explicit: false,
         }
     }
 }
@@ -306,6 +320,8 @@ pub struct StepExecutor<'a> {
     pub(crate) bus_reported: Mutex<u64>,
     /// H-11 monotonic epoch fence across steps in this run.
     pub epochs: Mutex<EpochFence>,
+    /// pool id → tasks running on it now: what spreads a wave over the pools and holds a full one back.
+    pub(crate) pool_load: Mutex<HashMap<String, usize>>,
 }
 
 pub(crate) fn min_opt<T: PartialOrd + Copy>(a: Option<T>, b: Option<T>) -> Option<T> {
@@ -354,6 +370,7 @@ impl<'a> StepExecutor<'a> {
             inflight: Mutex::new(HashMap::new()),
             bus_reported: Mutex::new(0),
             epochs: Mutex::new(epochs),
+            pool_load: Mutex::new(HashMap::new()),
         }
     }
 
@@ -372,15 +389,6 @@ impl<'a> StepExecutor<'a> {
         }
     }
 
-    /// Stores the plan as it stands in the run's record, so `status`, the window and the menu bar see a parked step
-    /// while the run is still going.
-    fn publish_plan(&self) {
-        let Ok(Some((mut record, version))) = load_run(self.runs, &self.run_id) else { return };
-        record.plan = Some(self.plan.lock().unwrap().to_json());
-        record.updated = unix_now();
-        let _ = self.runs.save_run(&self.run_id, &record.to_json(), Some(version));
-    }
-
     /// Parks a step on a question for the person and waits for the answer, up to `blocked_wait_s`.
     pub(crate) async fn park(&self, index: usize, step: &Step, worker: &str, question: &str, why: &str) -> Parked {
         let wait = self.cfg.blocked_wait_s.max(0.0);
@@ -393,7 +401,7 @@ impl<'a> StepExecutor<'a> {
             // When it began waiting: the box's idle rule counts a parked run from here (R4).
             s.last_event_at = Some(until - wait);
         });
-        self.publish_plan();
+        self.persist_step(index);
         let event = json!({
             "step_id": step.step_id,
             "worker": worker,
@@ -449,7 +457,7 @@ impl<'a> StepExecutor<'a> {
                 s.status = "running".into();
             }
         });
-        self.publish_plan();
+        self.persist_step(index);
         outcome
     }
 
@@ -493,9 +501,27 @@ impl<'a> StepExecutor<'a> {
         self.quota.pool_pct(&c.candidate.family, c.candidate.model.as_deref())
     }
 
+    /// Tasks running on `pool` right now.
+    pub(crate) fn load(&self, pool: &str) -> usize {
+        self.pool_load.lock().unwrap().get(pool).copied().unwrap_or(0)
+    }
+
+    /// The pools among `candidates` that run as many tasks as their `concurrency` allows.
+    pub(crate) fn full_pools(&self, candidates: &[Runnable]) -> HashSet<String> {
+        candidates
+            .iter()
+            .filter_map(|c| {
+                let cap = self.quota.concurrency(&c.candidate.family, c.candidate.model.as_deref())?;
+                let pool = self.pool_id(c);
+                (self.load(&pool) >= cap.max(1) as usize).then_some(pool)
+            })
+            .collect()
+    }
+
     /// The worker for the next attempt: `ok` pools before `soft` ones; within a level, `strongest_first` or `high`
-    /// complexity takes the highest tier, `low` the lowest unit price (ties: most pool headroom, then list order),
-    /// `medium` the first.
+    /// complexity takes the highest tier, `low` the lowest unit price (ties: the least busy pool, most pool headroom,
+    /// then list order), `medium` the least busy pool (ties: list order), so the steps of a wave spread over the
+    /// subscriptions instead of queueing on the first.
     pub fn pick(&self, exclude_pools: &HashSet<String>, complexity: &str, candidates: &[Runnable]) -> Option<Runnable> {
         let usable: Vec<&Runnable> = candidates.iter().filter(|c| !exclude_pools.contains(&self.pool_id(c))).collect();
         if self.cfg.strongest_first && self.cfg.profile.is_empty() {
@@ -508,16 +534,16 @@ impl<'a> StepExecutor<'a> {
                 continue;
             }
             if !matches!(effective_complexity, "high" | "low") || self.cfg.profile.is_empty() {
-                return Some(at_level[0].clone());
+                return at_level.iter().enumerate().min_by_key(|(i, c)| (self.load(&self.pool_id(c)), *i)).map(|(_, c)| (*c).clone());
             }
             let key = |position: usize, c: &Runnable| {
                 let (tier, price) = self.cfg.profile.get(&c.key()).copied().unwrap_or((1, f64::INFINITY));
                 let primary = if effective_complexity == "high" { -(tier as f64) } else { price };
-                (primary, self.headroom(c), position)
+                (primary, self.load(&self.pool_id(c)), self.headroom(c), position)
             };
             let best = at_level.iter().enumerate().min_by(|(ia, a), (ib, b)| {
                 let (ka, kb) = (key(*ia, a), key(*ib, b));
-                ka.0.total_cmp(&kb.0).then(ka.1.total_cmp(&kb.1)).then(ka.2.cmp(&kb.2))
+                ka.0.total_cmp(&kb.0).then(ka.1.cmp(&kb.1)).then(ka.2.total_cmp(&kb.2)).then(ka.3.cmp(&kb.3))
             });
             return best.map(|(_, c)| (*c).clone());
         }
@@ -560,7 +586,8 @@ impl<'a> StepExecutor<'a> {
         if let Some(bus) = &self.cfg.bus {
             bus.set_steps(&self.plan.lock().unwrap().steps.iter().map(|s| s.step_id.clone()).collect::<Vec<_>>());
         }
-        if self.plan.lock().unwrap().steps.iter().any(|s| !s.depends_on.is_empty()) {
+        let ordered = self.cfg.max_parallel <= 1 && self.plan.lock().unwrap().steps.iter().all(|s| s.depends_on.is_empty());
+        if !ordered {
             self.run_waves().await;
         } else {
             let mut ctx = StepCtx::new(self.candidates.lock().unwrap().clone(), self.current.lock().unwrap().clone(), self.packet.lock().unwrap().clone());
@@ -584,14 +611,29 @@ impl<'a> StepExecutor<'a> {
 
     async fn run_waves(&self) {
         let mut start_packet = self.packet.lock().unwrap().clone();
+        // Steps that failed for good this pass, and why: what depends on them cannot run, the rest goes on.
+        let mut given_up: Vec<(String, String)> = Vec::new();
         loop {
-            let (done, pending): (HashSet<String>, Vec<Step>) = {
+            let (done, pending, stuck): (HashSet<String>, Vec<Step>, Vec<String>) = {
                 let plan = self.plan.lock().unwrap();
                 let done = plan.steps.iter().filter(|s| matches!(s.status.as_str(), "completed" | "skipped")).map(|s| s.step_id.clone()).collect();
-                let pending = plan.steps.iter().filter(|s| !matches!(s.status.as_str(), "completed" | "skipped")).cloned().collect();
-                (done, pending)
+                let lost = downstream(&plan.steps, given_up.iter().map(|(id, _)| id.as_str()));
+                let open = plan.steps.iter().filter(|s| !matches!(s.status.as_str(), "completed" | "skipped"));
+                let (pending, stuck): (Vec<&Step>, Vec<&Step>) = open.partition(|s| !lost.contains(&s.step_id));
+                (done, pending.into_iter().cloned().collect(), stuck.into_iter().map(|s| s.step_id.clone()).collect())
             };
             if pending.is_empty() {
+                if let Some((id, why)) = given_up.first() {
+                    let blocked: Vec<String> = stuck.iter().filter(|s| !given_up.iter().any(|(g, _)| g == *s)).cloned().collect();
+                    self.out(|o| {
+                        o.status = "failed".into();
+                        o.reason = if blocked.is_empty() {
+                            why.clone()
+                        } else {
+                            format!("{why} (not run, they depend on step {id}: {}; every other step is done and kept)", blocked.join(", "))
+                        };
+                    });
+                }
                 return;
             }
             if let Some(asked) = self.requested() {
@@ -649,7 +691,15 @@ impl<'a> StepExecutor<'a> {
                 *self.current.lock().unwrap() = Some(last);
             }
             *self.packet.lock().unwrap() = None;
-            for (ctx, verdict) in contexts.iter().zip(&verdicts) {
+            for ((ctx, verdict), step) in contexts.iter().zip(&verdicts).zip(&wave) {
+                if *verdict == "failed" {
+                    // The rest of the plan that does not need this step goes on; the run still ends failed.
+                    given_up.push((step.step_id.clone(), ctx.reason.clone()));
+                    if ctx.last_packet.is_some() {
+                        self.out(|o| o.last_packet = ctx.last_packet.clone());
+                    }
+                    continue;
+                }
                 if !matches!(*verdict, "completed" | "deferred") {
                     self.out(|o| {
                         o.status = (*verdict).into();
@@ -711,19 +761,33 @@ pub fn scopes_overlap(a: &[String], b: &[String]) -> bool {
     pa.iter().any(|x| pb.iter().any(|y| x == y || x.starts_with(&format!("{y}/")) || y.starts_with(&format!("{x}/"))))
 }
 
-/// Pending steps whose dependencies are all done, taken in plan order while their scopes stay pairwise disjoint.
+/// Pending steps whose dependencies are all done, taken in plan order while their scopes stay pairwise disjoint. A
+/// step never overtakes an earlier pending step whose scope overlaps its own (or is unknown): steps that could collide
+/// run in plan order, whatever `depends_on` says.
 pub fn form_wave(pending: &[Step], done: &HashSet<String>, max_parallel: usize) -> Vec<Step> {
     let mut wave: Vec<Step> = Vec::new();
-    for step in pending {
+    for (i, step) in pending.iter().enumerate() {
         if wave.len() >= max_parallel {
             break;
         }
-        if !step.depends_on.iter().all(|d| done.contains(d)) || wave.iter().any(|o| scopes_overlap(&step.file_scope, &o.file_scope)) {
+        if !step.depends_on.iter().all(|d| done.contains(d)) || pending[..i].iter().any(|o| scopes_overlap(&step.file_scope, &o.file_scope)) {
             continue;
         }
         wave.push(step.clone());
     }
     wave
+}
+
+/// The ids of `failed` and of every step that depends on one of them, directly or not.
+pub fn downstream<'s>(steps: &[Step], failed: impl IntoIterator<Item = &'s str>) -> HashSet<String> {
+    let mut lost: HashSet<String> = failed.into_iter().map(str::to_owned).collect();
+    loop {
+        let more: Vec<String> = steps.iter().filter(|s| !lost.contains(&s.step_id) && s.depends_on.iter().any(|d| lost.contains(d))).map(|s| s.step_id.clone()).collect();
+        if more.is_empty() {
+            return lost;
+        }
+        lost.extend(more);
+    }
 }
 
 /// Whole seconds since the epoch, for task ids.

@@ -14,7 +14,7 @@ use serde_json::Value;
 
 pub use harness_orchestra::executor::{
     ASKS, Controls, ExecResult, Harvest, Isolation, Listener, MAX_ATTEMPTS, PeerBus, PromptContextFn, Rerank,
-    SandboxHandle, StepCheck, StepCheckFilter, diff_paths, direction_line, form_wave, scope_prefixes,
+    SandboxHandle, StepCheck, StepCheckFilter, diff_paths, direction_line, downstream, form_wave, scope_prefixes,
     scopes_overlap, step_prompt, unix_seconds,
 };
 pub use harness_orchestra::handoff::HandoffPacket;
@@ -84,6 +84,8 @@ pub struct Config {
     pub step_check: Option<StepCheck>,
     pub blocked_wait_s: f64,
     pub epochs: EpochFence,
+    /// The run's `--max-usd` bounds the subscription families too (`RunConfig::max_usd_explicit`).
+    pub max_usd_explicit: bool,
 }
 
 impl Default for Config {
@@ -109,6 +111,7 @@ impl Default for Config {
             step_check: None,
             blocked_wait_s: 0.0,
             epochs: EpochFence::new(),
+            max_usd_explicit: false,
         }
     }
 }
@@ -174,6 +177,7 @@ impl<'a> StepExecutor<'a> {
             prompt_context: Some(prompt_context),
             blocked_wait_s: cfg.blocked_wait_s,
             epochs: cfg.epochs,
+            max_usd_explicit: cfg.max_usd_explicit,
         };
         Self(harness_orchestra::executor::StepExecutor::new(
             run_id, project, plan, candidates, runs, events, handoffs, quota, checkpoints, inner_cfg,

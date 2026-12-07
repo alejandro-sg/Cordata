@@ -24,16 +24,18 @@ pub struct ScriptedWorker {
     /// first time it is polled).
     delay: Duration,
     pub calls: Mutex<Vec<TaskPacket>>,
+    /// What [`Worker::preflight`] reports (`None`: ready).
+    pub preflight: Mutex<Option<String>>,
 }
 
 impl ScriptedWorker {
     pub fn new(id: &str, handler: impl Fn(&TaskPacket, usize) -> WorkerResult + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(Self { id: id.into(), handler: Box::new(handler), delay: Duration::ZERO, calls: Mutex::new(Vec::new()) })
+        Arc::new(Self { id: id.into(), handler: Box::new(handler), delay: Duration::ZERO, calls: Mutex::new(Vec::new()), preflight: Mutex::new(None) })
     }
 
     /// Like [`new`](Self::new), but each call waits `delay` first.
     pub fn slow(id: &str, delay: Duration, handler: impl Fn(&TaskPacket, usize) -> WorkerResult + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(Self { id: id.into(), handler: Box::new(handler), delay, calls: Mutex::new(Vec::new()) })
+        Arc::new(Self { id: id.into(), handler: Box::new(handler), delay, calls: Mutex::new(Vec::new()), preflight: Mutex::new(None) })
     }
 }
 
@@ -56,6 +58,9 @@ impl Worker for ScriptedWorker {
     }
     fn cancel<'a>(&'a self, _task_id: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async { true })
+    }
+    fn preflight(&self) -> Option<String> {
+        self.preflight.lock().unwrap().clone()
     }
 }
 
@@ -171,6 +176,7 @@ pub struct TestPool {
     pub window_limit: Option<f64>,
     pub soft_threshold_pct: f64,
     pub hard_threshold_pct: f64,
+    pub concurrency: Option<u32>,
 }
 
 impl TestPool {
@@ -182,7 +188,13 @@ impl TestPool {
             window_limit: None,
             soft_threshold_pct: 0.80,
             hard_threshold_pct: 0.95,
+            concurrency: None,
         }
+    }
+
+    pub fn concurrency(mut self, n: u32) -> Self {
+        self.concurrency = Some(n);
+        self
     }
 
     pub fn unit(mut self, unit: Unit) -> Self {
@@ -426,6 +438,10 @@ impl QuotaLedger for PoolQuota {
             ts,
         });
         pool_id
+    }
+
+    fn concurrency(&self, family: &str, _model: Option<&str>) -> Option<u32> {
+        self.pool_for(family).concurrency
     }
 
     fn run_usage(&self, run_id: &str) -> Vec<serde_json::Value> {

@@ -134,6 +134,32 @@ impl Plan {
         serde_json::to_value(self).expect("a plan serializes")
     }
 
+    /// The longest chain of `depends_on` in steps: how many steps must run one after another however many workers
+    /// there are. A cycle (refused by [`from_draft`]) or an unknown id counts its step once.
+    pub fn critical_path(&self) -> usize {
+        fn depth(i: usize, steps: &[Step], memo: &mut Vec<Option<usize>>, seen: &mut Vec<bool>) -> usize {
+            if let Some(d) = memo[i] {
+                return d;
+            }
+            if seen[i] {
+                return 1;
+            }
+            seen[i] = true;
+            let deepest = steps[i]
+                .depends_on
+                .iter()
+                .filter_map(|d| steps.iter().position(|s| &s.step_id == d))
+                .map(|j| depth(j, steps, memo, seen))
+                .max()
+                .unwrap_or(0);
+            memo[i] = Some(deepest + 1);
+            deepest + 1
+        }
+        let mut memo = vec![None; self.steps.len()];
+        let mut seen = vec![false; self.steps.len()];
+        (0..self.steps.len()).map(|i| depth(i, &self.steps, &mut memo, &mut seen)).max().unwrap_or(0)
+    }
+
     pub fn from_json(data: &Value) -> Result<Self, serde_json::Error> {
         serde_json::from_value(data.clone())
     }
@@ -159,6 +185,8 @@ impl Plan {
             budget.push_str(&format!(" · {} tokens", thousands(tokens)));
         }
         lines.extend(["".into(), "> [!NOTE]".into(), format!("> Budget envelope: {budget} | Steps: {} | Target files: {}", self.steps.len(), self.scope_union().len())]);
+        let (first, longest) = (self.steps.iter().filter(|s| s.depends_on.is_empty()).count(), self.critical_path());
+        lines.push(format!("> Parallel: {first} step(s) can start at once; the critical path is {longest} step(s) long"));
 
         lines.extend(["".into(), "## Steps".into()]);
         for (i, step) in self.steps.iter().enumerate() {
@@ -521,9 +549,8 @@ pub fn from_draft(draft: &Value, root: &str, options: Options, findings: Option<
     if !found.is_empty() {
         return Err(PlanError { problems: found });
     }
-    let steps = draft["steps"]
-        .as_array()
-        .expect("validated")
+    let drafted = draft["steps"].as_array().expect("validated");
+    let mut steps: Vec<Step> = drafted
         .iter()
         .map(|s| {
             let risk = s.get("risk").and_then(Value::as_str).unwrap_or("edits_files").to_owned();
@@ -550,6 +577,8 @@ pub fn from_draft(draft: &Value, root: &str, options: Options, findings: Option<
             }
         })
         .collect();
+    let declared: Vec<bool> = drafted.iter().map(|s| s.get("depends_on").is_some()).collect();
+    infer_dependencies(&mut steps, &declared);
     let criteria = draft["acceptance_criteria"]
         .as_array()
         .expect("validated")
@@ -573,6 +602,24 @@ pub fn from_draft(draft: &Value, root: &str, options: Options, findings: Option<
         assumptions: strings(draft.get("assumptions")),
         version: options.version,
     })
+}
+
+/// Fills `depends_on` for the steps whose draft did not say (`declared[i]` false), conservatively: such a step
+/// waits for every earlier step it could get in the way of, which is one whose write scope overlaps its own (or is
+/// unknown, a glob at the project root), and every earlier step when either of the two only reads. A step that
+/// declared its dependencies, even as `[]`, keeps them. Steps with disjoint scopes are left free to run together.
+pub fn infer_dependencies(steps: &mut [Step], declared: &[bool]) {
+    for i in 0..steps.len() {
+        if declared.get(i).copied().unwrap_or(true) {
+            continue;
+        }
+        let reads = |s: &Step| s.risk == "read_only" || s.file_scope.is_empty();
+        let inferred: Vec<String> = (0..i)
+            .filter(|&j| reads(&steps[i]) || reads(&steps[j]) || crate::executor::scopes_overlap(&steps[i].file_scope, &steps[j].file_scope))
+            .map(|j| steps[j].step_id.clone())
+            .collect();
+        steps[i].depends_on = inferred;
+    }
 }
 
 #[cfg(test)]
@@ -704,6 +751,30 @@ mod tests {
         let json = serde_json::to_value(&plan).unwrap();
         assert_eq!(json["steps"][0]["lane"], "core");
         assert!(json["steps"][1].get("lane").is_none());
+    }
+
+    #[test]
+    fn a_step_that_does_not_say_waits_only_for_earlier_steps_it_could_collide_with() {
+        let d = json!({
+            "goal": "g",
+            "acceptance_criteria": [{"id": "c1", "type": "test", "description": "t", "target": "pytest -q"}],
+            "steps": [
+                {"step_id": "a", "name": "a", "description": "d", "file_scope": ["src/a.py"]},
+                {"step_id": "b", "name": "b", "description": "d", "file_scope": ["src/b.py"]},
+                {"step_id": "c", "name": "c", "description": "d", "file_scope": ["src/"]},
+                {"step_id": "d", "name": "d", "description": "d", "file_scope": ["docs/d.md"], "depends_on": []},
+                {"step_id": "e", "name": "e", "description": "d", "file_scope": [], "risk": "read_only"}
+            ]
+        });
+        let plan = from_draft(&d, "/x", Options::default(), None).unwrap();
+        let deps: Vec<Vec<&str>> = plan.steps.iter().map(|s| s.depends_on.iter().map(String::as_str).collect()).collect();
+        assert_eq!(deps[0], Vec::<&str>::new());
+        assert_eq!(deps[1], Vec::<&str>::new(), "disjoint from a: free to run beside it");
+        assert_eq!(deps[2], ["a", "b"], "src/ overlaps both files");
+        assert_eq!(deps[3], Vec::<&str>::new(), "declared [] is kept");
+        assert_eq!(deps[4], ["a", "b", "c", "d"], "a read-only step reads after everything before it");
+        assert_eq!(plan.critical_path(), 3);
+        assert!(plan.render().contains("> Parallel: 3 step(s) can start at once; the critical path is 3 step(s) long"));
     }
 
     #[test]
