@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cordata_doctor::Settings;
-use cordata_orchestrator::audit::{AuditEnv, PatternGuard};
+use pipeline_coding::audit::{AuditEnv, PatternGuard};
 use cordata_orchestrator::bandit::Bandit;
 use cordata_orchestrator::checkpoints::GitCheckpoints;
 use cordata_orchestrator::dispatch::Mode;
 use cordata_orchestrator::machine::{self, Machine, RunConfig, RunRecord, World};
-use cordata_orchestrator::plan::Plan;
-use cordata_orchestrator::research::FileResearch;
+use harness_orchestra::plan::Plan;
+use pipeline_coding::research::FileResearch;
 use cordata_orchestrator::synthesizer::{CowIsolation, FileSynthesis};
 use cordata_quota::Ledger;
 use futures::StreamExt;

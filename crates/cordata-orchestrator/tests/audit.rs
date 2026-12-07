@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use cordata_orchestrator::audit::{PatternGuard, audit_profile, run_command};
+use pipeline_coding::audit::{PatternGuard, audit_profile, run_command};
 use cordata_orchestrator::workers::cli::seatbelt_works;
 
 fn environ() -> HashMap<String, String> {

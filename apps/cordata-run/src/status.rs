@@ -1,7 +1,7 @@
 //! Where the orchestrator stands: read from `state.db`, no model call, no tokens. Each
 //! pool's headroom, the recent runs and the recent handoffs.
 
-use cordata_orchestrator::handoff::HandoffPacket;
+use harness_orchestra::handoff::HandoffPacket;
 use cordata_orchestrator::machine;
 use cordata_quota::Ledger;
 use harness_orchestra::HandoffStore as _;

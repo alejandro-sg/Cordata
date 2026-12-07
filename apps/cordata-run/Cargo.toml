@@ -33,6 +33,7 @@ remote-ssh = { path = "../../crates/remote-ssh" }
 remote-ec2 = { path = "../../crates/remote-ec2" }
 cordata-doctor = { path = "../cordata-doctor" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
+pipeline-coding = { path = "../../crates/pipeline-coding" }
 cordata-quota = { path = "../cordata-quota" }
 harness-orchestra = { path = "../../crates/harness-orchestra" }
 harness-routing = { path = "../../crates/harness-routing" }

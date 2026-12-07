@@ -7,9 +7,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use cordata_orchestrator::executor::{Config, StepExecutor};
-use cordata_orchestrator::plan::{self, Options};
+use harness_orchestra::plan::{self, Options};
 use cordata_orchestrator::testkit::{CopyCheckpoints, PoolQuota, ScriptedWorker, TestPool, runnable};
-use cordata_orchestrator::worker::{TaskPacket, WorkerResult};
+use harness_orchestra::{TaskPacket, WorkerResult};
 use serde_json::json;
 use store_sqlite::SqliteStore;
 

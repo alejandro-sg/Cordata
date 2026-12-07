@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use cordata_orchestrator::checkpoints::Checkpoints;
 use cordata_orchestrator::machine::{RunRecord, artifacts_dir};
-use cordata_orchestrator::plan::Plan;
+use harness_orchestra::plan::Plan;
 use cordata_orchestrator::scope;
 use cordata_quota::Ledger;
 use serde_json::{Value, json};

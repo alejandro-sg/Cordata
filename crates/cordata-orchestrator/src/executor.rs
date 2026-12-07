@@ -152,7 +152,7 @@ impl<'a> StepExecutor<'a> {
                 Some(format!("\n\nRepository definitions relevant to this step:\n```\n{}\n```", repomap.trim()))
             }
         });
-        let step_check_filter: StepCheckFilter = Arc::new(|files: &[String]| crate::audit::touches_build(files));
+        let step_check_filter: StepCheckFilter = Arc::new(|files: &[String]| pipeline_coding::audit::touches_build(files));
         let inner_cfg = harness_orchestra::executor::Config {
             timeout_s: cfg.timeout_s,
             extra_prompt: cfg.extra_prompt,

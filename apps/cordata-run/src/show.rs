@@ -1,7 +1,7 @@
 //! `show` and `export` inspection subcommands for `cordata-run`.
 
 use cordata_orchestrator::machine;
-use cordata_orchestrator::plan::Plan;
+use harness_orchestra::plan::Plan;
 use cordata_quota::Ledger;
 use serde_json::{Value, json};
 
@@ -91,14 +91,14 @@ pub fn plan_text(plan: &Plan) -> String {
 pub fn show_step_tape(run_id: &str, step_id: &str, attempt: Option<usize>, follow: bool, as_json: bool) -> i32 {
     let home = cordata_home(&harness_security::env::vars());
     let art_dir = machine::artifacts_dir(&home, run_id);
-    let path = cordata_orchestrator::tape::tape_path(&art_dir, step_id, attempt);
+    let path = harness_orchestra::tape::tape_path(&art_dir, step_id, attempt);
     if !path.exists() && !follow {
         eprintln!("no tape found for step {step_id} in run {run_id} at {}", path.display());
         return 2;
     }
 
     if !follow {
-        match cordata_orchestrator::tape::read_tape(&path) {
+        match harness_orchestra::tape::read_tape(&path) {
             Ok(events) => {
                 if as_json {
                     println!("{}", serde_json::to_string_pretty(&events).unwrap());
@@ -222,7 +222,7 @@ pub fn show_timeline(run_id: &str, as_json: bool) -> i32 {
     let home = cordata_home(&harness_security::env::vars());
     let art_dir = machine::artifacts_dir(&home, run_id);
     let steps_dir = art_dir.join("steps");
-    let trace_id = cordata_orchestrator::tape::trace_id_for_run(run_id);
+    let trace_id = harness_orchestra::tape::trace_id_for_run(run_id);
     let mut spans = Vec::new();
 
     spans.push(json!({
@@ -239,7 +239,7 @@ pub fn show_timeline(run_id: &str, as_json: bool) -> i32 {
         for entry in sorted_entries {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) == Some("ndjson")
-                && let Ok(events) = cordata_orchestrator::tape::read_tape(&path)
+                && let Ok(events) = harness_orchestra::tape::read_tape(&path)
                 && let Some(first) = events.first()
             {
                 let step_id = first.get("step_id").and_then(Value::as_str).unwrap_or("step");
@@ -284,7 +284,7 @@ pub fn show_timeline(run_id: &str, as_json: bool) -> i32 {
 pub fn export_cmd(run_id: &str, _otlp: bool) -> i32 {
     let home = cordata_home(&harness_security::env::vars());
     let art_dir = machine::artifacts_dir(&home, run_id);
-    let trace_id = cordata_orchestrator::tape::trace_id_for_run(run_id);
+    let trace_id = harness_orchestra::tape::trace_id_for_run(run_id);
     let root_span_id = trace_id[..16].to_string();
 
     let mut otlp_spans = Vec::new();
@@ -304,7 +304,7 @@ pub fn export_cmd(run_id: &str, _otlp: bool) -> i32 {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) == Some("ndjson")
-                && let Ok(events) = cordata_orchestrator::tape::read_tape(&path)
+                && let Ok(events) = harness_orchestra::tape::read_tape(&path)
             {
                 for ev in events {
                     let kind = ev.get("kind").and_then(Value::as_str).unwrap_or("");
@@ -366,14 +366,14 @@ mod tests {
         let home = temp.path();
         let run_id = "run-tape-test";
         let art_dir = machine::artifacts_dir(home, run_id);
-        let tape = cordata_orchestrator::tape::StepTape::new(&art_dir, run_id, "s1", 1, None, None);
+        let tape = harness_orchestra::tape::StepTape::new(&art_dir, run_id, "s1", 1, None, None);
         tape.record_prompt("Build feature", "t1", Some("claude"), "execute");
         tape.record_worker_event("tool_use", &json!({"tool": "read_file", "path": "main.rs"}));
         tape.record_result("completed", &json!({"cost_usd": 0.01, "tokens_in": 100, "tokens_out": 50}));
 
-        let tape_path = cordata_orchestrator::tape::tape_path(&art_dir, "s1", Some(1));
+        let tape_path = harness_orchestra::tape::tape_path(&art_dir, "s1", Some(1));
         assert!(tape_path.exists());
-        let events = cordata_orchestrator::tape::read_tape(&tape_path).unwrap();
+        let events = harness_orchestra::tape::read_tape(&tape_path).unwrap();
         assert_eq!(events.len(), 3);
     }
 }

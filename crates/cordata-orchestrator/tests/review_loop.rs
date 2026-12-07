@@ -6,11 +6,11 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use cordata_orchestrator::audit::{AuditEnv, PatternGuard};
+use pipeline_coding::audit::{AuditEnv, PatternGuard};
 use cordata_orchestrator::checkpoints::GitCheckpoints;
 use cordata_orchestrator::machine::{Machine, RunConfig, RunRecord, StaticRoster, World};
 use cordata_orchestrator::testkit::{PoolQuota, ScriptedWorker, TestPool, runnable};
-use cordata_orchestrator::worker::{TaskPacket, WorkerResult};
+use harness_orchestra::{TaskPacket, WorkerResult};
 use harness_checkpoints::Store;
 use serde_json::{Value, json};
 use store_sqlite::SqliteStore;

@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use cordata_orchestrator::executor::{Config, Controls, Runnable, StepExecutor};
 use cordata_orchestrator::machine::ControlRequest;
-use cordata_orchestrator::plan::{self, Options, Plan};
+use harness_orchestra::plan::{self, Options, Plan};
 use cordata_orchestrator::testkit::{CopyCheckpoints, PoolQuota, ScriptedWorker, TestPool, runnable};
-use cordata_orchestrator::worker::{EventSink, TaskPacket, Worker, WorkerResult};
+use harness_orchestra::{EventSink, TaskPacket, Worker, WorkerResult};
 use futures::future::BoxFuture;
 use harness_orchestra::{Candidate, RunRecord, save_run};
 use serde_json::{Value, json};
@@ -320,7 +320,7 @@ async fn a_routine_refusal_goes_to_the_next_worker_instead_of_parking_for_the_pe
     let e = env(pools());
     let quitter = ScriptedWorker::new("quitter", |_, _| {
         let mut r = WorkerResult::new("quitter", "failed");
-        r.error_message = Some(format!("{} command:RunCommand: it stopped instead of finishing the step", cordata_orchestrator::worker::GAVE_UP));
+        r.error_message = Some(format!("{} command:RunCommand: it stopped instead of finishing the step", harness_orchestra::GAVE_UP));
         r
     });
     let steady = ScriptedWorker::new("steady", |task, _| done("steady", task));

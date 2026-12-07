@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use cordata_orchestrator::checkpoints::GitCheckpoints;
 use cordata_orchestrator::executor::{Config, StepCheck, StepExecutor};
-use cordata_orchestrator::plan::{self, Options, Plan};
+use harness_orchestra::plan::{self, Options, Plan};
 use cordata_orchestrator::synthesizer::CowIsolation;
 use cordata_orchestrator::testkit::{PoolQuota, TestPool};
-use cordata_orchestrator::worker::{EventSink, TaskPacket, Worker, WorkerResult};
+use harness_orchestra::{EventSink, TaskPacket, Worker, WorkerResult};
 use futures::future::BoxFuture;
 use harness_checkpoints::Store;
 use harness_orchestra::{Candidate, Runnable};

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use cordata_doctor::Settings;
 use cordata_orchestrator::dispatch::{Candidate, Spec};
 use cordata_orchestrator::machine::RunConfig;
-use cordata_orchestrator::worker::Worker;
+use harness_orchestra::Worker;
 use cordata_orchestrator::workers::{agy, claude, model_family_of};
 use serde_json::Value;
 

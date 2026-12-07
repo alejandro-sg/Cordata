@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use cordata_orchestrator::machine::{self, RunRecord};
-use cordata_orchestrator::plan::Plan;
+use harness_orchestra::plan::Plan;
 use cordata_quota::Ledger;
 use harness_checkpoints::{RestoreOptions, Store};
 use serde_json::{Value, json};

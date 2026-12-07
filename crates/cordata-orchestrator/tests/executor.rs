@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use cordata_orchestrator::executor::{Config, Controls, ExecResult, Runnable, StepExecutor, form_wave};
-use cordata_orchestrator::handoff;
-use cordata_orchestrator::plan::{self, Options, Plan};
+use harness_orchestra::handoff;
+use harness_orchestra::plan::{self, Options, Plan};
 use cordata_orchestrator::testkit::{CopyCheckpoints, PoolQuota, ScriptedWorker, TestPool, runnable};
-use cordata_orchestrator::worker::{TaskPacket, WorkerResult};
+use harness_orchestra::{TaskPacket, WorkerResult};
 use harness_orchestra::{QuotaLedger, Unit, UsageOutcome};
 use serde_json::{Value, json};
 use store_sqlite::SqliteStore;
@@ -313,7 +313,7 @@ async fn a_worker_that_gives_up_after_a_refusal_is_not_retried_and_is_benched_fo
     // The strongest tier wins every high step on rank alone; it gives up on all of them, as agy did refusing RunCommand.
     let quitter = worker("quitter", 1, 0.0, |_, _| {
         let mut r = WorkerResult::new("quitter", "failed");
-        r.error_message = Some(format!("{} command:RunCommand: it stopped instead of finishing the step", cordata_orchestrator::worker::GAVE_UP));
+        r.error_message = Some(format!("{} command:RunCommand: it stopped instead of finishing the step", harness_orchestra::GAVE_UP));
         Some(r)
     });
     let steady = worker("steady", 1, 0.0, |_, _| None);
@@ -897,7 +897,7 @@ async fn an_action_refused_with_no_rule_parks_the_step_and_a_pause_keeps_the_que
     let e = env(two_pools(100_000.0));
     let quitter = ScriptedWorker::new("quitter", |_, _| {
         let mut r = WorkerResult::new("quitter", "failed");
-        r.error_message = Some(format!("{} command:RunCommand: it stopped instead of finishing the step", cordata_orchestrator::worker::GAVE_UP));
+        r.error_message = Some(format!("{} command:RunCommand: it stopped instead of finishing the step", harness_orchestra::GAVE_UP));
         r
     });
     let slot = Arc::new(Slot::default());

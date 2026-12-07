@@ -5,14 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use harness_checkpoints::Store;
-use cordata_orchestrator::audit::{AuditEnv, PatternGuard};
+use pipeline_coding::audit::{AuditEnv, PatternGuard};
 use cordata_orchestrator::checkpoints::GitCheckpoints;
 use cordata_orchestrator::executor::{Config, StepExecutor};
 use cordata_orchestrator::machine::{Machine, RunConfig, StaticRoster, World};
-use cordata_orchestrator::plan::{self, Options};
+use harness_orchestra::plan::{self, Options};
 use cordata_orchestrator::synthesizer::{self, CowIsolation, FileSynthesis, check, create, harvest, sweep};
 use cordata_orchestrator::testkit::{PoolQuota, ScriptedWorker, TestPool, runnable};
-use cordata_orchestrator::worker::WorkerResult;
+use harness_orchestra::WorkerResult;
 use serde_json::{Value, json};
 use store_sqlite::SqliteStore;
 

@@ -1004,10 +1004,10 @@ name = "cordata-relay"
 version = "0.5.0"
 dependencies = [
  "cordata-doctor",
- "cordata-orchestrator",
  "cordata-quota",
  "harness-checkpoints",
  "harness-notify",
+ "harness-orchestra",
  "harness-security",
  "harness-ui-model",
  "libc",
@@ -1038,6 +1038,7 @@ dependencies = [
  "harness-store",
  "harness-ui-model",
  "libc",
+ "pipeline-coding",
  "remote-ec2",
  "remote-ssh",
  "sandbox-seatbelt",

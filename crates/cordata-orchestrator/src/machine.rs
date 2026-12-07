@@ -18,7 +18,7 @@ pub use harness_orchestra::transport::{ControlRequest, Isolation, RunControls};
 pub use harness_protocol::TERMINAL;
 pub use pipeline_coding::{PLAN_BRIEF, Research, Synthesis, Verified, across_families, draft_schema, walkthrough};
 
-use crate::audit::AuditEnv;
+use pipeline_coding::audit::AuditEnv;
 use crate::checkpoints::Checkpoints;
 use crate::dispatch::{self, Candidate, Outcome};
 use crate::executor::Runnable;
@@ -27,7 +27,7 @@ use crate::knowledge::Knowledge;
 /// A [`dispatch::Dispatcher`] (the learned policy) plus the workers its candidates run on.
 pub struct DispatchRoster<'d> {
     pub dispatcher: &'d mut dyn dispatch::Dispatcher,
-    pub workers: HashMap<String, Arc<dyn crate::worker::Worker>>,
+    pub workers: HashMap<String, Arc<dyn harness_orchestra::Worker>>,
     pub profile: HashMap<String, (i64, f64)>,
 }
 

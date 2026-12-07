@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use harness_checkpoints::Store;
-use cordata_orchestrator::audit::{AuditEnv, PatternGuard};
+use pipeline_coding::audit::{AuditEnv, PatternGuard};
 use cordata_orchestrator::checkpoints::GitCheckpoints;
 use cordata_orchestrator::machine::{self, ControlRequest, Machine, Research, RunConfig, RunControls, StaticRoster, Synthesis, Verified, World};
 use cordata_orchestrator::testkit::{PoolQuota, ScriptedWorker, TestPool, runnable};
-use cordata_orchestrator::worker::{TaskPacket, WorkerResult};
+use harness_orchestra::{TaskPacket, WorkerResult};
 use serde_json::{Value, json};
 use store_sqlite::SqliteStore;
 
@@ -664,7 +664,7 @@ async fn an_unanswered_screen_leaves_the_pattern_guard_in_charge_and_warns() {
 #[test]
 fn planners_alternate_families_so_a_retry_goes_to_another_cli() {
     use cordata_orchestrator::testkit::{ScriptedWorker, runnable};
-    let w = ScriptedWorker::new("w", |_, _| cordata_orchestrator::worker::WorkerResult::new("w", "completed"));
+    let w = ScriptedWorker::new("w", |_, _| harness_orchestra::WorkerResult::new("w", "completed"));
     let ranked = vec![
         runnable(&w, "flash", "antigravity", "google"),
         runnable(&w, "pro", "antigravity", "google"),

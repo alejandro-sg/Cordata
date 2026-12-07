@@ -9,7 +9,7 @@ use cordata_orchestrator::bandit::Bandit;
 use cordata_orchestrator::dispatch::{Candidate, Dispatcher, LearnedDispatcher, Mode, Outcome, Spec, tier_rank};
 use cordata_orchestrator::executor::Runnable;
 use cordata_orchestrator::machine::Roster;
-use cordata_orchestrator::worker::Worker;
+use harness_orchestra::Worker;
 use cordata_quota::Ledger;
 use sha1::{Digest, Sha1};
 

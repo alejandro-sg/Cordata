@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use peer_bus::{Bus, mcp};
-use cordata_orchestrator::worker::{EventSink, Role, TaskPacket, Worker, WorkerEvent};
+use harness_orchestra::{EventSink, Role, TaskPacket, Worker, WorkerEvent};
 use cordata_orchestrator::workers::claude;
 use cordata_orchestrator::workers::cli::Seatbelt;
 use cordata_orchestrator::workers::egress::Egress;

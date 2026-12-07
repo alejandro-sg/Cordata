@@ -16,7 +16,7 @@ harness-ui-model = { path = "../../crates/harness-ui-model" }
 harness-security = { path = "../../crates/harness-security" }
 harness-checkpoints = { path = "../../crates/harness-checkpoints" }
 cordata-doctor = { path = "../cordata-doctor" }
-cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
+harness-orchestra = { path = "../../crates/harness-orchestra" }
 cordata-quota = { path = "../cordata-quota" }
 # The relay renders its brief with the workers' untrusted-data fence.
 worker-cli = { path = "../../crates/worker-cli" }

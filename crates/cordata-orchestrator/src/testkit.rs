@@ -12,7 +12,7 @@ use harness_orchestra::{Allowance, EnvelopeState, Headroom, PoolState, QuotaLedg
 use crate::checkpoints::{Checkpoints, RestoreReport, Snapshot};
 use crate::dispatch::Candidate;
 use crate::executor::Runnable;
-use crate::worker::{EventSink, TaskPacket, Worker, WorkerResult};
+use harness_orchestra::{EventSink, TaskPacket, Worker, WorkerResult};
 
 type Handler = Box<dyn Fn(&TaskPacket, usize) -> WorkerResult + Send + Sync>;
 
