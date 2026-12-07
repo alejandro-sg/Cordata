@@ -30,7 +30,7 @@ pub fn live_models(environ: &std::collections::HashMap<String, String>) -> Optio
     use std::path::Path;
     let candidates = [
         environ.get(BINARY_ENV).cloned(),
-        environ.get("PATH").and_then(|p| p.split(':').map(|d| Path::new(d).join("agy")).find(|b| b.is_file()).map(|b| b.to_string_lossy().into_owned())),
+        environ.get("PATH").and_then(|p| p.split(':').filter(|d| d.starts_with('/')).map(|d| Path::new(d).join("agy")).find(|b| b.is_file()).map(|b| b.to_string_lossy().into_owned())),
         environ.get("HOME").map(|h| format!("{h}/.local/bin/agy")),
     ];
     let binary = candidates.into_iter().flatten().find(|b| !b.is_empty() && Path::new(b).is_file())?;

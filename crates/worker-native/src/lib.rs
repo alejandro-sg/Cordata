@@ -162,9 +162,9 @@ pub fn decide(info: &PermissionInfo, root: &Path, scope: &[String]) -> Option<St
 }
 
 /// A provider error that means the account's limit, not the task.
+/// The provider's own limit wording only (worker-cli's, R7): a tool error that mentions "quota" is not one.
 fn is_limit(error: &str) -> bool {
-    let e = error.to_ascii_lowercase();
-    e.contains("429") || e.contains("rate limit") || e.contains("usage limit") || e.contains("quota") || e.contains("too many requests")
+    worker_cli::cli::rate_limit(error)
 }
 
 /// How many times a turn cut off at the engine's round limit is continued on the same session.
@@ -446,6 +446,7 @@ mod tests {
         assert!(is_limit("HTTP 429 Too Many Requests"));
         assert!(is_limit("weekly usage limit reached"));
         assert!(!is_limit("tests failed"));
+        assert!(!is_limit("error: unresolved import `cordata_quota`"), "a crate's name is no limit");
     }
 
     struct StubSandbox;
