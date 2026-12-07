@@ -84,8 +84,6 @@ impl Workspace {
             debug_log: self.debug_log.clone(),
             model: None,
             history: true,
-            extra_tools: Default::default(),
-            sandbox: Default::default(),
         });
         let number = self.next_number;
         self.next_number += 1;

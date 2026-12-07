@@ -10,7 +10,6 @@ publish = false
 default = ["mac"]
 mac = ["dep:sandbox-seatbelt"]
 linux = ["dep:sandbox-linux"]
-remote = ["dep:remote-ssh"]
 
 [dependencies]
 harness-context = { path = "../harness-context" }
@@ -23,9 +22,6 @@ harness-security = { path = "../harness-security" }
 harness-tools = { path = "../harness-tools" }
 sandbox-seatbelt = { path = "../sandbox-seatbelt", optional = true }
 sandbox-linux = { path = "../sandbox-linux", optional = true }
-remote-ssh = { path = "../remote-ssh", optional = true }
-serde.workspace = true
-toml.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 

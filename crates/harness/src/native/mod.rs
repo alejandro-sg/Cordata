@@ -97,13 +97,13 @@ pub(crate) async fn run(options: SessionOptions, commands: Commands, events: Eve
                 network: false,
                 timeout: Duration::from_secs(10),
             };
-            let sandbox = options.sandbox.0.clone().unwrap_or_else(default_sandbox);
+            let sandbox = default_sandbox();
             let (mcp_mgr, mut startup) = mcp::McpManager::start(servers, &*sandbox, &mcp_confinement).await;
             startup.held = held;
             let (hooks, held_hooks) = HooksRegistry::load_for_workspace(&options.cwd, &approvals);
             let startup_notices: Vec<String> = startup.notices().into_iter().chain(held_hooks).collect();
 
-            let tools = registry(Arc::new(mcp_mgr).as_tools(), &options.extra_tools);
+            let tools = registry(Arc::new(mcp_mgr).as_tools());
 
             let setup = Setup {
                 env,
@@ -129,18 +129,10 @@ pub(crate) async fn run(options: SessionOptions, commands: Commands, events: Eve
     }
 }
 
-/// The tools a session gets: the built-in ones, the MCP servers', then the project's own (the facade's `Harness::tool`,
-/// M11), which go through the same guard, approvals and sandbox. A project tool never replaces one already there.
-pub(crate) fn registry(mcp: Vec<Box<dyn harness_core::tool::Tool>>, extra: &crate::session::ExtraTools) -> harness_core::tool::ToolRegistry {
+/// The tools a session gets: the built-in ones, then the MCP servers'.
+fn registry(mcp: Vec<Box<dyn harness_core::tool::Tool>>) -> harness_core::tool::ToolRegistry {
     let mut tools = harness_tools::default_registry();
     tools.extend_boxed(mcp);
-    let fresh: Vec<Box<dyn harness_core::tool::Tool>> = extra
-        .0
-        .iter()
-        .filter(|t| tools.get(&t.spec().name).is_none())
-        .map(|t| Box::new(crate::builder::Shared(t.clone())) as Box<dyn harness_core::tool::Tool>)
-        .collect();
-    tools.extend_boxed(fresh);
     tools
 }
 
