@@ -258,7 +258,7 @@ impl<'a> LearnedDispatcher<'a> {
                 (s.roles.contains(gate_role) || s.roles.contains(role))
                     && !exclude.contains(&s.candidate.model_family)
                     && (self.available)(s)
-                    && self.quota.is_none_or(|l| !matches!(l.level(&s.candidate.family, s.candidate.model.as_deref()), "hard" | "exhausted"))
+                    && self.quota.is_none_or(|l| !matches!(l.level(&s.candidate.family, s.candidate.model.as_deref()), "hard" | "exhausted" | "unknown"))
             })
             .collect()
     }

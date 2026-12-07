@@ -607,6 +607,8 @@ impl Ledger {
             0.0
         });
         let rows = self.usage_rows(&pool.pool_id, now - horizon);
+        // The meter could not be read (a locked or broken database): say so, not "exhausted" (R13). The pool is not
+        // offered while unknown, and a pause says why.
         let Ok(rows) = rows else {
             return PoolState {
                 pool_id: pool.pool_id.clone(),
@@ -614,8 +616,8 @@ impl Ledger {
                 unit: pool.unit,
                 used: 0.0,
                 limit: None,
-                pct: 1.0,
-                level: "exhausted",
+                pct: 0.0,
+                level: "unknown",
                 window_seconds: pool.window_seconds,
                 weekly_used: 0.0,
                 weekly_limit: None,
