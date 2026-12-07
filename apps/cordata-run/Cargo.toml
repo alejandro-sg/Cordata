@@ -35,7 +35,6 @@ cordata-doctor = { path = "../cordata-doctor" }
 cordata-evolve = { path = "../cordata-evolve" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
 cordata-quota = { path = "../cordata-quota" }
-cordata-shunt = { path = "../cordata-shunt" }
 harness-orchestra = { path = "../../crates/harness-orchestra" }
 harness-routing = { path = "../../crates/harness-routing" }
 # The learning gate (adoption log, revert); only L4 hosts may depend on it.

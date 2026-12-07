@@ -8,7 +8,7 @@ Index and operational invariants for coding agents working on Cordata. Keep this
 
 | Command | Purpose |
 |---|---|
-| `make tui-build` | Release-builds every crate except the native app's (with `cordata-run/aws`), including the binaries `cordata` runs: `acp-tui`, `cordata-run`, `cordata-doctor`, `cordata-floorplan`, `cordata-shunt`, `cordata-bus` |
+| `make tui-build` | Release-builds every crate except the native app's (with `cordata-run/aws`), including the binaries `cordata` runs: `acp-tui`, `cordata-run`, `cordata-doctor`, `cordata-floorplan`, `cordata-bus` |
 | `make verify` | `scripts/verify.sh`: secrets scan, `scripts/check-layers.sh`, `check-no-ambient-env.sh`, `check-no-acp-core.sh`, `check-file-sizes.sh 1200 crates apps`, then `make tui-test`; `ARGS=--all` adds `make app-test`. Exit 0 or fail |
 | `make app-check` | clippy `-D warnings` on the app's packages only (`cordata-app`, `cordata-view`, `cordata-theme`), cargo-deny on the whole workspace, gpui snapshot proof (network once) |
 | `make app-check-offline` | The offline half of `app-check`: that clippy and `cargo deny --frozen check bans licenses sources` |
@@ -26,7 +26,7 @@ Index and operational invariants for coding agents working on Cordata. Keep this
 
 ## 2. Invariants & Persistent Gotchas
 
-1. **Rust only**: the agent, orchestrator, ledger and checkpoints are Rust (`crates/`, `apps/`). No Python, no Discord, no daemon (exceptions: the per-run egress proxy `harness-egress` for `orchestrator.egress`, which lives as long as its run, and the ntfy server on a Cordata box). `proto/` holds only a shared test fixture.
+1. **Rust only**: the agent, orchestrator, ledger and checkpoints are Rust (`crates/`, `apps/`). No Python, no Discord, no daemon (exceptions: the per-run egress proxy `harness-egress` for the coding workers, which lives as long as its run, and the ntfy server on a Cordata box). `proto/` holds only a shared test fixture.
 2. **Zero Plaintext Secrets**: Never write API keys or tokens into `.env`, code, or tests. Keys reside in the laptop's Keychain (`make key`, `scripts/store-key.sh`), or in memory or `systemd-creds` on a Cordata box, pushed from that Keychain.
 3. **No Unfenced File Reads**: Files over 1,200 lines are read as an outline first (`OUTLINE_LINES`, `crates/harness-core/src/tool.rs`). Tool output over 6,000 characters is offloaded to `~/.cordata/offloaded/` (`DEFAULT_OFFLOAD_CHARS`, `crates/harness-context/src/offload.rs`). Colocated self-contained pods under 1,200 lines are preferred for maximum LLM attention locality.
 4. **Hermetic Testing**: `cargo test` must pass offline with no model and no provider key. Tests that need a real CLI or sandbox skip when it is absent.

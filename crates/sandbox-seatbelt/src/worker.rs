@@ -82,8 +82,8 @@ pub fn agy_home_rules(home: &str) -> Vec<String> {
 }
 
 /// The folders Cordata makes in the shared temporary roots (`/private/tmp`, the orchestrator's `$TMPDIR`, a clone's
-/// parent): other steps' copy-on-write clones (`cordata-sandbox-*`), other workers' and commands' private `TMPDIR`s,
-/// shunt spools. A worker writes none of them except `own_tmp`, its own private `TMPDIR`; its own clone is opened by
+/// parent): other steps' copy-on-write clones (`cordata-sandbox-*`) and other workers' and commands' private
+/// `TMPDIR`s. A worker writes none of them except `own_tmp`, its own private `TMPDIR`; its own clone is opened by
 /// its scope rules, which follow these lines. Other temporary files stay writable (for tools that ignore `TMPDIR`).
 pub fn private_temp_lines(own_tmp: &str, shared_roots: &[String]) -> Vec<String> {
     let mut roots = vec!["/private/tmp".to_owned()];

@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cordata_shunt::install::{read_settings, shell_quote, write_settings_rebased};
+use crate::settings_file::{read_settings, shell_quote, write_settings_rebased};
 use serde_json::{Value, json};
 
 use super::relay_dir;

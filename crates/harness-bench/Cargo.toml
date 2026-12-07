@@ -11,7 +11,6 @@ publish = false
 harness-repomap = { path = "../harness-repomap" }
 harness-context = { path = "../harness-context" }
 harness-protocol = { path = "../harness-protocol" }
-shunt-core = { path = "../shunt-core" }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

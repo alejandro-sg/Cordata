@@ -37,8 +37,7 @@ process.
 | `apps/cordata-quota` | quota pools, usage and spend envelopes in `state.db` (harness RFC M6a) |
 | `crates/harness-checkpoints` | the shadow-git checkpoint store behind the orchestrator's rollbacks (M6d) |
 | `crates/harness-orchestra`, `crates/pipeline-coding` | L2: the orchestrator kernel (plan DAG, executor, tape, handoff, recovery); L3: the coding phases (research, audit, conformance) (harness RFC M6a–c) |
-| `crates/worker-cli`, `crates/worker-native`, `crates/isolation-cow` | the `claude` and `agy` workers and the vault gate; the Ollama Cloud worker; the APFS clonefile waves (M6d) |
-| `crates/shunt-core`, `apps/cordata-shunt` | no I/O: the deny-only policy for a subscription CLI's PreToolUse hook (which reads would put an oversized file into the model's context); the `cordata shunt` binary: the hook for `claude`, `agy` and `grok`, its `install`, the `bulk_read` MCP server that answers on Ollama, and its ledger |
+| `crates/worker-cli`, `crates/worker-native`, `crates/isolation-cow` | the `claude` and `agy` workers and their network route; the Ollama Cloud worker; the APFS clonefile waves (M6d) |
 | `crates/cordata-orchestrator` | plan → dispatch → execute → harden → audit, the dispatcher and bandit, knowledge, the synthesizer, and compatibility re-exports of `harness-orchestra`, `pipeline-coding` and `worker-cli` |
 | `apps/cordata-relay` | the subscription relay (S13): Claude status-line meter and notices, `relay install`, the brief and hand-off to agy/grok (`relay.targets`); also the bounded child-process runner `proc` that `cordata-run` re-exports |
 | `apps/cordata-run` | `cordata run` (with its pre-flight checks), `status`, `show`, `review`, `land`, `reject`, `board`, `resume`, `pause`, `stop`, `answer`, `attach`, `export`, `evolve`, `learn`, `relay`, `remote`, and the box's `serve-ssh`, `idle-check` and `install-box` |
@@ -53,11 +52,11 @@ process.
 | `apps/cordata-floorplan` | `cordata floorplan`: an architectural map of a project with the files being worked on, in the terminal or as HTML |
 | `apps/cordata-doctor` | `cordata doctor`, including `--docs` (which doc sections are stale) |
 | `crates/cordata-guard` | `cordata-secrets` (no credential in git: `make secrets`, the pre-commit hook, `make verify`) |
-| `crates/harness-bench` | the hermetic token, repo-map and shunt baseline (`bench/baseline.json`), checked with `--check`, and the release timings `scripts/bench.sh` runs |
+| `crates/harness-bench` | the hermetic token and repo-map baseline (`bench/baseline.json`), checked with `--check`, and the release timings `scripts/bench.sh` runs |
 | `crates/harness-security` | L1: the environment and home validation, the one redactor, credentials and the Keychain, the guard by `ToolKind`, the person's policy, the auto judge, the hooks spec and the kill switch (harness RFC M2a, M3a) |
 | `crates/harness-protocol` | L0: run events, control lines, tool kinds every crate agrees on (harness RFC M1b) |
 | `crates/harness-sandbox`, `crates/sandbox-seatbelt` | the Sandbox, CowCopy and PeerAuth traits (L1), and the one Seatbelt profile builder for chat and workers (L3; harness RFC M2b), and the H-09 egress rules compiled to an offline profile plus a route to the proxy (M9c; `cordata run` uses them when `orchestrator.egress` lists hosts) |
-| `crates/sandbox-linux`, `crates/harness-egress` | the Linux bubblewrap backend (behind the `harness` feature `linux`, which no shipped binary enables) and the per-run allow-only egress proxy for `orchestrator.egress` (harness RFC R0a, R0b) |
+| `crates/sandbox-linux`, `crates/harness-egress` | the Linux bubblewrap backend (behind the `harness` feature `linux`, which no shipped binary enables) and the per-run allow-only egress proxy for the coding workers (harness RFC R0a, R0b) |
 | `crates/cordata-view`, `cordata-theme`, `cordata-app` | state and palette shared by both front ends; the native window, its field view and its menu bar item (`cordata-view`'s `field`, `runs` and `tray` are the pure models) |
 
 ## A turn

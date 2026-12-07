@@ -6,6 +6,7 @@
 
 mod beneath;
 pub mod builtin;
+mod outline;
 
 use std::path::PathBuf;
 

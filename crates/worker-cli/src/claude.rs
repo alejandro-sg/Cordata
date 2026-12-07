@@ -15,7 +15,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::cli::{CliWorker, Dialect, LineParser, ParserState};
-use super::vault::Egress;
+use super::egress::Egress;
 use harness_orchestra::worker::{TaskPacket, WorkerEvent};
 
 pub const BINARY_ENV: &str = "CORDATA_CLAUDE_BIN";
@@ -109,64 +109,6 @@ fn without_dialect(schema: &Value) -> Value {
         obj.remove("$schema");
     }
     schema
-}
-
-/// The shunt's tools (`cordata_shunt`), allowed only when the worker was given the shunt (shunt plan S8).
-pub const SHUNT_TOOLS: [&str; 6] = [
-    "mcp__cordata_shunt__outline",
-    "mcp__cordata_shunt__bulk_read",
-    "mcp__cordata_shunt__summarize_log",
-    "mcp__cordata_shunt__summarize_diff",
-    "mcp__cordata_shunt__draft_code",
-    "mcp__cordata_shunt__draft_tests",
-];
-
-/// The shunt's MCP server, by absolute path. A task extension: present only when `shunt.enabled` is set.
-///
-/// A confined worker cannot write `~/.cordata`, so its hook and MCP server write their ledger lines to `spool` (a
-/// per-call file in the temporary folder, named in `CORDATA_SHUNT_LEDGER`); the runner, outside the sandbox, moves
-/// them into `ledger` after the call.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ShuntGrant {
-    pub command: std::path::PathBuf,
-    pub ledger: Option<std::path::PathBuf>,
-    pub spool: Option<std::path::PathBuf>,
-    /// The user's shunt settings (`modes.toml`). The runner gives each call a copy outside `~/.cordata`, named in
-    /// `CORDATA_SHUNT_CONFIG`, so a confined worker's hook and server keep the user's limits and model.
-    pub config: Option<std::path::PathBuf>,
-}
-
-/// The variable naming the file the shunt's hook and MCP server append their ledger lines to.
-pub const SHUNT_LEDGER_ENV: &str = "CORDATA_SHUNT_LEDGER";
-
-/// The variable naming the shunt settings file the hook and MCP server read instead of the Cordata home's.
-pub const SHUNT_CONFIG_ENV: &str = "CORDATA_SHUNT_CONFIG";
-
-impl ShuntGrant {
-    fn server(&self) -> Value {
-        let mut server = serde_json::json!({"command": self.command.display().to_string(), "args": ["mcp"]});
-        let env: serde_json::Map<String, Value> = self.env().into_iter().map(|(k, v)| (k.to_owned(), Value::String(v))).collect();
-        if !env.is_empty() {
-            server["env"] = Value::Object(env);
-        }
-        server
-    }
-
-    fn env(&self) -> Vec<(&'static str, String)> {
-        let named = [(SHUNT_LEDGER_ENV, &self.spool), (SHUNT_CONFIG_ENV, &self.config)];
-        named.into_iter().filter_map(|(k, v)| v.as_ref().map(|p| (k, p.display().to_string()))).collect()
-    }
-
-    /// The deny hook, passed with `--settings`: `--setting-sources user` keeps a project's hooks out, so without it a
-    /// worker had the shunt's tools but nothing ever sent a big read to them. Same entry `cordata-shunt install` writes.
-    fn settings(&self) -> Value {
-        let quote = |s: &std::path::Path| format!("'{}'", s.display().to_string().replace('\'', "'\\''"));
-        let spool: String = self.env().into_iter().map(|(k, v)| format!("{k}={} ", quote(std::path::Path::new(&v)))).collect();
-        serde_json::json!({"hooks": {"PreToolUse": [{
-            "matcher": "Read|Bash",
-            "hooks": [{"type": "command", "command": format!("{spool}{} hook --host claude", quote(&self.command)), "timeout": 10}],
-        }]}})
-    }
 }
 
 // `sudo` and `rm -rf` are denied too; kept separate so the table above stays aligned with the Python tuple's first block.
@@ -764,10 +706,6 @@ impl Dialect for ClaudeDialect {
                 &BUS_TOOLS[..]
             });
         }
-        let shunt = task.extensions.get::<ShuntGrant>();
-        if shunt.is_some() {
-            allowed.extend(&SHUNT_TOOLS[..]);
-        }
         let denied: Vec<&str> = DENIED_TOOLS
             .iter()
             .chain(DENIED_MORE.iter())
@@ -798,16 +736,12 @@ impl Dialect for ClaudeDialect {
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
-        // An explicit config is required with `--strict-mcp-config`: the bus and the shunt when granted, else none.
-        let mut mcp = task
+        // An explicit config is required with `--strict-mcp-config`: the bus when granted, else none.
+        let mcp = task
             .extensions
             .get::<peer_bus::BusGrant>()
             .map(|bus| bus.mcp_config())
             .unwrap_or_else(|| serde_json::json!({"mcpServers": {}}));
-        if let Some(shunt) = shunt {
-            mcp["mcpServers"]["cordata_shunt"] = shunt.server();
-            argv.extend(["--settings".into(), shunt.settings().to_string()]);
-        }
         argv.extend(["--mcp-config".into(), mcp.to_string()]);
         if let Some(usd) = task.budget_usd {
             argv.extend(["--max-budget-usd".into(), py_g(usd)]);
@@ -958,32 +892,5 @@ mod tests {
         let argv = ClaudeDialect.build_argv("claude", &task, None, None);
         let schema = argv.windows(2).find(|w| w[0] == "--json-schema").map(|w| w[1].clone()).unwrap();
         assert!(!schema.contains("$schema") && schema.contains("object"), "{schema}");
-    }
-
-    #[test]
-    fn the_shunt_joins_the_mcp_config_only_when_granted() {
-        let mut task = TaskPacket::new("t", harness_orchestra::Role::Execute, "do it", "/tmp");
-        let plain = ClaudeDialect.build_argv("claude", &task, None, None);
-        assert!(!plain.iter().any(|a| a.contains("cordata_shunt")));
-        task.extensions.insert(ShuntGrant { command: "/opt/bin/cordata-shunt".into(), ..Default::default() });
-        let argv = ClaudeDialect.build_argv("claude", &task, None, None);
-        let after = |flag: &str| argv.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone()).unwrap();
-        let mcp: Value = serde_json::from_str(&after("--mcp-config")).unwrap();
-        assert_eq!(mcp["mcpServers"]["cordata_shunt"], json!({"command": "/opt/bin/cordata-shunt", "args": ["mcp"]}));
-        assert!(after("--allowedTools").split(',').any(|t| t == "mcp__cordata_shunt__bulk_read"));
-        let settings: Value = serde_json::from_str(&after("--settings")).unwrap();
-        let hook = &settings["hooks"]["PreToolUse"][0];
-        assert_eq!(hook["matcher"], "Read|Bash");
-        assert_eq!(hook["hooks"][0]["command"], "'/opt/bin/cordata-shunt' hook --host claude");
-        assert!(!plain.iter().any(|a| a == "--settings"), "no hook without the grant");
-
-        task.extensions.insert(ShuntGrant { command: "/opt/bin/cordata-shunt".into(), ledger: None, spool: Some("/tmp/s 1.jsonl".into()), config: Some("/tmp/m.toml".into()) });
-        let argv = ClaudeDialect.build_argv("claude", &task, None, None);
-        let after = |flag: &str| argv.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone()).unwrap();
-        let mcp: Value = serde_json::from_str(&after("--mcp-config")).unwrap();
-        assert_eq!(mcp["mcpServers"]["cordata_shunt"]["env"][SHUNT_LEDGER_ENV], "/tmp/s 1.jsonl");
-        assert_eq!(mcp["mcpServers"]["cordata_shunt"]["env"][SHUNT_CONFIG_ENV], "/tmp/m.toml");
-        let settings: Value = serde_json::from_str(&after("--settings")).unwrap();
-        assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "CORDATA_SHUNT_LEDGER='/tmp/s 1.jsonl' CORDATA_SHUNT_CONFIG='/tmp/m.toml' '/opt/bin/cordata-shunt' hook --host claude");
     }
 }
