@@ -10,10 +10,12 @@
 //! targeted read and is always allowed: it is how the model re-reads the part it needs to edit.
 
 mod map;
+mod outline;
 pub mod prompt;
 pub mod shell;
 
 pub use map::{Host, hook};
+pub use outline::outline;
 pub use shell::{Segment, parse};
 
 use serde_json::Value;

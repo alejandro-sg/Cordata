@@ -14,6 +14,7 @@ harness-core = { path = "../harness-core" }
 harness-protocol = { path = "../harness-protocol" }
 harness-sandbox = { path = "../harness-sandbox" }
 harness-security = { path = "../harness-security" }
+shunt-core = { path = "../shunt-core" }
 futures.workspace = true
 ignore.workspace = true
 regex.workspace = true

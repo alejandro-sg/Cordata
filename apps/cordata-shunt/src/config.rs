@@ -85,23 +85,6 @@ pub fn user_file(home: &Path) -> PathBuf {
     home.join("shunt").join("modes.toml")
 }
 
-/// Decision 7 (revised 2026-12-06): Ollama only. An `ollama_cloud::` model (Ollama Cloud, with Cordata's Keychain key)
-/// or a model the local daemon runs. Any other provider is refused, and so is a `:cloud` / `-cloud` tag, which the local
-/// daemon would forward to Ollama Cloud by a route that bypasses the explicit prefix. `None` when allowed, else why not.
-pub fn ollama_only(model: &str) -> Option<String> {
-    if model.strip_prefix("ollama_cloud::").is_some_and(|m| !m.trim().is_empty()) {
-        return None;
-    }
-    let lower = model.to_ascii_lowercase();
-    if lower.contains("cloud") {
-        return Some(format!("{model}: name an Ollama Cloud model as `ollama_cloud::<model>` (decision 7)"));
-    }
-    if harness_providers::OllamaChat::for_model(model).is_none() {
-        return Some(format!("{model}: not an Ollama model; the shunt sends file text only to Ollama (decision 7)"));
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,16 +95,6 @@ mod tests {
         assert_eq!(config.policy(), Policy::default());
         assert!(config.mode_for_tool("bulk_read").is_some());
         assert_eq!(config.modes.len(), 5);
-        assert!(ollama_only(&config.backend.model).is_none(), "{}", config.backend.model);
-    }
-
-    #[test]
-    fn only_ollama_models_are_allowed() {
-        for model in ["kimi-k3:cloud", "gpt-oss:120b-cloud", "ollama_cloud::", "claude-sonnet-5-5", "gpt-5", "gemini-3-pro"] {
-            assert!(ollama_only(model).is_some(), "{model}");
-        }
-        assert!(ollama_only("qwen3:8b").is_none());
-        assert!(ollama_only("ollama_cloud::deepseek-v4.1-flash").is_none());
     }
 
     #[test]

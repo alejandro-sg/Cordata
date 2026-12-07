@@ -3,19 +3,29 @@
 //! Fails open on its own errors (an event it cannot parse is allowed): the credential check needs no I/O and runs on
 //! every event that parses, and a size shunt that blocks a session on a bug would be worse than one that misses.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde_json::Value;
-use shunt_core::{Decision, Event, Host, Policy, decide, hook};
+use shunt_core::{Decision, Event, Host, Measurement, Policy, decide, hook};
 
 use crate::files;
 
 /// The decision for one event document, with file I/O against `default_cwd` when the event names no `cwd`.
 pub fn run(policy: Policy, doc: &Value, default_cwd: &Path) -> (Decision, Event) {
+    let (decision, event, _) = run_measured(policy, doc, default_cwd);
+    (decision, event)
+}
+
+/// [`run`], with every measurement it took by path, so a deny's estimate does not read the same files again.
+fn run_measured(policy: Policy, doc: &Value, default_cwd: &Path) -> (Decision, Event, HashMap<String, Option<Measurement>>) {
     let event = Event::from_host(doc);
     let cwd = event.cwd.as_deref().map(Path::new).unwrap_or(default_cwd).to_path_buf();
-    let decision = decide(policy, &event, |p| files::measure(&files::resolve(p, &cwd)), |p| files::outline(&files::resolve(p, &cwd)));
-    (decision, event)
+    let measured = RefCell::new(HashMap::new());
+    let measure = |p: &str| *measured.borrow_mut().entry(p.to_owned()).or_insert_with(|| files::measure(&files::resolve(p, &cwd)));
+    let decision = decide(policy, &event, measure, |p| files::outline(&files::resolve(p, &cwd)));
+    (decision, event, measured.into_inner())
 }
 
 /// The text printed for `input` (the raw stdin), and for a deny the subscription tokens it kept out (estimated: the
@@ -24,12 +34,12 @@ pub fn respond(host: Host, policy: Policy, input: &str, default_cwd: &Path) -> (
     let Ok(doc) = serde_json::from_str::<Value>(input) else {
         return (hook(host, &Decision::Allow).to_string(), None);
     };
-    let (decision, event) = run(policy, &doc, default_cwd);
+    let (decision, event, measured) = run_measured(policy, &doc, default_cwd);
     let cwd = event.cwd.as_deref().map(Path::new).unwrap_or(default_cwd).to_path_buf();
     let avoided = match decision {
         Decision::Deny { .. } => shunt_core::reads(&event)
             .iter()
-            .filter_map(|r| files::measure(&files::resolve(&r.path, &cwd)).map(|m| m.capped(r)))
+            .filter_map(|r| measured.get(&r.path).copied().unwrap_or_else(|| files::measure(&files::resolve(&r.path, &cwd))).map(|m| m.capped(r)))
             .filter_map(|m| m.bytes)
             .map(|b| b as u64 / 4)
             .sum(),

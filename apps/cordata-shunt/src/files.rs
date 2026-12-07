@@ -10,10 +10,10 @@ const SCAN_LIMIT: u64 = 64 << 20;
 
 /// `path` against `cwd` when relative, `~/` against the user's home.
 pub fn resolve(path: &str, cwd: &Path) -> PathBuf {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Some(home) = harness_security::env::user_home() {
-            return home.join(rest);
-        }
+    if let Some(rest) = path.strip_prefix("~/")
+        && let Some(home) = harness_security::env::user_home()
+    {
+        return home.join(rest);
     }
     let p = Path::new(path);
     if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) }
@@ -32,7 +32,7 @@ pub fn measure(path: &Path) -> Option<Measurement> {
     let mut last = b'\n';
     loop {
         let buf = match reader.fill_buf() {
-            Ok(b) if b.is_empty() => break,
+            Ok([]) => break,
             Ok(b) => b,
             Err(_) => return Some(Measurement { bytes: Some(bytes), lines: None }),
         };
@@ -56,7 +56,7 @@ pub fn read_text(path: &Path) -> Option<String> {
 
 /// The outline a deny quotes.
 pub fn outline(path: &Path) -> Option<String> {
-    read_text(path).map(|text| harness_tools::builtin::outline(&text))
+    read_text(path).map(|text| shunt_core::outline(&text))
 }
 
 /// A path the answering server may read: inside `root` once symlinks are resolved, and not a credential file.

@@ -2,7 +2,8 @@
 //!
 //! Methods: `initialize`, `ping`, `tools/list`, `tools/call`; notifications get no reply. Tools: `outline` (no model)
 //! and one per mode in `modes.toml`. A mode tool takes `paths` inside the project and a `question`, reads the files
-//! here, and asks the Ollama model. The subscription model sees only the answer.
+//! here, and asks the Ollama model. The subscription model sees only the answer. The Ollama [`Answerer`] lives in the
+//! `cordata-shunt-mcp` binary, so the hook links no model client.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use shunt_core::prompt::{self, FileText};
 
-use crate::config::{self, Config};
+use crate::config::Config;
 use crate::{files, ledger};
 
 pub const SERVER_NAME: &str = "cordata_shunt";
@@ -26,48 +27,6 @@ pub struct Answer {
     pub text: String,
     /// `(input, output)` tokens when the provider reported them.
     pub usage: Option<(u64, u64)>,
-}
-
-/// The local Ollama daemon through `harness-providers` (no second HTTP client).
-pub struct OllamaModel {
-    runtime: tokio::runtime::Runtime,
-}
-
-impl OllamaModel {
-    pub fn new() -> Result<Self, String> {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-        Ok(Self { runtime })
-    }
-}
-
-impl Answerer for OllamaModel {
-    fn answer(&self, model: &str, system: &str, user: &str) -> Result<Answer, String> {
-        use futures::StreamExt as _;
-        use harness_core::provider::{Delta, Provider as _};
-        if let Some(why) = config::ollama_only(model) {
-            return Err(why);
-        }
-        let provider = harness_providers::GenaiProvider::new(model).map_err(|e| e.to_string())?;
-        self.runtime.block_on(async {
-            let history = vec![harness_protocol::Msg::User { text: user.to_owned() }];
-            let mut stream = provider
-                .stream(system, history, &[])
-                .await
-                .map_err(|e| match model.strip_prefix("ollama_cloud::") {
-                    Some(_) => format!("{model} on Ollama Cloud: {e} (key: `make key` stores cordata-ollama-api-key)"),
-                    None => format!("{model} on the local Ollama daemon: {e} (is it pulled? `ollama pull {model}`)"),
-                })?;
-            let mut answer = Answer::default();
-            while let Some(delta) = stream.next().await {
-                match delta.map_err(|e| e.to_string())? {
-                    Delta::Text(t) => answer.text.push_str(&t),
-                    Delta::Usage(u) => answer.usage = Some((u.input, u.output)),
-                    _ => {}
-                }
-            }
-            Ok(answer)
-        })
-    }
 }
 
 pub struct Server<A: Answerer> {
@@ -220,7 +179,7 @@ mod tests {
     }
 
     fn server(dir: &Path) -> Server<Extract> {
-        Server { config: Config::parse(config::BUILT_IN).unwrap(), root: dir.to_path_buf(), home: Some(dir.join("home")), answerer: Extract }
+        Server { config: Config::parse(crate::config::BUILT_IN).unwrap(), root: dir.to_path_buf(), home: Some(dir.join("home")), answerer: Extract }
     }
 
     fn call(s: &Server<Extract>, name: &str, args: Value) -> Value {
@@ -262,11 +221,5 @@ mod tests {
         assert_eq!(call(&s, "bulk_read", json!({"paths": [".env"]}))["isError"], true);
         assert_eq!(call(&s, "bulk_read", json!({"paths": ["/etc/hosts"]}))["isError"], true);
         assert!(call(&s, "outline", json!({"path": "cfg.rs"}))["content"][0]["text"].as_str().unwrap().contains("pub fn a"));
-    }
-
-    #[test]
-    fn the_real_backend_refuses_a_non_ollama_model_before_any_request() {
-        let err = OllamaModel::new().unwrap().answer("claude-sonnet-5-5", "s", "u").unwrap_err();
-        assert!(err.contains("decision 7"), "{err}");
     }
 }

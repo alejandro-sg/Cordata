@@ -5,7 +5,7 @@ use std::io::{BufRead as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use cordata_shunt::{config::Config, hook, install, ledger, mcp};
+use cordata_shunt::{config::Config, hook, install, ledger};
 
 const USAGE: &str = "usage: cordata-shunt hook --host claude|agy|grok | mcp | install --host H [--user] [--yes] [--print] [--remove] | ledger";
 
@@ -36,6 +36,20 @@ fn cwd() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+/// The binary `mcp` runs (`apps/cordata-shunt-mcp`).
+const MCP_SERVER: &str = "cordata-shunt-mcp";
+
+/// [`MCP_SERVER`] beside this binary (as run, then with links resolved: `make cli` links the binaries), else on an
+/// absolute `PATH` entry.
+fn mcp_server() -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let runnable = |p: &Path| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    let exe = std::env::current_exe().ok();
+    let beside = [exe.clone(), exe.and_then(|e| e.canonicalize().ok())].into_iter().flatten().filter_map(|e| e.parent().map(|d| d.join(MCP_SERVER)));
+    let on_path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).map(|d| d.join(MCP_SERVER)).collect::<Vec<_>>()).unwrap_or_default();
+    beside.chain(on_path).find(|p| runnable(p))
+}
+
 fn run(args: &[String]) -> Result<ExitCode, String> {
     match args.first().map(String::as_str) {
         Some("hook") => {
@@ -52,10 +66,12 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Some("mcp") => {
-            let config = Config::load(home().as_deref())?;
-            let server = mcp::Server { config, root: cwd(), home: home(), answerer: mcp::OllamaModel::new()? };
-            server.serve(std::io::stdin().lock(), std::io::stdout().lock()).map_err(|e| e.to_string())?;
-            Ok(ExitCode::SUCCESS)
+            // The answerer links the model client, so it is its own binary and the hook (every tool call) stays small.
+            // `exec` keeps this process's stdio, folder and environment: the server is what this command always ran.
+            use std::os::unix::process::CommandExt as _;
+            let server = mcp_server().ok_or(format!("{MCP_SERVER} is not beside this binary or on PATH; build it with `make tui-build`"))?;
+            let err = std::process::Command::new(&server).exec();
+            Err(format!("{}: {err}", server.display()))
         }
         Some("install") => install_cmd(args),
         Some("ledger") => {
@@ -79,11 +95,11 @@ fn install_cmd(args: &[String]) -> Result<ExitCode, String> {
     let cwd = cwd();
     let path = install::target(host, scope, &cwd, home.as_deref())?;
     let remove = flag(args, "--remove");
-    if let Some(other) = install::also_loaded(host, scope, &cwd, home.as_deref()).filter(|_| !remove) {
-        if install::read_settings(&other).is_ok_and(|s| install::has_hook(&s)) {
-            return Err(format!("{} already holds the cordata-shunt hook, and this host loads it from there too; \
-                                installing here would run it twice", other.display()));
-        }
+    if let Some(other) = install::also_loaded(host, scope, &cwd, home.as_deref()).filter(|_| !remove)
+        && install::read_settings(&other).is_ok_and(|s| install::has_hook(&s))
+    {
+        return Err(format!("{} already holds the cordata-shunt hook, and this host loads it from there too; \
+                            installing here would run it twice", other.display()));
     }
     // The hook file, then (in a project) the MCP server the deny reason points the model at.
     type Edit<'a> = Box<dyn Fn(serde_json::Value) -> Result<serde_json::Value, String> + 'a>;
