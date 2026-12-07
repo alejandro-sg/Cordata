@@ -6,7 +6,7 @@ Reference for what is built: `crates/harness-security/src/policy/auto` (the judg
 ## Auto mode
 <!-- covers: crates/harness-security/src/policy/auto @ d51e955 -->
 
-`chat.mode` is `ask` (the default) or `auto`. It is read from the user settings file only; a project or local value is
+`chat.mode` is `auto` (the default since 2026-12-06) or `ask`. It is read from the user settings file only; a project or local value is
 ignored with a warning. In a session, ⇧⇥ cycles it (the app also has a chip in the composer footer), and the engine
 applies the switch from the next tool call, mid-turn.
 

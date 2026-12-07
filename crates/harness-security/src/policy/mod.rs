@@ -32,10 +32,12 @@ pub enum Network {
 /// Who answers the approval card when no rule decides (`chat.mode`, read only from the user file).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
-    /// Every call no rule decides asks the person (the default).
-    #[default]
+    /// Every call no rule decides asks the person.
     Ask,
-    /// `auto::judge` runs the calls it can show are safe and asks for the rest.
+    /// `auto::judge` runs the calls it can show are safe and asks for the rest (the default since 2026-12-06: asking
+    /// for every `ls` trained people to press `a` without reading; destructive, networked and unparsable calls still
+    /// ask).
+    #[default]
     Auto,
 }
 
@@ -85,7 +87,7 @@ pub struct Policy {
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { allow: Vec::new(), deny: Vec::new(), network: Network::Ask, writable: Vec::new(), history: true, mode: Mode::Ask, warnings: Vec::new(), ignored: Vec::new() }
+        Self { allow: Vec::new(), deny: Vec::new(), network: Network::Ask, writable: Vec::new(), history: true, mode: Mode::Auto, warnings: Vec::new(), ignored: Vec::new() }
     }
 }
 
@@ -330,7 +332,11 @@ impl Policy {
                     None => {}
                     Some(Some("ask")) => policy.mode = Mode::Ask,
                     Some(Some("auto")) => policy.mode = Mode::Auto,
-                    Some(_) => warnings.push(format!("{file}: chat.mode must be \"ask\" or \"auto\", ignored")),
+                    // A value the person mistyped falls back to the stricter mode, not the default.
+                    Some(_) => {
+                        policy.mode = Mode::Ask;
+                        warnings.push(format!("{file}: chat.mode must be \"ask\" or \"auto\", so ask is used"));
+                    }
                 }
             } else {
                 for key in ["chat.allow", "chat.writable", "chat.mode"] {
@@ -487,11 +493,12 @@ mod tests {
 
     #[test]
     fn chat_mode_is_read_only_from_the_user_file() {
-        assert_eq!(policy(json!({}), json!({})).mode, Mode::Ask);
+        assert_eq!(policy(json!({}), json!({})).mode, Mode::Auto, "auto is the default");
+        assert_eq!(policy(json!({"chat": {"mode": "ask"}}), json!({})).mode, Mode::Ask);
         assert_eq!(policy(json!({"chat": {"mode": "auto"}}), json!({})).mode, Mode::Auto);
         assert_eq!(policy(json!({"chat.mode": "auto"}), json!({})).mode, Mode::Auto);
         // A repository cannot turn auto mode on…
-        let p = policy(json!({}), json!({"chat": {"mode": "auto"}}));
+        let p = policy(json!({"chat": {"mode": "ask"}}), json!({"chat": {"mode": "auto"}}));
         assert_eq!(p.mode, Mode::Ask);
         assert!(p.ignored.iter().any(|w| w.contains("'chat.mode' ignored")), "{:?}", p.ignored);
         assert!(p.describe().iter().any(|l| l.contains("'chat.mode' ignored")));
@@ -506,6 +513,7 @@ mod tests {
         let p = policy(json!({"chat": {"mode": "yolo"}}), json!({}));
         assert_eq!(p.mode, Mode::Ask);
         assert!(p.warnings.iter().any(|w| w.contains("chat.mode must be")), "{:?}", p.warnings);
+        assert_eq!(Policy::default().mode, Mode::Auto);
     }
 
     #[test]

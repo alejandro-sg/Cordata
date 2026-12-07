@@ -204,14 +204,21 @@ fn plain(cwd: &Path) -> Setup {
         startup_notices: Vec::new(),
         offload: cwd.join(".offload"),
         state_dir: None,
-        policy: Policy::default(),
+        // These tests are about the approval card: ask, not the shipped default (auto).
+        policy: { let mut p = Policy::default(); p.mode = Mode::Ask; p },
         history_home: None,
         sessions_home: None,
     }
 }
 
+/// A user file; ask mode unless it says otherwise (these tests are about the card, not the shipped default).
 fn rules(doc: Value) -> Policy {
-    Policy::from_files(&[("user".into(), doc, true)])
+    let says_mode = doc.pointer("/chat/mode").is_some() || doc.get("chat.mode").is_some();
+    let mut p = Policy::from_files(&[("user".into(), doc, true)]);
+    if !says_mode {
+        p.mode = Mode::Ask;
+    }
+    p
 }
 
 /// Sends `commands` in order, each after the previous one's answer, approving every card; returns all events.

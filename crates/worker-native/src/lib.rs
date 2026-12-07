@@ -239,6 +239,8 @@ impl Worker for NativeWorker {
                     let policy = self.policy.clone().unwrap_or_else(|| {
                         let mut p = Policy::default();
                         p.network = Network::Off;
+                        // Explicit: the shipped default is auto, and auto would skip `decide()` (the file scope).
+                        p.mode = harness_security::policy::Mode::Ask;
                         p
                     });
                     let setup = Setup {
@@ -495,7 +497,7 @@ mod tests {
         .with_env(env)
         .with_state_dir(None)
         .with_offload_dir(dir.join(".offload"))
-        .with_policy(Policy::default())
+        .with_policy({ let mut p = Policy::default(); p.mode = harness_security::policy::Mode::Ask; p })
     }
 
     fn sink() -> (EventSink, Arc<Mutex<Vec<WorkerEvent>>>) {

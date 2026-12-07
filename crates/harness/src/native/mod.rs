@@ -229,7 +229,8 @@ mod tests {
             startup_notices: held_hooks.into_iter().collect(),
             offload: dir.path().join(".offload"),
             state_dir: None,
-            policy: Policy::default(),
+            // The command must reach the approval card, which auto mode (the default) would skip.
+            policy: { let mut p = Policy::default(); p.mode = crate::Mode::Ask; p },
             history_home: None,
             sessions_home: None,
         };
