@@ -4971,6 +4971,7 @@ dependencies = [
  "harness-checkpoints",
  "harness-orchestra",
  "harness-sandbox",
+ "harness-security",
  "libc",
  "sha1",
  "tempfile",

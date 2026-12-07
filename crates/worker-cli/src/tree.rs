@@ -51,7 +51,7 @@ pub fn changed(before: Option<&Snapshot>, after: Option<&Snapshot>) -> Option<Ve
 }
 
 fn git(root: &Path, args: &[&str]) -> Option<(bool, String)> {
-    let out = Command::new("git")
+    let out = Command::new(harness_security::env::git())
         .arg("-C")
         .arg(root)
         .args(args)

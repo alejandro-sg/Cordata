@@ -11,6 +11,7 @@ publish = false
 harness-checkpoints = { path = "../harness-checkpoints" }
 harness-orchestra = { path = "../harness-orchestra" }
 harness-sandbox = { path = "../harness-sandbox" }
+harness-security = { path = "../harness-security" }
 libc.workspace = true
 sha1.workspace = true
 

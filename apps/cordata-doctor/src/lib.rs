@@ -433,7 +433,7 @@ fn key_for(model: &str) -> Option<(&'static str, &'static str, Option<&'static s
 /// Whether a key is on hand: the environment variable, or a Keychain entry (existence only: no -w / -g, so the secret is never read).
 fn have_key(var: &str, service: Option<&str>) -> bool {
     std::env::var(var).is_ok_and(|v| !v.is_empty())
-        || service.is_some_and(|service| harness_security::credentials::keychain::exists(service))
+        || service.is_some_and(harness_security::credentials::keychain::exists)
 }
 
 pub fn check_model_key() -> Check {

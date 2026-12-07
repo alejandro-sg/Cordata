@@ -103,7 +103,7 @@ pub fn run(command: &mut Command, stdin: Option<Vec<u8>>, timeout: Duration, max
 
 /// `git -C cwd args…` with stdin null, stdout kept up to 4 MiB, through [`run`].
 pub fn git(cwd: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
-    run(Command::new("git").arg("-C").arg(cwd).args(args), None, timeout, 4 << 20)
+    run(Command::new(harness_security::env::git()).arg("-C").arg(cwd).args(args), None, timeout, 4 << 20)
 }
 
 #[cfg(test)]

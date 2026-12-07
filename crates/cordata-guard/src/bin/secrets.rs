@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use cordata_guard::secrets::{credential_file, findings_in, skip_path};
 
 fn git(args: &[&str]) -> Vec<u8> {
-    Command::new("git").args(args).output().map(|o| o.stdout).unwrap_or_default()
+    Command::new(harness_security::env::git()).args(args).output().map(|o| o.stdout).unwrap_or_default()
 }
 
 fn names(bytes: Vec<u8>, sep: u8) -> Vec<String> {
@@ -48,7 +48,7 @@ fn scan_staged() -> Vec<String> {
 fn scan_history() -> Vec<String> {
     let listing = String::from_utf8_lossy(&git(&["rev-list", "--objects", "--all"])).into_owned();
     let mut bad = Vec::new();
-    let Ok(mut child) = Command::new("git").args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() else {
+    let Ok(mut child) = Command::new(harness_security::env::git()).args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() else {
         return bad;
     };
     let mut stdin = child.stdin.take().expect("stdin");

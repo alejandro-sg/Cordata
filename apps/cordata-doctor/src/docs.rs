@@ -76,7 +76,7 @@ pub fn doc_files(repo: &Path) -> Vec<PathBuf> {
 }
 
 fn git(repo: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(repo).args(args).output().ok()?;
+    let out = Command::new(harness_security::env::git()).arg("-C").arg(repo).args(args).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
