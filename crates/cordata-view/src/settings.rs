@@ -40,10 +40,6 @@ impl Scope {
             Scope::Local => "local",
         }
     }
-
-    pub fn parse(text: &str) -> Option<Scope> {
-        Scope::ALL.into_iter().find(|scope| scope.name() == text)
-    }
 }
 
 pub enum Kind {
@@ -51,9 +47,6 @@ pub enum Kind {
     Bool,
     Str,
     Float(f64, f64),
-    /// A list of app bundle ids (`capture.allowlist`): reverse-DNS labels only, so no path, pattern
-    /// or shell fragment can be stored where an app identity is matched.
-    BundleIds,
     /// A list of strings (`chat.allow` rules, `chat.writable` folders).
     Strings,
 }
@@ -86,37 +79,6 @@ pub const SCHEMA: &[Entry] = &[
         kind: Kind::Enum(&["collapsed", "expanded"]),
         applies: Applies::Now,
         help: "show tool results trimmed or in full",
-    },
-    // The native app's own preferences (user file only, `USER_ONLY_PREFIXES`).
-    Entry {
-        key: "app.theme",
-        kind: Kind::Enum(&["system", "light", "2049", "graphite", "dim", "night", "high-contrast"]),
-        applies: Applies::Now,
-        help: "Cordata.app's palette: system follows macOS Light/Dark (and Increase Contrast); night = 2049, high-contrast = its AAA variant",
-    },
-    Entry {
-        key: "app.density",
-        kind: Kind::Enum(&["comfortable", "compact"]),
-        applies: Applies::Now,
-        help: "Cordata.app's spacing",
-    },
-    Entry {
-        key: "app.notifications",
-        kind: Kind::Enum(&["all", "approvals", "off"]),
-        applies: Applies::Now,
-        help: "which events Cordata.app notifies about",
-    },
-    Entry {
-        key: "app.restoreWindows",
-        kind: Kind::Bool,
-        applies: Applies::NextSession,
-        help: "reopen Cordata.app's sessions on launch",
-    },
-    Entry {
-        key: "app.showReasoning",
-        kind: Kind::Bool,
-        applies: Applies::Now,
-        help: "Cordata.app shows reasoning in full",
     },
     // The chat agent's rules, read by harness (`harness::policy`). `chat.allow` and `chat.writable` loosen what the
     // agent may do without asking, so they are user-file only (`USER_ONLY_PREFIXES`).
@@ -276,7 +238,7 @@ static SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// Setting groups read only from the user file — mirrors `USER_ONLY_PREFIXES` in `backend/settings_store.py`.
 /// `chat.allow`, `chat.writable` and `chat.mode` are single keys: a repository must not grant its own agent anything.
-pub const USER_ONLY_PREFIXES: &[&str] = &["app.", "vault.", "orchestrator.", "chat.allow", "chat.writable", "chat.mode", "mcp.", "shunt.", "relay."];
+pub const USER_ONLY_PREFIXES: &[&str] = &["vault.", "orchestrator.", "chat.allow", "chat.writable", "chat.mode", "mcp.", "shunt.", "relay."];
 
 static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -316,15 +278,6 @@ impl Settings {
             tools_expanded: self.text("tui.toolOutput") == Some("expanded"),
         }
     }
-
-    /// How a value reads in the config panel.
-    pub fn display(&self, key: &str) -> String {
-        match self.get(key) {
-            Some(Value::String(text)) => text.clone(),
-            Some(other) => other.to_string(),
-            None => "—".to_owned(),
-        }
-    }
 }
 
 /// Where the files live.
@@ -354,8 +307,8 @@ fn flatten(map: &Map<String, Value>, prefix: &str, out: &mut Vec<(String, Value)
     }
 }
 
-/// Settings of features that were removed (screen capture, the old folder-trust list). Ignored quietly.
-const RETIRED: [&str; 2] = ["capture", "trustedProjects"];
+/// Settings of features that were removed (screen capture, the old folder-trust list, the native app). Ignored quietly.
+const RETIRED: [&str; 3] = ["capture", "trustedProjects", "app"];
 
 fn check(key: &str, value: &Value, location: &str) -> Result<(), String> {
     let leaf = key.rsplit('.').next().unwrap_or(key);
@@ -408,36 +361,8 @@ fn check(key: &str, value: &Value, location: &str) -> Result<(), String> {
                 return Err(format!("{location}: '{key}' must be a list of strings"));
             }
         }
-        Kind::BundleIds => {
-            let ok = value.as_array().is_some_and(|items| {
-                items
-                    .iter()
-                    .all(|item| item.as_str().is_some_and(is_bundle_id))
-            });
-            if !ok {
-                return Err(format!(
-                    "{location}: '{key}' must be a list of bundle ids, e.g. [\"com.apple.Safari\"]"
-                ));
-            }
-        }
     }
     Ok(())
-}
-
-/// Reverse-DNS, at least two labels, each starting with a letter or digit — the same shape
-/// `harness_capture::policy::acceptable` and `backend/settings_store.py` accept.
-pub fn is_bundle_id(text: &str) -> bool {
-    let labels: Vec<&str> = text.split('.').collect();
-    labels.len() >= 2
-        && labels.iter().all(|label| {
-            label
-                .chars()
-                .next()
-                .is_some_and(|first| first.is_ascii_alphanumeric())
-                && label
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
-        })
 }
 
 fn read_json(path: &Path, warnings: &mut Vec<String>) -> Map<String, Value> {
@@ -486,43 +411,6 @@ impl Store {
             Scope::Project => base.join("settings.json"),
             Scope::Local => base.join("settings.local.json"),
         }
-    }
-
-    /// Write one setting (`a.b.c` → nested objects) into a scope's file, keeping everything else in it. The value is
-    /// checked against the schema first; the file is replaced atomically and kept private (0600).
-    pub fn set(&self, scope: Scope, key: &str, value: Value) -> Result<(), String> {
-        check(key, &value, scope.name())?;
-        if scope != Scope::User && USER_ONLY_PREFIXES.iter().any(|prefix| key.starts_with(prefix)) {
-            return Err(format!("'{key}' is only read from the user file"));
-        }
-        let path = self.path(scope);
-        let mut warnings = Vec::new();
-        let mut root = read_json(&path, &mut warnings);
-        if let Some(problem) = warnings.into_iter().next() {
-            return Err(format!("not overwriting a file that does not parse: {problem}"));
-        }
-        let mut parts: Vec<&str> = key.split('.').collect();
-        let last = parts.pop().ok_or("empty key")?;
-        let mut node = &mut root;
-        for part in parts {
-            let next = node.entry(part.to_owned()).or_insert_with(|| Value::Object(Map::new()));
-            if !next.is_object() {
-                *next = Value::Object(Map::new());
-            }
-            node = next.as_object_mut().expect("just made an object");
-        }
-        node.insert(last.to_owned(), value);
-        let dir = path.parent().ok_or("no folder")?;
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let tmp = dir.join(format!(".settings.{}.tmp", std::process::id()));
-        let text = serde_json::to_string_pretty(&Value::Object(root)).map_err(|e| e.to_string())?;
-        fs::write(&tmp, text + "\n").map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-        }
-        fs::rename(&tmp, &path).map_err(|e| e.to_string())
     }
 
     /// Merge the three files. Never fails: a bad file or value is skipped and

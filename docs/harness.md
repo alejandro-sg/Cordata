@@ -2,7 +2,7 @@
 
 <!-- covers: crates/harness/src @ d51e955 -->
 
-`harness` is the session API both front ends (`acp-tui`, `cordata-app`) and `cordata-run` use. It wraps the built-in
+`harness` is the session API the terminal client (`acp-tui`) and `cordata-run` use. It wraps the built-in
 agent (`harness-core` with its providers, tools, MCP, hooks and the platform sandbox): `SessionHandle` (prompt,
 resume, forget, model and mode switches, cancel, shutdown), `AppEvent`, the permission round-trip, the person's rules
 (`policy`), saved sessions (`history`) and the native engine (`native/`). It is not an outside entry point: no crate

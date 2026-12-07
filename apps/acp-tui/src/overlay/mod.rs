@@ -52,15 +52,6 @@ impl Overlay {
         }
     }
 
-    pub fn kind(&self) -> Kind {
-        match self {
-            Overlay::Palette(_) => Kind::Palette,
-            Overlay::Review(_) => Kind::Review,
-            Overlay::Board(_) => Kind::Board,
-            Overlay::Floor(_) => Kind::Floor,
-        }
-    }
-
     /// The whole screen, `width`×`height`.
     pub fn render(&mut self, app: &App, width: u16, height: u16) -> Buffer {
         let area = Rect::new(0, 0, width.max(20), height.max(6));
@@ -214,10 +205,6 @@ pub fn new_app() -> App {
 }
 
 impl cordata_view::overlay::View for Overlay {
-    fn kind(&self) -> Kind {
-        Overlay::kind(self)
-    }
-
     fn on_key(&mut self, app: &mut App, key: KeyEvent) -> Outcome {
         Overlay::on_key(self, app, key)
     }
@@ -250,10 +237,6 @@ impl cordata_view::overlay::View for Overlay {
             Overlay::Board(board) => board.tick(),
             _ => None,
         }
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {

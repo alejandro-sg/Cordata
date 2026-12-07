@@ -4,7 +4,7 @@
 use std::io::{BufRead, BufReader, Cursor, Write};
 
 use harness_protocol::{
-    AppAction, AppCommand, AppResponse, ControlCommand, ControlLine, Decision, HandshakeError, Hello, PeerKind,
+    ControlCommand, ControlLine, Decision, HandshakeError, Hello, PeerKind,
     RunEvent, RunEventKind, SCHEMA_VERSION, decode_ndjson_line, encode_ndjson_line,
 };
 use serde_json::json;
@@ -44,7 +44,7 @@ fn hello_handshake_matches_version_and_exchanges_peer_metadata() {
 
 #[test]
 fn hello_handshake_rejects_incompatible_versions_and_bad_frames() {
-    let local = Hello::new(PeerKind::App, "mac", [9; 16]);
+    let local = Hello::new(PeerKind::Terminal, "mac", [9; 16]);
 
     for bad_version in [0, SCHEMA_VERSION + 1, 999] {
         let remote = Hello { schema_version: bad_version, peer: PeerKind::Terminal, host: "old".into(), nonce: [0; 16] };
@@ -77,11 +77,6 @@ fn ndjson_frames_round_trip_after_hello() {
         ControlCommand::Permission { step: "s1".into(), decision: Decision::Allow, by: "app".into() },
         ControlCommand::Cancel { now: true, restore: true, by: "cli".into() },
     ];
-    let app_cmds = vec![
-        AppCommand::Status,
-        AppCommand::Do { action: AppAction::Switch { slot: 3 } },
-        AppCommand::Do { action: AppAction::Prompt { text: "hello\nworld".into() } },
-    ];
 
     // Write Hello followed by typed RunEvent NDJSON frames.
     let mut event_wire = String::new();
@@ -112,18 +107,9 @@ fn ndjson_frames_round_trip_after_hello() {
         assert_eq!(decode_ndjson_line::<ControlLine>(&cl_wire).unwrap(), cl);
     }
 
-    // App commands and responses round-trip.
-    for ac in &app_cmds {
-        let wire = encode_ndjson_line(ac).unwrap();
-        assert_eq!(decode_ndjson_line::<AppCommand>(&wire).unwrap(), *ac);
-    }
-    let resp = AppResponse::ok(json!({"threads": 1}));
-    assert_eq!(decode_ndjson_line::<AppResponse>(&encode_ndjson_line(&resp).unwrap()).unwrap(), resp);
-
     // Unknown event kinds and commands are rejected.
     assert!(decode_ndjson_line::<RunEvent>(r#"{"kind":"unknown_kind","run_id":"run-1"}"#).is_err());
     assert!(decode_ndjson_line::<ControlCommand>(r#"{"cmd":"unknown_cmd"}"#).is_err());
-    assert!(decode_ndjson_line::<AppCommand>(r#"{"cmd":"do","action":"bogus"}"#).is_err());
 }
 
 /// Each bump refuses the peer before it at `Hello`, both ways: 2 (M8c: `progress`, `PostKind`), 3 (R2: `awaiting_secrets`).

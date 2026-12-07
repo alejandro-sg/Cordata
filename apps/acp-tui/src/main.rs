@@ -5,7 +5,7 @@ mod term;
 mod theme;
 mod ui;
 
-// The state half moved to cordata-view (shared with the native app); kept at its old paths so `crate::app::App` and
+// The state half lives in cordata-view; kept at its old paths so `crate::app::App` and
 // friends still name it everywhere here.
 use cordata_view::{app, commands, extras, menu, settings, shell};
 
@@ -603,7 +603,6 @@ async fn run(
                 Effect::Resume(wanted) => with_handle(workspace, |h| h.resume(wanted)),
                 Effect::SetModel(model) => with_handle(workspace, |h| h.set_model(model)),
                 Effect::SetMode(mode) => with_handle(workspace, |h| h.set_mode(mode)),
-                Effect::SetScope(scope) => with_handle(workspace, |h| h.set_scope(scope)),
                 // Every open session stops saving, or one of them would write the folder back.
                 Effect::Forget => workspace
                     .slots

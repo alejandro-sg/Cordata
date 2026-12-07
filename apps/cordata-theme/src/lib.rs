@@ -1,15 +1,13 @@
-//! Cordata's colours — one source for the terminal and the native app (docs/app.md §4b).
+//! Cordata's colours, as the terminal client draws them.
 //!
 //! The Rope: warm graphite grounds, viridian signal, ochre attention, and lavender agents. Every colour is a *role*,
-//! so a widget asks for "the accent" or "untrusted content", never for a hex value, and both front ends change
-//! together. The terminal maps its semantic ANSI names onto these roles (`apps/acp-tui/src/theme.rs`); the app reads them as
-//! GPUI colours (`Rgb::to_u32`). No dependencies: this crate is data and arithmetic.
+//! so a widget asks for "the accent" or "untrusted content", never for a hex value. The terminal maps its semantic ANSI
+//! names onto these roles (`apps/acp-tui/src/theme.rs`). No dependencies: this crate is data and arithmetic.
 //!
 //! The rules the tests hold the palette to:
 //!
 //! * every text role is WCAG AA (≥ 4.5:1) on every ground it is drawn on; the dim role, which only ever carries
 //!   secondary text, is AA as well — a palette that is only beautiful at a distance is not one to work in;
-//! * the high-contrast palette (macOS "Increase Contrast") is AAA (≥ 7:1) for the main text roles;
 //! * colour is never the only signal (a mode is also its name, a risk also its word) — that is the widgets' half of
 //!   the bargain, and why roles have names.
 
@@ -22,11 +20,6 @@ pub struct Rgb(pub u8, pub u8, pub u8);
 impl Rgb {
     pub const fn hex(value: u32) -> Self {
         Rgb((value >> 16) as u8, (value >> 8) as u8, value as u8)
-    }
-
-    /// `0xRRGGBB`, what GPUI's `rgb()` takes.
-    pub const fn to_u32(self) -> u32 {
-        ((self.0 as u32) << 16) | ((self.1 as u32) << 8) | self.2 as u32
     }
 
     pub const fn tuple(self) -> (u8, u8, u8) {
@@ -53,10 +46,6 @@ impl Rgb {
     pub fn over(self, ground: Rgb, alpha: f64) -> Rgb {
         let mix = |a: u8, b: u8| (f64::from(a) * alpha + f64::from(b) * (1.0 - alpha)).round().clamp(0.0, 255.0) as u8;
         Rgb(mix(self.0, ground.0), mix(self.1, ground.1), mix(self.2, ground.2))
-    }
-
-    pub fn css(self) -> String {
-        format!("#{:02X}{:02X}{:02X}", self.0, self.1, self.2)
     }
 }
 
@@ -139,7 +128,7 @@ pub struct Palette {
 
 /// The palette.
 pub const NIGHT: Palette = Palette {
-    // "Ink" (the app's dark theme): viridian is Cordata's one signal, ochre only means "needs you".
+    // "Ink": viridian is Cordata's one signal, ochre only means "needs you".
     accent: Rgb::hex(0x3DC9A4),
     agent: Rgb::hex(0xA096E6),
     attention: Rgb::hex(0xE2A640),
@@ -154,24 +143,6 @@ pub const NIGHT: Palette = Palette {
     raised: Rgb::hex(0x13161A),
     hairline: Rgb::hex(0x2B3038),
     selection: Rgb::hex(0x123A32),
-};
-
-/// The palette for macOS "Increase Contrast": brighter ink, a blacker ground, visible hairlines.
-pub const NIGHT_HIGH_CONTRAST: Palette = Palette {
-    accent: Rgb::hex(0x5FE0BC),
-    agent: Rgb::hex(0xBDB5F0),
-    attention: Rgb::hex(0xF2BE5E),
-    ok: Rgb::hex(0x9EE3B6),
-    danger: Rgb::hex(0xFF7D73),
-    info: Rgb::hex(0xA3C4EC),
-    text: Rgb::hex(0xFFFFFF),
-    text_secondary: Rgb::hex(0xD5DCE3),
-    text_dim: Rgb::hex(0xB3BEC9),
-    ground: Rgb::hex(0x000000),
-    surface: Rgb::hex(0x06080B),
-    raised: Rgb::hex(0x0E1218),
-    hairline: Rgb::hex(0x5A6878),
-    selection: Rgb::hex(0x1B5146),
 };
 
 impl Palette {
@@ -192,33 +163,7 @@ impl Palette {
             Role::Hairline => self.hairline,
             Role::Selection => self.selection,
         }
-    }
-
-    /// The palette to use given the system's accessibility flags.
-    pub const fn for_contrast(increase_contrast: bool) -> &'static Palette {
-        if increase_contrast { &NIGHT_HIGH_CONTRAST } else { &NIGHT }
-    }
-}
-
-/// The type the app ships, by name (bundled, OFL; docs/app.md §4b). Front ends without them fall back to their own.
-pub mod fonts {
-    /// Monospace: code, the HUD, tracked caps.
-    pub const MONO: &str = "JetBrains Mono";
-    /// Grotesk: body text and labels.
-    pub const SANS: &str = "Inter";
-}
-
-/// Letter-spaced capitals, the HUD's voice: `CORDATA` → `C O R D A T A`.
-pub fn tracked(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() * 2);
-    for (index, ch) in text.chars().enumerate() {
-        if index > 0 {
-            out.push(' ');
-        }
-        out.extend(ch.to_uppercase());
-    }
-    out
-}
+    }}
 
 #[cfg(test)]
 mod tests {
@@ -245,24 +190,15 @@ mod tests {
     }
 
     #[test]
-    fn the_high_contrast_palette_is_aaa_for_main_text_and_aa_everywhere() {
-        let failures = audit(&NIGHT_HIGH_CONTRAST, 7.0, 4.5);
-        assert!(failures.is_empty(), "{failures:#?}");
-    }
-
-    #[test]
     fn selected_text_stays_readable() {
-        for palette in [&NIGHT, &NIGHT_HIGH_CONTRAST] {
-            let ratio = palette.text.contrast(palette.selection);
-            assert!(ratio >= 4.5, "text on selection {ratio:.2}");
-        }
+        let ratio = NIGHT.text.contrast(NIGHT.selection);
+        assert!(ratio >= 4.5, "text on selection {ratio:.2}");
     }
 
     #[test]
     fn hairlines_are_visible_but_quiet() {
         let ratio = NIGHT.hairline.contrast(NIGHT.ground);
         assert!((1.3..3.0).contains(&ratio), "a hairline is seen, not read ({ratio:.2})");
-        assert!(NIGHT_HIGH_CONTRAST.hairline.contrast(NIGHT_HIGH_CONTRAST.ground) >= 3.0, "with Increase Contrast it meets the 3:1 for UI parts");
     }
 
     #[test]
@@ -280,7 +216,7 @@ mod tests {
             let d = (hue(x) - hue(y)).abs();
             d.min(360. - d)
         };
-        for palette in [NIGHT, NIGHT_HIGH_CONTRAST, crate::tokens::DAY.palette()] {
+        for palette in [NIGHT, crate::tokens::DAY.palette()] {
             assert!(gap(palette.accent, palette.agent) >= 60., "accent and agent too close: {:.0}°", gap(palette.accent, palette.agent));
             assert!(gap(palette.accent, palette.attention) >= 60., "accent and attention too close");
         }
@@ -288,12 +224,7 @@ mod tests {
 
     #[test]
     fn colours_round_trip() {
-        assert_eq!(NIGHT.get(Role::Accent).css(), "#3DC9A4");
-        assert_eq!(Rgb::hex(0xFF9E3D).to_u32(), 0xFF9E3D);
-    }
-
-    #[test]
-    fn hud_vocabulary() {
-        assert_eq!(tracked("Cordata"), "C O R D A T A");
+        assert_eq!(NIGHT.get(Role::Accent).tuple(), (0x3D, 0xC9, 0xA4));
+        assert_eq!(Rgb::hex(0xFF9E3D).tuple(), (0xFF, 0x9E, 0x3D));
     }
 }

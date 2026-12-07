@@ -296,7 +296,6 @@ impl App {
             Command::Export(arg) => self.run_export(arg),
             Command::Palette => return self.open_overlay(crate::overlay::Kind::Palette),
             Command::Review => return self.open_overlay(crate::overlay::Kind::Review),
-            Command::Floorplan(arg) => return self.run_floorplan(arg),
             Command::New => return Some(Effect::NewSession),
             Command::Switch(arg) => {
                 return match arg.as_deref().map(str::parse::<usize>) {
@@ -376,13 +375,6 @@ impl App {
             pending.answer(decision);
         }
         self.hint = None;
-    }
-
-    /// Type `text` into the composer and press Enter: what a front end without its own key handling calls to send.
-    /// Slash commands, `!` shell, `@` mentions, custom commands and the type-ahead queue all apply exactly as typed.
-    pub fn submit_text(&mut self, text: &str) -> Option<Effect> {
-        self.input.set_text(text);
-        self.submit()
     }
 
     /// Typing in the note box under an approval card: Enter sends it as the answer (or the reason), Esc goes back to the card.

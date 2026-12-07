@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 /// Files in the index; a monorepo beyond this is searched by its first files only.
 const MAX_INDEXED: usize = 60_000;
@@ -34,8 +34,8 @@ pub fn index(cwd: &Path) -> Vec<String> {
 }
 
 fn git_files(cwd: &Path) -> Option<Vec<String>> {
-    // The repository's fsmonitor hook is its own code: listing files must not run it (`review::git`).
-    let output = crate::review::git(cwd)
+    // The repository's fsmonitor hook is its own code: listing files must not run it ([`git`]).
+    let output = git(cwd)
         .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
         .stderr(Stdio::null())
         .output()
@@ -45,6 +45,19 @@ fn git_files(cwd: &Path) -> Option<Vec<String>> {
     }
     let text = String::from_utf8_lossy(&output.stdout);
     Some(text.split('\0').filter(|name| !name.is_empty()).map(str::to_owned).collect())
+}
+
+/// `git` in `cwd` with the repository's own code-running settings switched off.
+fn git(cwd: &Path) -> Command {
+    let mut command = Command::new(harness_security::env::git());
+    command
+        .current_dir(cwd)
+        .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "-c", "diff.external=", "-c", "color.ui=false"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .stdin(Stdio::null());
+    command
 }
 
 fn walk(cwd: &Path) -> Vec<String> {

@@ -4,7 +4,6 @@
 //!
 //! Serde only: no runtime, no I/O, no other Cordata crate (`scripts/check-layers.sh`).
 
-pub mod app;
 pub mod control;
 pub mod msg;
 pub mod post;
@@ -12,7 +11,6 @@ pub mod run;
 pub mod tool;
 pub mod view;
 
-pub use app::{AppAction, AppCommand, AppResponse};
 pub use control::{ControlCommand, ControlLine, Decision};
 pub use msg::{Call, Msg, Part, TokenUsage, Usage};
 pub use post::PostKind;

@@ -297,8 +297,8 @@ and only the orchestrator takes them (`Bus::take_return`, once each).
   `denied_actions`, Claude's `permission_denials`, surfaced as `the worker made no change and was refused`), **parks the
   step**: the worker is cancelled, its work undone, the step goes `blocked` with `blocked_reason = "asks: <question>"`
   and the rest of its wave carries on. The run records a `needs_you` event (also in the ledger) with a single-use `ask_id`, the plan in the stored
-  run shows the step, `cordata status` lists it under *Needs You*, and the window's *Needs you* lane and the menu bar
-  show the question as text. They show no Allow button: nothing a worker says grants anything.
+  run shows the step, and `cordata status` lists it under *Needs You* with the question as text.
+  It shows no Allow button: nothing a worker says grants anything.
 - **Answer** with `cordata resume <run_id> --direction "…"`. On a run that is still going and inside its wait, that
   writes an `answer` line to the run's control file and the parked step restarts with your words on its task (the park
   costs no failed attempt). On a paused or stopped run the direction goes to the parked step first and resume runs it.

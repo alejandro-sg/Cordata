@@ -78,7 +78,7 @@ in the parent's environment never reaches a child. The profile:
 - **reaches only its own Unix sockets**, online or not: those in the project, in the folders you listed and in the
   private `0700` `TMPDIR` each command gets (a test's own server). The shared temporary folders are shut (tmux's default
   server and IDE sockets live there), and so are launchd's per-login sockets (ssh-agent) and any daemon elsewhere. Local daemons act outside the sandbox — Docker runs
-  containers, herdr and other multiplexers start programs in their panes, Cordata.app's control socket opens threads — so
+  containers, herdr and other multiplexers start programs in their panes — so
   reaching one would be a way out;
 - **cannot change what git runs later**: `.git/config`, `.git/hooks/`, `.git/info/attributes`, `.git/commondir`,
   `.git/gitdir`, a worktree's or submodule's config, and the `.git` path itself (so it cannot be renamed away or
@@ -201,9 +201,8 @@ Each chat session is saved after every turn to `~/.cordata/sessions/<project has
 text (provider keys, tokens, bearer headers, private keys, `password = …`) is masked before it is written, in prompts,
 replies, tool arguments and tool output alike, so a key pasted into the chat never lands on disk. Commands cannot read the
 files: the sandbox denies `~/.cordata`. A project keeps its newest 50 sessions. `/forget confirm` deletes a project's
-sessions, even ones saved before history was switched off, and stops saving every open session in the terminal client
-(in Cordata.app, other windows keep saving until they close); `chat.history: "off"` (which a project may set) keeps
-nothing new.
+sessions, even ones saved before history was switched off, and stops saving every open session in the terminal client;
+`chat.history: "off"` (which a project may set) keeps nothing new.
 
 Not covered: masking is pattern-based, so a secret with no recognisable shape is stored as typed; the files are not
 encrypted beyond FileVault.
@@ -217,18 +216,6 @@ against a bad edit, not against a hostile command: a command can also touch thin
 
 Anything the agent reads can contain instructions. The defences are structural, not textual: approvals for anything that
 changes state, confined commands, no keys in reach, an egress gate for workers. The model is not asked to detect attacks.
-
-## The native app
-
-The app runs the same engine in its own process. Its preferences live in its own file. It stores no key; the Keychain
-holds the one you set (`Settings → Account`, service `cordata-*-api-key`). Screen capture is not implemented.
-
-The menu bar item (`Settings → Show in the menu bar`, on by default) lets you answer an approval without the window.
-It offers Allow only for a call the engine does not rate high risk; a high-risk call says "Review in Cordata…". A click
-carries a hash of the call the menu showed and does nothing if the thread has since asked for a different one. The menu
-shows the command line (credential-shaped spans masked, as in saved sessions), so anyone who can see your menu bar can
-read it; turn the item off when sharing your screen. While it is up, closing the window hides the app instead of
-ending it, so a turn in progress keeps running until you quit with ⌘Q.
 
 ## Known gaps
 

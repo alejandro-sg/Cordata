@@ -1,5 +1,5 @@
 //! `harness`: the facade over [`harness_core`] and its L3 wiring (providers, tools, MCP, the Seatbelt sandbox). It was
-//! the old core shim until harness RFC M8a; every host (`acp-tui`, `cordata-app`, `cordata-run`) consumes `SessionHandle` and
+//! the old core shim until harness RFC M8a; every host (`acp-tui`, `cordata-run`) consumes `SessionHandle` and
 //! `AppEvent` from here.
 
 /// The person's rules and the auto judge now live in `harness_security::policy` (harness RFC M3a).

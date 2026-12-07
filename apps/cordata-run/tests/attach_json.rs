@@ -37,7 +37,7 @@ fn hello_is_required_and_attach_never_hangs_on_open_stdin() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let ours = Hello::new(PeerKind::App, "test", [1; 16]).to_ndjson_line();
+    let ours = Hello::new(PeerKind::Terminal, "test", [1; 16]).to_ndjson_line();
 
     // No Hello (stdin closed at once): refused, and only our own Hello was written.
     let (code, out, _) = attach(&home, None, false);
@@ -45,7 +45,7 @@ fn hello_is_required_and_attach_never_hangs_on_open_stdin() {
     assert_eq!(out.lines().count(), 1, "nothing but the runner's Hello: {out}");
 
     // Another schema version: refused.
-    let mut old = Hello::new(PeerKind::App, "test", [1; 16]);
+    let mut old = Hello::new(PeerKind::Terminal, "test", [1; 16]);
     old.schema_version = 0;
     assert_eq!(attach(&home, Some(old.to_ndjson_line()), false).0, Some(1));
 

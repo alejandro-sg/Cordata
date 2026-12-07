@@ -8,13 +8,12 @@ Index and operational invariants for coding agents working on Cordata. Keep this
 
 | Command | Purpose |
 |---|---|
-| `make tui-build` | Release-builds every crate except the native app's (with `cordata-run/aws`), including the binaries `cordata` runs: `acp-tui`, `cordata-run`, `cordata-doctor`, `cordata-floorplan`, `cordata-shunt`, `cordata-bus` |
-| `make verify` | `scripts/verify.sh`: secrets scan, `scripts/check-layers.sh`, `check-no-ambient-env.sh`, `check-no-acp-core.sh`, `check-file-sizes.sh 1200 crates apps`, then `make tui-test`; `ARGS=--all` adds `make app-test`. Exit 0 or fail |
-| `make app-check` | clippy `-D warnings` on the app's packages only (`cordata-app`, `cordata-view`, `cordata-theme`), cargo-deny on the whole workspace, gpui snapshot proof (network once) |
-| `make app-check-offline` | The offline half of `app-check`: that clippy and `cargo deny --frozen check bans licenses sources` |
+| `make tui-build` | Release-builds the binaries `cordata` runs (with `cordata-run/aws`): `acp-tui`, `cordata-run`, `cordata-doctor`, `cordata-shunt`, `cordata-bus` |
+| `make verify` | `scripts/verify.sh`: secrets scan, `scripts/check-layers.sh`, `check-no-ambient-env.sh`, `check-no-acp-core.sh`, `check-file-sizes.sh 1200 crates apps`, then `make tui-test` (`ARGS=--all` is accepted and does the same). Exit 0 or fail |
+| `make check` | clippy `-D warnings` on the whole workspace (`--all-targets`) and `cargo deny check` (fetches the advisory database) |
+| `make check-offline` | The same clippy and `cargo deny --frozen check bans licenses sources` |
 | `make cli` | Symlinks `cordata` binary to `~/.local/bin/cordata` |
-| `make tui-test` | Runs the Rust tests of every crate except the native app's (one root workspace: `crates/`, `apps/`) |
-| `make app-test` | Runs the Rust tests of the native GPUI app and what only it builds on (`cordata-app`, `cordata-view`, `cordata-theme`) |
+| `make tui-test` | Runs the Rust tests of the whole workspace (one root workspace: `crates/`, `apps/`) |
 | `cargo run -p harness-bench -- --check bench/baseline.json` | Hermetic token and repo-map baseline (scripted provider, synthetic fixtures); `--write` re-records it |
 | `cordata doctor` | Checks the built binaries, `cordata` on PATH, the `claude`, `agy` and `grok` CLIs, Ollama, the chat model's key, ripgrep, git, `orchestrator.pools`, the run's network route, settings, user hooks, the kill switch and stale docs. `cordata run` checks the Seatbelt sandbox itself before it starts |
 | `cordata doctor --docs` | Lists `ARCHITECTURE.md` / `docs/*.md` sections whose `<!-- covers: paths @ rev -->` files changed since review; `--stamp` marks them reviewed at HEAD, `--suggest` proposes `covers:` paths for unmarked sections from the repo map |
@@ -73,5 +72,4 @@ Only read these documents when their specific domain is relevant:
 | Configuration & Settings | [docs/settings.md](docs/settings.md) |
 | Multi-Agent Orchestrator | [docs/orchestrator.md](docs/orchestrator.md) |
 | TUI & Command Deck | [apps/acp-tui/README.md](apps/acp-tui/README.md) |
-| Native App Architecture | [docs/app.md](docs/app.md) |
 | Harness Facade & Seams | [docs/harness.md](docs/harness.md) |

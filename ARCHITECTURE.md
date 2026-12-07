@@ -7,9 +7,9 @@ Everything is Rust. There is no daemon, no Python and no chat-bot front door: a 
 process.
 
 ```text
- acp-tui (ratatui)                     Cordata.app (GPUI)
-        │ SessionHandle / AppEvent             │
-        ▼                                      ▼
+ acp-tui (ratatui)
+        │ SessionHandle / AppEvent
+        ▼
  ┌───────────────────────────── harness ────────────────────────────────┐
  │ native engine: genai streaming · tools (read_file, edit_file,        │
  │   run_command, code_search, code_map, code_outline) · approval gate  │
@@ -27,7 +27,7 @@ process.
 
 | crate | what |
 |---|---|
-| `crates/harness` | the facade (`acp-core` until harness RFC M8a) over `harness-core` ([docs/harness.md](docs/harness.md)): the session API both front ends use: `SessionHandle`, `AppEvent`, the permission round-trip, the person's rules (`policy`), saved sessions (`history`), and the native engine (`native/`) |
+| `crates/harness` | the facade (`acp-core` until harness RFC M8a) over `harness-core` ([docs/harness.md](docs/harness.md)): the session API the terminal client and the runner use: `SessionHandle`, `AppEvent`, the permission round-trip, the person's rules (`policy`), saved sessions (`history`), and the native engine (`native/`) |
 | `crates/harness-ui-model` | L1, no I/O: the one attention queue every front end ranks by (rank, then age; each item with its place and link) and the effects it asks hosts to run (harness RFC M8a), and the run board reducer: lanes from the plan DAG, members, typed posts, waits, three stall rules with evidence, replay (M8c) |
 | `crates/harness-notify` | L3: the notification backends (terminal OSC 9/777, `osascript`, silent), and ntfy from a box (R3: run id, state and tag only, at most a `view` action to `cordata://run/<id>`, the token to curl on stdin); system notifications stay silent from debug and test builds |
 | `apps/acp-tui` | the inline terminal client |
@@ -48,7 +48,6 @@ process.
 | `crates/harness-review` | L2, no I/O: fresh-context review. What a goldfish reviewer may see (the diff and a path-contained reading list, never the drafter's conversation, instruction files or agent folders, and an environment cut to PATH and locale), when a review earns that name, the review-loop enum (two clean rounds converge, five is the cap, churn asks), and summary-only fan-in that counts reviewers that did not run (harness RFC M9b; the review rounds after harden, `orchestrator.review`, and the lead's hand-in use it) |
 | `crates/remote-ec2` | L3: a Cordata box on EC2 (R1). A pure plan with its cost (by region and type) and tag-fenced IAM; apply takes only a confirmed plan, re-plans to refuse a changed one, launches with no instance profile, IMDSv2 then metadata disabled, encrypted gp3 and stop-on-shutdown, and terminates on any failure after launch. Over an `Ec2Api` trait; `sdk::Ec2Sdk` (feature `aws`, off by default) is the AWS SDK adapter, with credentials only from the laptop Keychain or a short-lived SSO profile. `cordata remote` drives it |
 | `crates/remote-ssh` | L3: reaching a box (R2). `SshStdio` carries the harness-protocol NDJSON over `ssh -T box -- …` stdio with the Hello handshake (plain host and words only, the process dies with the channel); code goes in as a git bundle with a WIP snapshot of tracked edits (untracked files stay; anything secret-shaped in the carried history refuses it) and comes back as `refs/cordata/runs/<id>`; the lingering user unit template, sd_notify, and the `AwaitingSecrets` decision after a restart. The box's login shell is `cordata-run serve-ssh` (status, show, attach, answer, pause, stop, pull only) |
-| `apps/cordata-floorplan` | `cordata floorplan`: an architectural map of a project with the files being worked on, in the terminal or as HTML |
 | `apps/cordata-doctor` | `cordata doctor`, including `--docs` (which doc sections are stale) |
 | `crates/cordata-guard` | `cordata-secrets` (no credential in git: `make secrets`, the pre-commit hook, `make verify`) |
 | `crates/harness-bench` | the hermetic token, repo-map and shunt baseline (`bench/baseline.json`), checked with `--check`, and the release timings `scripts/bench.sh` runs |
@@ -56,7 +55,7 @@ process.
 | `crates/harness-protocol` | L0: run events, control lines, tool kinds every crate agrees on (harness RFC M1b) |
 | `crates/harness-sandbox`, `crates/sandbox-seatbelt` | the Sandbox, CowCopy and PeerAuth traits (L1), and the one Seatbelt profile builder for chat and workers (L3; harness RFC M2b), and the H-09 egress rules compiled to an offline profile plus a route to the proxy (M9c; `cordata run` uses them when `orchestrator.egress` lists hosts) |
 | `crates/sandbox-linux`, `crates/harness-egress` | the Linux bubblewrap backend (behind the `harness` feature `linux`, which no shipped binary enables) and the per-run allow-only egress proxy for `orchestrator.egress` (harness RFC R0a, R0b) |
-| `crates/cordata-view`, `cordata-theme`, `cordata-app` | state and palette shared by both front ends; the native window, its field view and its menu bar item (`cordata-view`'s `field`, `runs` and `tray` are the pure models) |
+| `crates/cordata-view`, `apps/cordata-theme` | the terminal client's state (conversation reducer, commands, input, settings) and its palette |
 
 ## A turn
 
@@ -83,5 +82,5 @@ process.
 
 ## Tests
 
-`make tui-test` and `make app-test`, offline. Anything that needs a real CLI or the sandbox skips when it is absent.
+`make tui-test` (the whole workspace), offline. Anything that needs a real CLI or the sandbox skips when it is absent.
 `make secrets` scans for exposed keys.

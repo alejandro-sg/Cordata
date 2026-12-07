@@ -54,7 +54,6 @@ impl Outcome {
 
 /// An open overlay, as the front end implements it.
 pub trait View: Any {
-    fn kind(&self) -> Kind;
     fn on_key(&mut self, app: &mut App, key: KeyEvent) -> Outcome;
     fn on_mouse(&mut self, app: &mut App, mouse: MouseEvent) -> Outcome;
     /// The working-tree diff the review asked for has arrived (`LocalEvent::ReviewDone`).
@@ -67,7 +66,6 @@ pub trait View: Any {
     fn tick(&mut self) -> Option<crate::app::Effect> {
         None
     }
-    fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 

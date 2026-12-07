@@ -29,7 +29,6 @@ pub enum Attention {
 #[serde(rename_all = "snake_case")]
 pub enum PeerKind {
     Terminal,
-    App,
     Runner,
     Phone,
 }
@@ -136,7 +135,7 @@ mod tests {
         let text = serde_json::to_string(&remote).unwrap();
         assert_eq!(text, r#"{"place":"remote","host":"box"}"#);
         assert_eq!(serde_json::from_str::<Place>(&text).unwrap(), remote);
-        let hello = Hello { schema_version: crate::SCHEMA_VERSION, peer: PeerKind::App, host: "mac".into(), nonce: [7; 16] };
+        let hello = Hello { schema_version: crate::SCHEMA_VERSION, peer: PeerKind::Terminal, host: "mac".into(), nonce: [7; 16] };
         assert!(hello.compatible() && !Hello { schema_version: 0, ..hello.clone() }.compatible());
     }
 }

@@ -284,7 +284,7 @@ const ENV_ALLOW: [&str; 13] = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPD
 /// Where a criterion command runs: no network but localhost, no writes in the project but tool caches, and outside it
 /// only the temporary folders and package caches (`sandbox_seatbelt::worker::tool_writes`). Unix sockets only in the
 /// project (and the command's private `TMPDIR`, added by [`run_command`]): a daemon's socket elsewhere (Docker, tmux,
-/// ssh-agent, Cordata.app's control socket) would run what a build script asks outside the sandbox. No Keychain.
+/// ssh-agent) would run what a build script asks outside the sandbox. No Keychain.
 pub fn audit_profile(root: &str, home: &str) -> String {
     let real = std::fs::canonicalize(root).map_or_else(|_| root.to_owned(), |p| p.to_string_lossy().into_owned());
     let caches = CACHE_DIRS.iter().map(|c| scope::ere(c)).collect::<Vec<_>>().join("|");

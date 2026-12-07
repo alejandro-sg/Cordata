@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
-  <!-- Flat: one ground, the loop, the node. No glass, gradient or shadow; macOS adds its own material. -->
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="#FAFAF9"/>
-  <rect x="101" y="101" width="822" height="822" rx="184" stroke="#11141814" stroke-width="2"/>
-  <g transform="translate(222 236.8) scale(8.6)">
-    <path d="M47.606 17.948A21 21 0 1 0 47.606 46.052" stroke="#111418" stroke-width="7" stroke-linecap="round"/>
-    <circle cx="53" cy="32" r="7" fill="#0A6553"/>
-  </g>
-</svg>

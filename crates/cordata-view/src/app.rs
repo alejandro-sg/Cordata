@@ -95,8 +95,6 @@ pub enum Effect {
     SetModel(String),
     /// Switch who answers approvals for the rest of the session (`SessionHandle::set_mode`).
     SetMode(Mode),
-    /// Pin `auto` mode's write scope to relative prefixes (`SessionHandle::set_scope`).
-    SetScope(Vec<String>),
     /// A command run in the project folder, reported back as a `LocalEvent`. `share` hands its output to the agent
     /// with the next prompt (`!command`); `as_diff` shows it as a coloured diff (`/diff`).
     Shell {
@@ -104,9 +102,9 @@ pub enum Effect {
         share: bool,
         as_diff: bool,
     },
-    /// A program started with an argument vector in the project folder, never through a shell (`/run`, `/floorplan`;
-    /// B6): chat text reaches it as one argument and is never expanded. Reported back as `LocalEvent::ShellDone` with
-    /// `share` and `as_diff` off.
+    /// A program started with an argument vector in the project folder, never through a shell (`/run`; B6): chat
+    /// text reaches it as one argument and is never expanded. Reported back as `LocalEvent::ShellDone` with `share` and
+    /// `as_diff` off.
     Exec {
         program: String,
         args: Vec<String>,
@@ -356,11 +354,6 @@ impl App {
         }
     }
 
-    /// `auto · <reason>` when auto mode ran tool call `id` without asking.
-    pub fn auto_meta(&self, id: &str) -> Option<&str> {
-        self.auto_meta.get(id).map(String::as_str)
-    }
-
     /// Shift+Tab: `ask` ↔ `auto`. The mode shows at once; the engine is told through the effect.
     pub fn cycle_mode(&mut self) -> Effect {
         self.mode = match self.mode {
@@ -368,12 +361,6 @@ impl App {
             Mode::Auto => Mode::Ask,
         };
         Effect::SetMode(self.mode)
-    }
-
-    /// Updates the pinned write scope on the brief and notifies the engine.
-    pub fn set_scope(&mut self, scope: Vec<String>) -> Effect {
-        self.scope = scope.clone();
-        Effect::SetScope(scope)
     }
 
     /// For the footer of *another* session's tab strip.
@@ -680,11 +667,11 @@ impl App {
                         Restored::User(text) => Message::User(sanitize(&text)),
                         Restored::Agent(text) => Message::Agent(sanitize(&text)),
                         Restored::Tool { name, summary } => {
-                            let kind = match crate::fold::verb(&name) {
-                                "read" => ToolKind::Read,
-                                "search" => ToolKind::Search,
-                                "run" => ToolKind::Execute,
-                                "edit" => ToolKind::Edit,
+                            let kind = match name.as_str() {
+                                "read_file" | "code_outline" => ToolKind::Read,
+                                "code_search" => ToolKind::Search,
+                                "run_command" => ToolKind::Execute,
+                                "edit_file" => ToolKind::Edit,
                                 _ => ToolKind::Other,
                             };
                             let raw_input = if name == "run_command" {

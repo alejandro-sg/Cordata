@@ -637,8 +637,8 @@ fn shift_tab_cycles_ask_and_auto() {
         reason: "reads inside the project".into(),
     });
     assert_eq!(app.messages.len(), before);
-    assert_eq!(app.auto_meta("t1"), Some("auto · reads inside the project"));
-    assert_eq!(app.auto_meta("t2"), None);
+    assert_eq!(app.auto_meta.get("t1").map(String::as_str), Some("auto · reads inside the project"));
+    assert!(!app.auto_meta.contains_key("t2"));
 }
 
 #[test]

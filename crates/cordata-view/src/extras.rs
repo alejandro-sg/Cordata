@@ -127,16 +127,6 @@ impl App {
         args.push(goal_text);
         Some(Effect::Exec { program: cordata_bin(), args })
     }
-
-    /// `/floorplan`: visual architectural map & active-work visualizer.
-    pub fn run_floorplan(&mut self, arg: Option<String>) -> Option<Effect> {
-        let cwd = self.project_dir();
-        let mut args = vec!["floorplan".into(), "--cwd".into(), cwd.display().to_string()];
-        if !matches!(arg.as_deref(), Some("term" | "cli" | "text")) {
-            args.push("--html".into());
-        }
-        Some(Effect::Exec { program: cordata_bin(), args })
-    }
 }
 
 /// `~/.local/bin/cordata` when `make cli` put it there, else `cordata` on the PATH.
@@ -279,15 +269,5 @@ mod run_tests {
         let dash = args.iter().position(|a| a == "--").expect("a -- before the goal");
         assert_eq!(&args[4..dash], ["--session-id".to_owned(), "sess-b6-42".to_owned()]);
         assert_eq!(&args[dash + 1..], [goal.to_owned()]);
-    }
-
-    #[test]
-    fn floorplan_is_argv_too() {
-        let mut app = App::new();
-        let Some(Effect::Exec { args, .. }) = app.run_line("/floorplan".into()) else { panic!("/floorplan must be an argv launch") };
-        assert_eq!(args.first().map(String::as_str), Some("floorplan"));
-        assert_eq!(args.last().map(String::as_str), Some("--html"));
-        let Some(Effect::Exec { args, .. }) = app.run_line("/floorplan term".into()) else { panic!("argv") };
-        assert!(!args.iter().any(|a| a == "--html"));
     }
 }

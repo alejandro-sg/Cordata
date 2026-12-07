@@ -15,12 +15,12 @@ Three JSON files; a later one wins on a conflict. Objects merge key by key.
 Plain JSON, no comments. A file that is not valid JSON is ignored and reported (`cordata doctor` says which); it is never
 overwritten. A key can be nested (`{"vault": {"enabled": true}}`) or flat (`{"vault.enabled": true}`).
 
-**Only the user file may set `orchestrator.*`, `vault.*`, `shunt.*` and `relay.*`** (and `app.*`). A repository's own files cannot raise the
+**Only the user file may set `orchestrator.*`, `vault.*`, `shunt.*` and `relay.*`**. A repository's own files cannot raise the
 spend cap, change the pools or point worker traffic at another proxy; those keys are ignored there and reported.
 
 ## Chat agent
 
-The terminal client and the app run the agent in their own process. The model and keys come from the environment.
+The terminal client runs the agent in its own process. The model and keys come from the environment.
 
 | variable | meaning |
 |---|---|
@@ -159,16 +159,6 @@ kind, MCP tools included; a tool of unknown kind also always asks. The rules liv
 **Kill switch.** `touch ~/.cordata/HALT` (`$CORDATA_HOME/HALT`) refuses every tool call and parks every orchestrated run at
 its next safe point, between phases; `rm ~/.cordata/HALT` lifts it (`cordata resume` continues a parked run). No
 sandboxed command or worker can write the Cordata home. `cordata doctor` shows whether it is set.
-
-## The native app (`app.*`)
-
-Kept in the window's own preferences, `~/Library/Application Support/Cordata/prefs.toml` (`CORDATA_APP_PREFS_DIR`
-moves it), and changed from Settings (⌘,): `theme` (`system`, `light` = Paper, `2049` = Ink, `graphite`, `dim`),
-`density`, `code_font_size`, `send_with`, `open_on_launch`, `default_mode` (`canvas`, `transcript`, `sheet`),
-`restore_threads`, `notify_approval`, `notify_done`, `menu_bar` (the menu bar item: on by default; while it is up the
-close button hides the app and ⌘Q quits), `sound_on_completion` (the two sounds), `quick_ask_hotkey` and
-`quick_ask_key`, plus what the window remembers (`sidebar_open`, `panel_open`, `model`, recent projects). A file that does not parse is kept beside it as `prefs.toml.damaged-<time>` before the defaults
-replace it.
 
 ## Environment
 
