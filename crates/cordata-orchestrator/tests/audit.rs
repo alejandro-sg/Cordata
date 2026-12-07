@@ -66,5 +66,6 @@ async fn destructive_commands_are_refused_and_runaways_time_out() {
 #[test]
 fn the_profile_is_the_pythons_for_the_same_inputs() {
     let p = audit_profile("/nonexistent/proj", "/Users/x");
-    assert!(p.starts_with("(version 1)\n(allow default)\n(deny network-outbound)\n(allow network-outbound (remote ip \"localhost:*\") (remote unix-socket))\n(deny file-write* (subpath \"/nonexistent/proj\"))\n"));
+    assert!(p.starts_with("(version 1)\n(allow default)\n(deny network-outbound)\n(allow network-outbound (remote ip \"localhost:*\"))\n(deny network-outbound (remote unix-socket))\n(allow network-outbound (remote unix-socket (subpath \"/nonexistent/proj\")))\n"), "{p}");
+    assert!(p.contains("(deny file-write* (subpath \"/nonexistent/proj\"))"), "{p}");
 }
