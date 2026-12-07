@@ -14,7 +14,6 @@ cordata "what is this project"       # start with a prompt
 cordata --cwd ~/some/project         # work in another folder
 cordata run "<goal>"                 # orchestrated multi-worker run (docs/orchestrator.md)
 cordata doctor                       # what is installed, which key was found, the fix for what is missing
-cordata floorplan [--html]           # architectural map of the project and what is being worked on
 ```
 
 From a checkout without installing: `make tui ARGS="--cwd ~/some/project"`. `--debug-log FILE` appends the raw protocol
@@ -31,7 +30,7 @@ shows where the Ollama key is found and whether Ollama accepts it, without print
 Output goes into the terminal's own scrollback: no alternate screen, so the wheel, selection and copy work and the
 conversation is still there after you quit. Only the bottom of the screen is
 live: the unfinished reply, running tool cards, the next-line composer (or an approval gate) and a one-line footer.
-Shared visual identity with the native app ("The Rope"):
+The visual identity ("The Rope"):
 
 - **Cord in the gutter**: `│` with `●` nodes, `▪` for your anchors, and at a gate the line breaks `╵ ● ╷` in ochre.
 - **Rope header**: `── ● fix-tests ──── ○ docs ──── ◐ refactor ──` across active threads.
@@ -52,7 +51,7 @@ Shared visual identity with the native app ("The Rope"):
 
 `/diff`, `/copy` and `/export [file]` do what they say. `/context` itemises what the prompt holds (instructions, skills,
 tools, history), `/model [name]` switches the model and keeps the conversation, `/status` shows the session, engine, mode and
-instructions (F2 shows the quota pools), `/run <goal>` starts an orchestrated run from this thread after a y/n (Ctrl+B then shows its board), and `/floorplan [html]` maps the project.
+instructions (F2 shows the quota pools), `/run <goal>` starts an orchestrated run from this thread after a y/n (Ctrl+B then shows its board).
 `/history` lists this project's saved sessions,
 `/resume [id]` continues one (`acp-tui --resume` at start-up), `/forget` deletes them, and `/permissions` shows the rules,
 network and write scope commands run under. Any `*.md` in `.cordata/commands/` (or `.claude/commands/`) becomes `/name`, with `$ARGUMENTS`.

@@ -1,8 +1,8 @@
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="apps/cordata-app/assets/brand/cordata-mark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="apps/cordata-app/assets/brand/cordata-mark-light.svg">
-    <img alt="Cordata" src="apps/cordata-app/assets/brand/cordata-mark-light.svg" height="96">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/cordata-mark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/img/cordata-mark-light.svg">
+    <img alt="Cordata" src="docs/img/cordata-mark-light.svg" height="96">
   </picture>
   <h1>Cordata</h1>
 </div>
@@ -15,21 +15,11 @@ running and what needs you, a check that the work meets criteria you can run, a 
 vendors, and a sandbox under all of it.
 
 1. **`cordata run "goal"`** is the supervisor. It hands a job to the coding CLIs: one model researches and plans, another implements, a model from a different family reviews, and the planner checks the result against its own plan. Every step carries acceptance criteria that need no judgement. A failed run restores your tree to the checkpoint taken before it started, unless some steps finished: those are kept for you to review.
-2. **Cordata.app** is the cockpit: a field of what needs you and what is moving, a dock terminal where you can run Claude Code or another agent by hand with its state (working, blocked, idle) shown, and a menu bar item to answer safe approvals without opening the window.
-3. **`cordata`** is a small chat agent of its own, with its commands confined to a macOS sandbox: in auto mode (the default) fixed rules allow what they can show is safe and the rest asks; in ask mode every edit and command asks. It is the least complete piece: no web access, plan mode, rewind or image input, and it uses API keys, not a subscription.
+2. **`cordata`** is a small chat agent of its own, with its commands confined to a macOS sandbox: in auto mode (the default) fixed rules allow what they can show is safe and the rest asks; in ask mode every edit and command asks. It is the least complete piece: no web access, plan mode, rewind or image input, and it uses API keys, not a subscription.
 
-Cordata launches each vendor's own binary and never reads or stores another tool's login. Everything runs on your machine; the only network calls go to the model providers you configure. It is a single-developer project, macOS only (Apple Silicon for the app), and it changes often.
+Cordata launches each vendor's own binary and never reads or stores another tool's login. Everything runs on your machine; the only network calls go to the model providers you configure. It is a single-developer project, macOS only, and it changes often.
 
 ## What stands out
-
-**One screen for everything running, ranked by what needs you.** The window opens on the *field*: your threads and
-orchestrated runs, with only what asks for attention drawn. A blocked command, a working thread, two threads editing the
-same component, a thread ready to review. The rest is one line: "7 idle threads". The right rail holds the exact command
-waiting on you and the changes ready to review, with the check result. No thread list to hunt through.
-
-**Answer from the menu bar.** Cordata lives there: `C` quiet, `(•` working, `C● 2` when two things wait on you. Its menu
-shows the exact command and offers Allow or Reject without opening the window. Risky calls say "Review in Cordata…"
-instead, and a click only answers the call the menu showed.
 
 **Several models, checked against each other.** `cordata run` has one model research and plan, another implement, a model
 from a different family review, and the planner audit the result against its own plan. Steps of a wave run in
@@ -50,8 +40,6 @@ they can show are safe; every other edit and command stops at an approval card w
 (⇧⇥) asks for every one. A built-in guard refuses `.env` and `.git/` writes and recursive deletes before either, and
 commands run in a macOS sandbox.
 
-![Cordata.app asking approval before editing a file](docs/img/app-approval.png)
-
 **Keys stay out of files, and setup is one command.** API keys live in the macOS Keychain or your environment, and
 `make secrets` fails the build if one lands in the tree. `cordata doctor` says what is installed, which key it found and
 the fix for what is missing.
@@ -71,8 +59,6 @@ cd ~/your/project && cordata        # start chatting
 
 No Anthropic key? Use Ollama instead: `make key PROVIDER=ollama`, or just run a local Ollama server. Other settings are in [docs/settings.md](docs/settings.md).
 
-For the native window: `make app INSTALL=1` (see [docs/app.md](docs/app.md)).
-
 ## Use it
 
 ```bash
@@ -88,7 +74,6 @@ cordata review <run_id>                   # a finished run: its diff, each step'
 cordata land <run_id>                     # commit what the run changed, as "cordata: <goal>"
 cordata reject <run_id>                   # put the files the run changed back as they were before it (--undo reverses it)
 cordata resume <run_id>                   # continue a paused or interrupted run
-cordata floorplan --html                  # map of the project and the files being worked on
 ```
 
 In the chat prompt: `/` lists commands (`/run` starts an orchestrated run from the thread, `/context` itemises the
@@ -101,19 +86,17 @@ shows every key, ⇧⇥ switches between ask and auto mode.
 
 - [Orchestrator](docs/orchestrator.md): roles, dispatch, quota, handoffs
 - [Terminal client](apps/acp-tui/README.md): keys, prompt box, what the chat does not have
-- [Native app](docs/app.md): Cordata.app
 - [Settings](docs/settings.md): every setting, including tool hooks
-- [Auto mode](docs/auto-mode.md): what auto mode allows without asking, and the folded transcript
-- [Claude Code hooks for the app's terminal](docs/hooks.md): declare agent state over OSC 7501
+- [Auto mode](docs/auto-mode.md): what auto mode allows without asking
+- [Claude Code hooks for OSC 7501 hosts](docs/hooks.md): declare agent state over OSC 7501
 - [Architecture](ARCHITECTURE.md) · [Threat model](THREAT_MODEL.md) · [Security](SECURITY.md)
 
 ## Development
 
 ```bash
-make verify          # secrets scan, layer/env/file-size checks, terminal workspace tests; exit 0 or fail (ARGS=--all adds the app's)
-make tui-test        # terminal workspace tests (offline; no model or key needed)
-make app-test        # native app tests
-make app-check       # clippy -D warnings on the app's crates, cargo-deny, gpui snapshot proof
+make verify          # secrets scan, layer/env/file-size checks, the workspace's tests; exit 0 or fail
+make tui-test        # the workspace's tests (offline; no model or key needed)
+make check           # clippy -D warnings on the workspace, cargo-deny (make check-offline: no advisory fetch)
 make secrets         # no credential in the tree
 cordata doctor --docs   # doc sections whose covered code changed since review
 ```

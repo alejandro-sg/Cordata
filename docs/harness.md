@@ -38,7 +38,7 @@ configured backend (`SessionOptions::sandbox`).
 | Add a model provider | `Provider` | the engine's provider switch | `harness-core`, `harness-providers` |
 | Run commands on another OS | `Sandbox` | `Harness::sandbox` (else the platform default) | `harness-sandbox` (`sandbox-seatbelt`, `sandbox-linux`) |
 | Copy trees cheaply | `CowCopy` | `isolation-cow` | `harness-sandbox` |
-| Authenticate a local socket peer | `PeerAuth` | the bus, the app's control socket | `harness-sandbox` |
+| Authenticate a local socket peer | `PeerAuth` | the bus | `harness-sandbox` |
 | Fetch a secret | `CredentialSource` | the host | `harness-security` |
 | Store sessions or runs elsewhere | `SessionStore` / `RunStore` | the host | `harness-store` (`store-sqlite`) |
 | Add a CLI agent | `Dialect` + `LineParser` | `CliWorker::new(dialect, egress)` | `worker-cli` |
