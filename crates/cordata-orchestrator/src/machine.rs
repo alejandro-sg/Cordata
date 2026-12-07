@@ -98,7 +98,6 @@ fn into_coding_world<'a>(world: World<'a>, project: &Path) -> CodingWorld<'a> {
         controls: world.controls,
         isolation: world.isolation,
         home: world.home,
-        linter: None,
         lessons: Some(Box::new(knowledge)),
         bus_factory: Some(cordata_bus_factory()),
     }

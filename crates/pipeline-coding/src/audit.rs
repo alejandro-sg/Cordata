@@ -40,18 +40,6 @@ use harness_orchestra::types::Role;
 use harness_orchestra::worker::{EventSink, TaskPacket, WorkerResult};
 use harness_security::redact;
 
-/// Finding from an optional source-ergonomics linter (e.g. `cordata-evolve::taste`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ErgonomicsFinding {
-    pub is_error: bool,
-    pub message: String,
-}
-
-/// Optional L4/external ergonomics linter hook invoked during Tier 1 checks.
-pub trait ErgonomicsLinter: Send + Sync {
-    fn lint(&self, source: &str, file_path: &Path) -> Vec<ErgonomicsFinding>;
-}
-
 pub const GUARD_REFUSE: f64 = 0.8;
 pub const MAX_OUTPUT: usize = 4000;
 pub const MAX_DIFF_FOR_MODEL: usize = 24_000;
@@ -534,16 +522,11 @@ pub struct AuditEnv<'a> {
 }
 
 pub async fn tier1(plan: &Plan, root: &str, start_checkpoint: Option<&str>, env: &AuditEnv<'_>) -> AuditReport {
-    tier1_with_linter(plan, root, start_checkpoint, env, None).await
+    tier1_cached(plan, root, start_checkpoint, env, None).await
 }
 
-pub async fn tier1_with_linter(
-    plan: &Plan,
-    root: &str,
-    start_checkpoint: Option<&str>,
-    env: &AuditEnv<'_>,
-    linter: Option<&dyn ErgonomicsLinter>,
-) -> AuditReport {
+/// Tier 1, with each command check skipped when it already passed on this same tree ([`crate::checks::CheckCache`]).
+pub async fn tier1_cached(plan: &Plan, root: &str, start_checkpoint: Option<&str>, env: &AuditEnv<'_>, cache: Option<&crate::checks::CheckCache>) -> AuditReport {
     let mut report = AuditReport { tier1_ok: true, ..Default::default() };
     let changes = start_checkpoint.and_then(|id| env.checkpoints.changes_since(Path::new(root), id));
     let changed: Vec<String> = match &changes {
@@ -564,7 +547,7 @@ pub async fn tier1_with_linter(
         let (kind, target) = (criterion.kind.as_str(), criterion.target.as_str());
         let (ok, detail) = match kind {
             "command" | "test" => {
-                let res = run_command(root, target, env.guard, criterion.timeout_s, criterion.expected_exit_code, &env.environ).await;
+                let res = crate::checks::run_command(cache, root, target, env.guard, criterion.timeout_s, criterion.expected_exit_code, &env.environ).await;
                 for w in extract_compiler_warnings(&res.1) {
                     report.warnings.push(format!("compiler in {}: {w}", criterion.id));
                 }
@@ -604,7 +587,7 @@ pub async fn tier1_with_linter(
 
     for (i, command) in plan.verifier_commands.iter().enumerate() {
         let started = Instant::now();
-        let (ok, detail) = run_command(root, command, env.guard, 300.0, 0, &env.environ).await;
+        let (ok, detail) = crate::checks::run_command(cache, root, command, env.guard, 300.0, 0, &env.environ).await;
         for w in extract_compiler_warnings(&detail) {
             report.warnings.push(format!("compiler in verifier-{}: {w}", i + 1));
         }
@@ -618,20 +601,6 @@ pub async fn tier1_with_linter(
         }
     }
 
-    if let Some(linter) = linter {
-        for file in &report.changed {
-            let p = Path::new(root).join(file);
-            if let Ok(content) = std::fs::read_to_string(&p) {
-                for finding in linter.lint(&content, &p) {
-                    if finding.is_error {
-                        report.checks.push(CheckResult::new(&format!("taste-{file}"), "taste", false, finding.message, 0.0));
-                    } else {
-                        report.warnings.push(format!("taste [{file}]: {}", finding.message));
-                    }
-                }
-            }
-        }
-    }
     report.ambiguous = !report.warnings.is_empty();
     report.tier1_ok = report.checks.iter().all(|c| c.ok);
     report

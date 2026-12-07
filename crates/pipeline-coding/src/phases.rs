@@ -18,12 +18,19 @@ use harness_orchestra::roster::{Outcome, Roster, Runnable};
 use harness_orchestra::scope;
 use harness_orchestra::transport::{Isolation, RunControls};
 use harness_orchestra::types::{Role, TERMINAL};
-use harness_security::redact;
 use harness_store::{EventLog, RunStore};
 use serde_json::{Value, json};
 
-use crate::audit::{self, AuditEnv, AuditReport, ErgonomicsLinter, Gap};
+use crate::audit::{self, AuditEnv, AuditReport, Gap};
+use crate::checks::CheckCache;
 use crate::research::Research;
+
+/// Researchers tried: the first that answers, and one fallback.
+const RESEARCHERS: usize = 2;
+/// The whole research phase, as a multiple of one planner call's timeout.
+const RESEARCH_DEADLINE: f64 = 1.5;
+/// Below this many seconds left, research is not started.
+const MIN_RESEARCH_S: f64 = 30.0;
 
 pub const PLAN_BRIEF: &str = "Plan the work below for this project. Steps must be small and ordered; each lists exactly the files it may create or change (file_scope, project-relative). Give every step `depends_on`: the step_ids of earlier steps whose result it needs, `[]` when it needs none. Steps run at the same time on different assistants unless one depends on the other, so make steps independent wherever their file_scopes are disjoint and neither needs the other's result; never let two steps that do not depend on each other share a file. Acceptance criteria must be checkable without judgement: a command or test with its expected exit code, a file that must exist or must not change, or 'path::regex'. To require that something is gone, use the regex_absent type ('path::regex', where path is a file or a directory): it passes when nothing there matches or the path no longer exists; never use regex_match on a file the plan deletes. Every verifier command must exit 0 exactly when the work is right: a bare grep for text that should be absent exits 1 on success, so write `! grep ...` or use regex_absent, and never end a command with `; echo ...` or `|| true`. Prefer the project's own test command as a criterion. For every step also give `behavior` (what a person can observe once the step is done, in plain words, no file names) and `because` (the problem it removes).";
 
@@ -48,7 +55,7 @@ pub trait Synthesis {
     fn check(&self, project: &str, files: &[String]) -> Vec<String>;
 }
 
-/// Optional project-level lessons hook (implemented by `cordata-orchestrator::knowledge` / `harness-learn`).
+/// Optional project-level lessons hook (implemented by `cordata-orchestrator::knowledge`).
 pub trait LessonHook {
     fn brief(&self) -> String;
     fn record_lessons(&mut self, record: &RunRecord) -> Result<(), String>;
@@ -65,9 +72,10 @@ pub struct CodingPipeline<'a> {
     pub audit_env: AuditEnv<'a>,
     pub research: Option<&'a dyn Research>,
     pub synthesis: Option<&'a dyn Synthesis>,
-    pub linter: Option<&'a dyn ErgonomicsLinter>,
     pub lessons: Option<Box<dyn LessonHook>>,
     pub bus_factory: Option<BusFactory>,
+    /// Every full build and test run of this run, each skipped when it already passed on the same tree.
+    pub checks: Arc<CheckCache>,
     last_report: Option<AuditReport>,
     step_check_command: Option<Option<String>>,
     screened: audit::Screen,
@@ -82,9 +90,9 @@ impl<'a> CodingPipeline<'a> {
             audit_env,
             research,
             synthesis,
-            linter: None,
             lessons: None,
             bus_factory: None,
+            checks: Arc::default(),
             last_report: None,
             step_check_command: None,
             screened: audit::Screen::default(),
@@ -135,7 +143,7 @@ impl<'a> CodingPipeline<'a> {
         if self.step_check_command.is_none() {
             let mut command = kernel.config.step_check.then(|| audit::build_check_command(Path::new(&kernel.project))).flatten();
             if let Some(cmd) = &command
-                && let Some(problem) = audit::build_check(&kernel.project, cmd, TIMEOUT_S, &self.audit_env.environ).await
+                && let Some(problem) = self.checks.build_check(&kernel.project, cmd, TIMEOUT_S, &self.audit_env.environ).await
             {
                 let first = problem.lines().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect::<String>();
                 kernel.record.warnings.push(format!("per-step build check off: the project did not pass `{cmd}` before the first step ({first})"));
@@ -145,10 +153,10 @@ impl<'a> CodingPipeline<'a> {
             self.step_check_command = Some(command);
         }
         let command = self.step_check_command.clone().flatten()?;
-        let environ = self.audit_env.environ.clone();
+        let (environ, checks) = (self.audit_env.environ.clone(), self.checks.clone());
         Some(Arc::new(move |root: PathBuf| {
-            let (command, environ) = (command.clone(), environ.clone());
-            Box::pin(async move { audit::build_check(&root.to_string_lossy(), &command, TIMEOUT_S, &environ).await })
+            let (command, environ, checks) = (command.clone(), environ.clone(), checks.clone());
+            Box::pin(async move { checks.build_check(&root.to_string_lossy(), &command, TIMEOUT_S, &environ).await })
         }))
     }
 
@@ -160,12 +168,23 @@ impl<'a> CodingPipeline<'a> {
         };
         let mut problems: Vec<String> = Vec::new();
         let ranked = kernel.rank("plan");
-        for candidate in kernel.usable(ranked) {
+        // The first researcher that answers, with one fallback from another family at most, all within one deadline (H12).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(kernel.config.plan_timeout_s * RESEARCH_DEADLINE);
+        for candidate in across_families(kernel.usable(ranked)).into_iter().take(RESEARCHERS) {
             let mut feedback: Vec<String> = Vec::new();
             for attempt in 1..=2 {
+                let left = deadline.saturating_duration_since(std::time::Instant::now()).as_secs_f64();
+                if left < MIN_RESEARCH_S {
+                    problems.push(format!("{}: no time left for research", candidate.key()));
+                    break;
+                }
                 let prompt = research.prompt(&kernel.record.goal, &feedback);
-                let timeout = kernel.config.plan_timeout_s;
-                let result = kernel.one_shot(Role::Plan, &candidate, &prompt, Some(research.schema()), Vec::new(), timeout, "research").await;
+                let timeout = kernel.config.plan_timeout_s.min(left);
+                let call = kernel.one_shot(Role::Plan, &candidate, &prompt, Some(research.schema()), Vec::new(), timeout, "research");
+                let Ok(result) = tokio::time::timeout(std::time::Duration::from_secs_f64(timeout + 30.0), call).await else {
+                    problems.push(format!("{}: research timed out after {timeout:.0}s", candidate.key()));
+                    break;
+                };
                 if result.status != "completed" {
                     problems.push(format!("{}: {}", candidate.key(), result.error_message.clone().unwrap_or_else(|| result.status.clone())));
                     break;
@@ -339,55 +358,6 @@ impl<'a> CodingPipeline<'a> {
         families
     }
 
-    async fn harden_phase(&mut self, kernel: &mut Kernel<'_>) {
-        let plan = kernel.plan.clone().expect("a plan exists");
-        let families = self.executor_families(kernel);
-        let class = kernel.record.task_class.clone();
-        let ranked = kernel.roster.rank("harden", &class, &families);
-        let ranked: Vec<Runnable> = kernel.usable(ranked).into_iter().filter(|c| !families.contains(&c.candidate.model_family)).collect();
-        let Some(candidate) = ranked.first().cloned() else {
-            let mut names: Vec<&String> = families.iter().collect();
-            names.sort();
-            kernel.record.warnings.push(format!("harden skipped: no reviewer from a model family other than the executors' ({}) is enabled and has quota", names.into_iter().cloned().collect::<Vec<_>>().join(", ")));
-            return;
-        };
-        let snap = kernel.checkpoints.take(Path::new(&kernel.project), &kernel.record.run_id, "harden", "harden");
-        let (diff, stat) = kernel.record.start_checkpoint.as_deref().map_or((String::new(), String::new()), |id| kernel.checkpoints.diff_since(Path::new(&kernel.project), id, None));
-        let scope: Vec<String> = plan.scope_union().into_iter().map(str::to_owned).collect();
-        let commands: Vec<String> = plan.acceptance_criteria.iter().filter(|c| matches!(c.kind.as_str(), "command" | "test") && !c.target.is_empty()).map(|c| c.target.clone()).chain(plan.verifier_commands.iter().cloned()).collect();
-        let findings: Vec<Value> = kernel.record.research.as_ref().and_then(|r| r.get("findings")).and_then(Value::as_array).into_iter().flatten().filter(|f| f.is_object()).cloned().collect();
-        let diff_masked = redact::scrub(&diff.chars().take(audit::MAX_DIFF_FOR_MODEL).collect::<String>()).0;
-        let criteria = plan.acceptance_criteria.iter().map(|c| format!("- {}: {}", c.id, c.description)).collect::<Vec<_>>().join("\n");
-        let command_lines = if commands.is_empty() { "   (the plan lists none)".to_owned() } else { commands.iter().map(|c| format!("   - `{c}`")).collect::<Vec<_>>().join("\n") };
-        let gap_lines = if findings.is_empty() {
-            " (there is none: close gaps against the goal and criteria)".to_owned()
-        } else {
-            format!(":\n{}", findings.iter().map(|f| format!("   - [{}] {}", f.get("id").and_then(Value::as_str).unwrap_or("None"), f.get("claim").and_then(Value::as_str).unwrap_or("None"))).collect::<Vec<_>>().join("\n"))
-        };
-        let prompt = format!(
-            "Goal: {}\n\nThe change so far ({stat}):\n<<<UNTRUSTED_DIFF>>>\n{diff_masked}\n<<<END_UNTRUSTED_DIFF>>>\n\nReview it for bugs, unhandled edge cases and security problems against the goal and these criteria:\n{criteria}\n\nYour mandate:\n1. Run the plan's acceptance commands:\n{command_lines}\n2. Fix real failures only, and only inside the step scope: {}\n3. Close gaps against the research brief{gap_lines}\n4. Do not widen the scope: no new files or edits outside it, no unrelated refactors.",
-            plan.goal,
-            if scope.is_empty() { "(none)".to_owned() } else { scope.join(", ") }
-        );
-        let timeout = kernel.config.step_timeout_s;
-        let result = kernel.one_shot(Role::Harden, &candidate, &prompt, None, scope, timeout, "harden").await;
-        let bad = result.status != "completed" || !result.out_of_scope.is_empty();
-        // What the reviewer did, for the lead's hand-in (H7).
-        kernel.record.step_log.entry("harden".into()).or_default().push(json!({
-            "worker": candidate.key(), "status": if bad { "discarded" } else { result.status.as_str() }, "files_changed": result.files_changed,
-            "summary": redact::scrub(&result.raw_output.chars().take(1500).collect::<String>()).0,
-        }));
-        if bad && snap.ok
-            && let Some(id) = &snap.id
-        {
-            kernel.checkpoints.restore(Path::new(&kernel.project), id, None, &kernel.record.run_id);
-        }
-        if bad {
-            let why = result.error_message.clone().unwrap_or_else(|| format!("wrote outside the scope: {}", result.out_of_scope.join(", ")));
-            kernel.record.warnings.push(format!("harden by {} discarded: {why}", candidate.key()));
-        }
-    }
-
     fn conformance_loop(&self, kernel: &Kernel<'_>) -> bool {
         kernel.config.conformance && kernel.record.research.is_some()
     }
@@ -457,7 +427,7 @@ impl<'a> CodingPipeline<'a> {
         let start = kernel.record.start_checkpoint.clone();
         let guard = audit::ScreenedGuard { base: self.audit_env.guard, screen: &screen };
         let screened_env = AuditEnv { checkpoints: self.audit_env.checkpoints, guard: &guard, environ: self.audit_env.environ.clone() };
-        let mut report = audit::tier1_with_linter(&plan, &kernel.project, start.as_deref(), &screened_env, self.linter).await;
+        let mut report = audit::tier1_cached(&plan, &kernel.project, start.as_deref(), &screened_env, Some(&self.checks)).await;
         if let Some(baseline) = self.baseline.as_ref().filter(|b| !b.failing.is_empty()) {
             crate::baseline::excuse(&mut report, &plan, baseline, &kernel.project, &screened_env).await;
         }
@@ -597,7 +567,7 @@ impl<'a> CodingPipeline<'a> {
 
     async fn combined_build_problem(&self, kernel: &Kernel<'_>) -> Option<String> {
         let command = self.step_check_command.clone().flatten()?;
-        let problem = audit::build_check(&kernel.project, &command, 900.0, &self.audit_env.environ).await?;
+        let problem = self.checks.build_check(&kernel.project, &command, 900.0, &self.audit_env.environ).await?;
         Some(format!("the combined change does not build (`{command}`):\n{problem}"))
     }
 
@@ -675,7 +645,7 @@ impl<'a> CodingPipeline<'a> {
         let screen = self.screen_commands(kernel, &plan).await;
         let guard = audit::ScreenedGuard { base: self.audit_env.guard, screen: &screen };
         let env = AuditEnv { checkpoints: self.audit_env.checkpoints, guard: &guard, environ: self.audit_env.environ.clone() };
-        let baseline = crate::baseline::run(&plan, &kernel.project, &env).await;
+        let baseline = crate::baseline::run_cached(&plan, &kernel.project, &env, Some(&self.checks)).await;
         for (command, names) in &baseline.failing {
             let names = names.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
             kernel.record.warnings.push(format!("before the work, `{command}` already fails: {names}"));
@@ -867,7 +837,6 @@ pub struct CodingWorld<'a> {
     pub controls: Option<Arc<dyn RunControls>>,
     pub isolation: Option<Arc<dyn Isolation>>,
     pub home: PathBuf,
-    pub linter: Option<&'a dyn ErgonomicsLinter>,
     pub lessons: Option<Box<dyn LessonHook>>,
     pub bus_factory: Option<BusFactory>,
 }
@@ -908,7 +877,6 @@ impl<'a> CodingMachine<'a> {
         };
         let kernel = Kernel::new(goal, project, config, kernel_world, run_id, task_class, session_id);
         let mut pipeline = CodingPipeline::new(world.audit_env, world.research, world.synthesis);
-        pipeline.linter = world.linter;
         pipeline.lessons = world.lessons;
         pipeline.bus_factory = world.bus_factory;
         Self { kernel, pipeline }
@@ -930,7 +898,6 @@ impl<'a> CodingMachine<'a> {
         };
         let kernel = Kernel::with_record(record, config, kernel_world);
         let mut pipeline = CodingPipeline::new(world.audit_env, world.research, world.synthesis);
-        pipeline.linter = world.linter;
         pipeline.lessons = world.lessons;
         pipeline.bus_factory = world.bus_factory;
         Self { kernel, pipeline }

@@ -69,12 +69,22 @@ fn refused(command: &str, root: &str, env: &AuditEnv<'_>) -> bool {
 
 /// Runs every command once, through `env`'s guard. Only failing runs with readable test names are kept.
 pub async fn run(plan: &Plan, root: &str, env: &AuditEnv<'_>) -> Baseline {
+    run_cached(plan, root, env, None).await
+}
+
+/// [`run`], remembering in `cache` what passed: the audit then does not run a command again on a tree the work left
+/// unchanged (H4). A complete run (`--no-fail-fast`) that passed vouches for the plan's own command too.
+pub async fn run_cached(plan: &Plan, root: &str, env: &AuditEnv<'_>, cache: Option<&crate::checks::CheckCache>) -> Baseline {
     let mut baseline = Baseline::default();
     for (command, timeout_s, expected) in commands(plan) {
         if refused(&command, root, env) {
             continue;
         }
-        let (ok, detail) = audit::run_command(root, &complete(&command), env.guard, timeout_s, expected, &env.environ).await;
+        let full = complete(&command);
+        let (ok, detail) = crate::checks::run_command(cache, root, &full, env.guard, timeout_s, expected, &env.environ).await;
+        if let Some(cache) = cache.filter(|_| ok && expected == 0 && full != command) {
+            cache.vouch_command(&command, expected, root).await;
+        }
         let names = failing_tests(&detail);
         if !ok && !names.is_empty() {
             baseline.failing.insert(command, names);
