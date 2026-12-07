@@ -52,8 +52,16 @@ fn a_sandbox_is_a_private_copy_with_dependencies_linked_and_git_left_out() {
     assert_eq!(read(&sb.root, "src/deep/b.txt").unwrap(), "b\n");
     assert!(!sb.root.join(".git").exists() && !sb.root.join(".cordata").exists());
     assert_eq!(sb.linked, ["node_modules"]);
-    assert!(std::fs::symlink_metadata(sb.root.join("node_modules")).unwrap().file_type().is_symlink());
+    // Audit R3: the dependency folder is the step's own copy-on-write clone where APFS allows, no longer a writable
+    // link into the project (this test used to pin the link).
+    #[cfg(target_os = "macos")]
+    assert!(!std::fs::symlink_metadata(sb.root.join("node_modules")).unwrap().file_type().is_symlink());
     assert_eq!(read(&sb.root, "node_modules/pkg/index.js").unwrap(), "dep\n", "the toolchain is reachable");
+    #[cfg(target_os = "macos")]
+    {
+        write(&sb.root, "node_modules/pkg/index.js", "changed by the step\n");
+        assert_eq!(read(&root, "node_modules/pkg/index.js").unwrap(), "dep\n", "the project's dependencies are untouched");
+    }
     assert_eq!(std::fs::read_link(sb.root.join("src/link.py")).unwrap(), Path::new("a.py"), "symlinks are recreated, not followed");
     assert_eq!(sb.cloned + sb.copied, 2, "two regular files; the symlink is recreated, not counted");
     #[cfg(target_os = "macos")]

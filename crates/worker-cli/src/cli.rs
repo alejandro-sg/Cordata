@@ -27,7 +27,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use super::vault::Egress;
-use super::{prompting, scope as seatbelt_scope, tree};
+use super::{prompting, tree};
 use harness_orchestra::worker::{
     EventSink, GAVE_UP, TaskPacket, Worker, WorkerEvent, WorkerResult,
 };
@@ -164,6 +164,10 @@ pub trait Dialect: Send + Sync {
     }
     /// Seatbelt rules appended to this CLI's profile for its own state under an otherwise denied home folder.
     fn home_rules(&self, _home: &str) -> Vec<String> {
+        Vec::new()
+    }
+    /// What this CLI writes for itself outside the denied folders, placed before the profile's denials (they still win).
+    fn state_rules(&self, _home: &str) -> Vec<String> {
         Vec::new()
     }
     fn build_argv(
@@ -518,11 +522,14 @@ impl CliWorker {
         resume: Option<&str>,
         events: EventSink,
     ) -> WorkerResult {
+        // The run's own TMPDIR, removed when `tmp` drops after the last attempt (both attempts share it).
+        let tmp = crate::confine::run_tmp(&mut task);
         let spool = self.shunt.as_ref().map(|grant| {
             static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-            let spool = std::env::temp_dir().join(format!("cordata-shunt-{}-{call}-{nanos}.jsonl", std::process::id()));
+            let dir = tmp.as_ref().map_or_else(std::env::temp_dir, |t| t.path().to_path_buf());
+            let spool = dir.join(format!("cordata-shunt-{}-{call}-{nanos}.jsonl", std::process::id()));
             let config = grant.config.as_deref().and_then(|user| {
                 let copy = spool.with_extension("toml");
                 std::fs::copy(user, &copy).ok().map(|_| copy)
@@ -722,28 +729,7 @@ impl CliWorker {
                         .map_or_else(|_| h.clone(), |p| p.to_string_lossy().into_owned())
                 })
                 .unwrap_or_default();
-            let bus = task
-                .extensions
-                .get::<peer_bus::BusGrant>()
-                .map(|b| b.socket.display().to_string());
-            let mut profile =
-                seatbelt_scope::scoped_profile_with_bus(root_str, writable, &home, bus.as_deref());
-            let egress = self.egress.profile_lines();
-            let sockets = if egress.is_empty() {
-                Vec::new()
-            } else {
-                sandbox_seatbelt::worker::egress_socket_lines(root_str, bus.as_deref())
-            };
-            for rule in self
-                .dialect
-                .home_rules(&home)
-                .into_iter()
-                .chain(egress)
-                .chain(sockets)
-            {
-                profile.push_str(&rule);
-                profile.push('\n');
-            }
+            let profile = crate::confine::profile(task, root_str, writable, &home, &*self.dialect, &*self.egress);
             [SANDBOX_EXEC.to_owned(), "-p".into(), profile]
                 .into_iter()
                 .chain(argv.iter().cloned())
@@ -766,7 +752,7 @@ impl CliWorker {
             .get::<peer_bus::BusGrant>()
             .map(peer_bus::BusGrant::env)
             .unwrap_or_default();
-        for (k, v) in env.into_iter().chain(bus_env) {
+        for (k, v) in env.into_iter().chain(bus_env).chain(crate::confine::tmp_env(task)) {
             if !k.is_empty()
                 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                 && !k.starts_with(|c: char| c.is_ascii_digit())

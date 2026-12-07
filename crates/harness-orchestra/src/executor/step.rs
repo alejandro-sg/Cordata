@@ -191,7 +191,15 @@ impl<'a> StepExecutor<'a> {
                 let packet = self.packet_for(index, &step, &reason, ctx.current.as_ref(), None, &failures, false, None);
                 ctx.last_packet = Some(packet.clone());
                 self.out(|o| o.last_packet = Some(packet.clone()));
-                let why = if usage_low { usage_low_note(&step.step_id, &short) } else { "no worker has quota left; the run is paused at a safe point".to_owned() };
+                // A meter that cannot be read is not a quota fact: say which it was (R13).
+                let unreadable = ctx.candidates.iter().any(|c| self.level(c) == "unknown");
+                let why = if usage_low {
+                    usage_low_note(&step.step_id, &short)
+                } else if unreadable {
+                    "the quota meter could not be read (a database error), so no worker could be checked against its quota; the run is paused at a safe point".to_owned()
+                } else {
+                    "no worker has quota left; the run is paused at a safe point".to_owned()
+                };
                 self.fail_with(ctx, why);
                 self.emit(harness_protocol::RunEventKind::Paused, json!({"step_id": step.step_id, "handoff_id": packet.handoff_id, "reason": reason}));
                 return "paused";
@@ -258,6 +266,9 @@ impl<'a> StepExecutor<'a> {
                 &root,
             );
             task.file_scope = step.file_scope.clone();
+            if ctx.isolated && ctx.sandbox.is_some() {
+                task.extensions.insert(crate::worker::ClonedFrom(self.project.clone()));
+            }
             task.budget_usd = budget_usd;
             task.budget_tokens = budget_tokens;
             task.timeout_s = self.cfg.timeout_s;

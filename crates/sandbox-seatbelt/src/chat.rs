@@ -38,8 +38,8 @@ pub const DENY_HOME: &[&str] = &[
     ".kube/config",
     // The credential stores of the coding CLIs and cloud tools a developer keeps next to Cordata.
     ".claude/.credentials.json",
-    ".grok/auth.json",
-    ".grok/unified-install-secret",
+    // Grok's CLI keeps its login and API key across several files here; no worker family needs the folder.
+    ".grok",
     ".codex",
     ".ollama/id_ed25519",
     ".config/anthropic",
@@ -160,8 +160,8 @@ pub fn profile(home: &str, confinement: &Confinement<'_>) -> String {
     for relative in DENY_HOME {
         lines.push(format!("(deny file-read* file-write* (subpath {}))", quote(&format!("{home}/{relative}"))));
     }
-    // Permit reading offloaded tool outputs under ~/.cordata/offloaded even while ~/.cordata is denied.
-    lines.push(format!("(allow file-read* (subpath {}))", quote(&format!("{home}/.cordata/offloaded"))));
+    // This project's offloaded tool outputs stay readable while ~/.cordata is denied; another project's do not (M3).
+    lines.push(offload_read_rule(&format!("{home}/.cordata"), confinement.project));
     if !confinement.network {
         // Loopback stays open for tests that bind a port.
         lines.extend(["(deny network-outbound)".to_owned(), r#"(allow network-outbound (remote ip "localhost:*"))"#.to_owned()]);
@@ -190,26 +190,34 @@ pub fn profile(home: &str, confinement: &Confinement<'_>) -> String {
     lines.join("\n") + "\n"
 }
 
-/// When this process's Cordata home is not `~/.cordata` (`CORDATA_HOME`), the rules that keep a confined command out of
-/// it: no read or write (its settings, hooks, kill switch, ledger), and read-only on its offloaded outputs, as for the
-/// default home. Empty for the default home (the denials above already cover it).
-pub fn relocated_home_rules() -> Vec<String> {
-    let Some(cordata) = harness_security::env::cordata_home_override() else { return Vec::new() };
-    let resolved = real(&cordata);
-    let default = harness_security::env::user_home().map(|h| h.join(".cordata"));
-    if default.is_some_and(|d| real(&d) == resolved || d == cordata) {
-        return Vec::new();
-    }
-    vec![
-        format!("(deny file-read* file-write* (subpath {}))", quote(&resolved)),
-        format!("(allow file-read* (subpath {}))", quote(&format!("{resolved}/offloaded"))),
-    ]
+/// Read access to `project`'s own offloaded outputs under the Cordata home `cordata` (`offloaded/<project key>`, the
+/// folder `harness-context`'s store writes for that project).
+fn offload_read_rule(cordata: &str, project: &Path) -> String {
+    format!("(allow file-read* (subpath {}))", quote(&format!("{cordata}/offloaded/{}", harness_security::env::project_key(project))))
 }
 
-/// [`profile`] plus [`relocated_home_rules`], appended last so they win: what this process actually applies.
+/// This process's Cordata home when it is not `~/.cordata` (`CORDATA_HOME`), resolved.
+fn relocated_home() -> Option<String> {
+    let cordata = harness_security::env::cordata_home_override()?;
+    let resolved = real(&cordata);
+    let default = harness_security::env::user_home().map(|h| h.join(".cordata"));
+    (!default.is_some_and(|d| real(&d) == resolved || d == cordata)).then_some(resolved)
+}
+
+/// When this process's Cordata home is not `~/.cordata` (`CORDATA_HOME`), the rule that keeps a confined command or
+/// worker out of it: no read or write (its settings, hooks, kill switch, ledger). Empty for the default home (the
+/// denials above already cover it). A chat command reads its own project's offloaded outputs there
+/// ([`process_profile`]).
+pub fn relocated_home_rules() -> Vec<String> {
+    relocated_home().map(|resolved| vec![format!("(deny file-read* file-write* (subpath {}))", quote(&resolved))]).unwrap_or_default()
+}
+
+/// [`profile`] plus [`relocated_home_rules`] and the project's offloaded outputs there, appended last so they win: what
+/// this process actually applies.
 pub fn process_profile(home: &str, confinement: &Confinement<'_>) -> String {
     let mut text = profile(home, confinement);
-    for line in relocated_home_rules() {
+    let offloaded = relocated_home().map(|resolved| offload_read_rule(&resolved, confinement.project));
+    for line in relocated_home_rules().into_iter().chain(offloaded) {
         text.push_str(&line);
         text.push('\n');
     }
@@ -521,7 +529,9 @@ mod tests {
         assert!(p.contains(r#"(deny file-read* file-write* (subpath "/Users/x/.aws"))"#));
         assert!(p.contains(r#"(deny file-read* file-write* (subpath "/Users/x/.ssh"))"#));
         assert!(p.contains(r#"(deny file-read* file-write* (subpath "/Users/x/.cordata"))"#));
-        assert!(p.contains(r#"(allow file-read* (subpath "/Users/x/.cordata/offloaded"))"#));
+        // Only this project's offloaded outputs, not every project's (M3).
+        let own = format!("(allow file-read* (subpath \"/Users/x/.cordata/offloaded/{}\"))", harness_security::env::project_key(Path::new("/nonexistent/p")));
+        assert!(p.contains(&own) && !p.contains(r#"(allow file-read* (subpath "/Users/x/.cordata/offloaded"))"#));
         assert!(p.contains("example|sample|template|dist"));
     }
 

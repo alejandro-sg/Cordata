@@ -739,6 +739,10 @@ impl Dialect for ClaudeDialect {
     fn binary_name(&self) -> &'static str {
         "claude"
     }
+    /// Claude Code's own state, `~/.claude.json` and the Keychain files of a login refresh: Claude's workers only.
+    fn state_rules(&self, home: &str) -> Vec<String> {
+        sandbox_seatbelt::worker::claude_home_rules(home)
+    }
 
     fn build_argv(
         &self,

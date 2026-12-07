@@ -4,6 +4,7 @@
 pub mod agy;
 pub mod claude;
 pub mod cli;
+pub mod confine;
 pub mod prompting;
 pub mod scope;
 pub mod tree;
