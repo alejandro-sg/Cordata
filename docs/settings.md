@@ -91,7 +91,8 @@ Each is capped at 20,000 characters. `/memory` lists what was found and `/init` 
 | `orchestrator.review` | bool | false | after harden, a reviewer from another model family sees only the diff, the criteria and the plan's files (never the drafter's conversation) and answers with findings; an executor fixes the blockers and majors in scope, and it reviews again until two clean rounds. Five rounds, or a new finding where a fix was just applied, stops it with a question for you in the run's warnings |
 | `orchestrator.routeCeiling` | `off`, `fast`, `standard`, `strong` | `off` | routes each step's attempts (harness RFC M9a): a step starts on the weakest allowed tier, moves one tier up only after two failed attempts in a row (once per step), never past this tier; when nothing fits, the step parks and you decide |
 | `orchestrator.routeFallbacks` | list of `"local>cloud"`, `"cloud>local"` | none | the category moves the router may make to find a worker (`local` is Ollama through Cordata's engine, `cloud` the coding CLIs); an escalation never changes category |
-| `orchestrator.maxUsd` | number | 2 | spend cap for one run |
+| `orchestrator.maxUsd` | number | 2 | spend cap for one run. Unset (the built-in 2): bounds pay-as-you-go spend only; a subscription worker (`claude`, `agy`) is not cut off by its list-price estimate. Set here or with `--max-usd`: bounds every family |
+| `orchestrator.lead` | string | strongest command-capable planner | the worker that reviews the combined work: a candidate key or its prefix (for example `claude_code:opus`) |
 | `orchestrator.maxTokens` | number | 0 (none) | token cap for one run |
 | `orchestrator.harden` | bool | true | a second model family reviews each step |
 | `orchestrator.tier2` | bool | true | the planner audits the result against its plan |

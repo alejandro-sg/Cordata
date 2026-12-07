@@ -57,8 +57,9 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
     let mut run_config = config::run_config(&settings);
     if let Some(then) = &record.config {
         (run_config.max_usd, run_config.max_rounds) = (then.max_usd, then.max_rounds);
+        run_config.max_usd_explicit |= then.max_usd_explicit;
     }
-    if let Some(v) = max_usd { run_config.max_usd = v; }
+    if let Some(v) = max_usd { run_config.max_usd = v; run_config.max_usd_explicit = true; }
     let drift = machine::config_drift(&record, &run_config);
     if !drift.weakened.is_empty() && !allow_weaker {
         eprintln!("cordata-run: {run_id} was started with {} on and these settings turn it off. Fix the settings, or pass --allow-weaker-guards to continue anyway.", drift.weakened.join(", "));

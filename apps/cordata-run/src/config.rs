@@ -220,6 +220,9 @@ pub fn run_config(settings: &Settings) -> RunConfig {
         keep_for_review: setting_bool(settings, "orchestrator.keepForReview", true),
         review_plan: setting_bool(settings, "orchestrator.reviewPlan", false),
         screen: setting_bool(settings, "orchestrator.screen", true),
+        // A cap the person wrote down binds the subscription families too; the built-in default bounds only real spend.
+        max_usd_explicit: setting(settings, "orchestrator.maxUsd").is_some(),
+        lead: setting(settings, "orchestrator.lead").and_then(Value::as_str).map(str::to_owned),
         research: true, // a code default, not a setting: `run --no-research` turns it off for one run
         ..RunConfig::default()
     }

@@ -180,6 +180,7 @@ pub fn run_args_to_config(args: &RunArgs, base: RunConfig) -> RunConfig {
     let mut c = base;
     if let Some(v) = args.max_usd {
         c.max_usd = v;
+        c.max_usd_explicit = true;
     }
     c.harden &= !args.no_harden;
     c.review_plan |= args.review_plan;

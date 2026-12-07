@@ -953,6 +953,10 @@ impl Ledger {
 }
 
 impl QuotaLedger for Ledger {
+    fn concurrency(&self, family: &str, model: Option<&str>) -> Option<u32> {
+        self.pool_for(family, model).concurrency
+    }
+
     fn pool_id_for(&self, family: &str, model: Option<&str>) -> String {
         self.pool_for(family, model).pool_id
     }
