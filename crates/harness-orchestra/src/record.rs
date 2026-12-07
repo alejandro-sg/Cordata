@@ -74,7 +74,7 @@ pub struct RunConfig {
     #[serde(default = "d_blocked_wait")]
     pub blocked_wait_s: f64,
     /// M8c: a running step with no sign of life (step event, usage, bus post or status, progress tick) this long is
-    /// shown as stalled (`Silent`) on the board. Tune it from the trial log, never inside a gate.
+    /// shown as stalled (`Silent`) on the board. Never tune it inside a gate.
     #[serde(default = "d_quiet_after")]
     pub quiet_after_s: f64,
     /// The person set `max_usd` themselves (`--max-usd`, `orchestrator.maxUsd`): it then bounds every dollar a run

@@ -18,8 +18,6 @@ pub enum EpochError {
     StaleEpoch { step_id: String, got: u32, expected: u32 },
     #[error("invalid future epoch for step '{step_id}': got {got}, current {current}")]
     FutureEpoch { step_id: String, got: u32, current: u32 },
-    #[error("stale run epoch: got {got}, expected {expected}")]
-    StaleRunEpoch { got: u32, expected: u32 },
 }
 
 /// Per-step lease tracking the highest issued epoch and whether that epoch is currently open.
@@ -95,13 +93,6 @@ impl EpochFence {
         self.steps.get_mut(step_id).and_then(|lease| lease.active.take())
     }
 
-    /// Retires all currently active step leases (e.g., on run pause, cancel, or crash recovery).
-    pub fn retire_all(&mut self) {
-        for lease in self.steps.values_mut() {
-            lease.active = None;
-        }
-    }
-
     /// Verifies that `epoch` is the currently active epoch for `step_id`.
     pub fn verify(&self, step_id: &str, epoch: u32) -> Result<(), EpochError> {
         let Some(lease) = self.steps.get(step_id) else {
@@ -166,17 +157,6 @@ impl EpochFence {
         let effective = if result.epoch != 0 { result.epoch } else { dispatched_epoch };
         self.verify(step_id, effective)?;
         Ok(effective)
-    }
-
-    /// Checks that `epoch` matches the run's current `high_water` epoch (`> 0`).
-    pub fn check_run_epoch(&self, epoch: u32) -> Result<(), EpochError> {
-        if self.high_water == 0 || epoch != self.high_water {
-            return Err(EpochError::StaleRunEpoch {
-                got: epoch,
-                expected: self.high_water,
-            });
-        }
-        Ok(())
     }
 }
 

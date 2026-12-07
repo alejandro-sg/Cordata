@@ -7,8 +7,7 @@ rust-version.workspace = true
 publish = false
 
 [features]
-default = ["coding", "mac"]
-coding = []
+default = ["mac"]
 mac = ["dep:sandbox-seatbelt"]
 linux = ["dep:sandbox-linux"]
 remote = ["dep:remote-ssh"]

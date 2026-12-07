@@ -5,7 +5,7 @@
 //! * [`bandit`] + [`dispatch`]: the learned dispatch policy
 //! * [`synthesizer`]: copy-on-write step sandboxes, harvest, and the SYNTHESIZE consistency check
 //! * [`research`]: the evidence-checked research brief
-//! * [`secrets`] + [`handoff`]: secret masking and the handoff packet
+//! * [`handoff`]: the handoff packet
 //! * [`worker`] + [`checkpoints`]: the contracts the executor drives
 //! * [`workers`]: the Claude Code and `agy` subprocess workers
 //! * [`executor`]: the EXECUTE phase: checkpoints, quota-aware worker choice, handoffs, waves
@@ -21,7 +21,6 @@ pub mod machine;
 pub mod plan;
 pub mod research;
 pub mod scope;
-pub mod secrets;
 pub mod synthesizer;
 pub mod tape;
 pub mod testkit;

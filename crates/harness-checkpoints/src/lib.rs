@@ -373,12 +373,6 @@ impl Store {
         Self { home: home.into(), user_home: None }
     }
 
-    /// Sets the user's home directory so [`Store::take`] / [`Store::restore`] refuse to checkpoint it.
-    pub fn with_user_home(mut self, user_home: impl Into<PathBuf>) -> Self {
-        self.user_home = Some(user_home.into());
-        self
-    }
-
     /// Builds a checkpoint store from an already-resolved [`harness_security::HarnessEnv`].
     pub fn from_harness_env(env: &harness_security::HarnessEnv) -> Self {
         Self { home: env.home.clone(), user_home: env.user_home.clone() }

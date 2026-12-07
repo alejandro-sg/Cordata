@@ -1670,7 +1670,6 @@ dependencies = [
  "harness-security",
  "harness-ui-model",
  "libc",
- "lsp-types",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -1725,10 +1724,7 @@ dependencies = [
 name = "cordata-guard"
 version = "0.5.0"
 dependencies = [
- "harness-security",
  "regex",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -1743,19 +1739,15 @@ dependencies = [
  "harness-security",
  "harness-store",
  "isolation-cow",
- "jsonschema",
- "libc",
  "peer-bus",
  "pipeline-coding",
  "regex",
- "sandbox-seatbelt",
  "serde",
  "serde_json",
  "serde_yaml",
  "sha1",
  "store-sqlite",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "toml 0.8.23",
  "tree-sitter",
@@ -4229,7 +4221,6 @@ dependencies = [
  "harness-protocol",
  "harness-security",
  "serde_json",
- "thiserror 2.0.21",
  "tokio",
 ]
 
@@ -4297,7 +4288,6 @@ dependencies = [
 name = "harness-tools"
 version = "0.5.0"
 dependencies = [
- "futures",
  "harness-context",
  "harness-core",
  "harness-protocol",
@@ -6749,7 +6739,6 @@ dependencies = [
  "sandbox-seatbelt",
  "serde",
  "serde_json",
- "store-sqlite",
  "tempfile",
  "tokio",
 ]
@@ -8621,7 +8610,6 @@ dependencies = [
  "harness-security",
  "harness-store",
  "rusqlite",
- "serde",
  "serde_json",
  "tempfile",
 ]

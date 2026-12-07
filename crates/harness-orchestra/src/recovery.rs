@@ -467,10 +467,6 @@ impl StepRecovery {
         self.escalations < self.limits.max_escalations_per_step
     }
 
-    pub fn escalations_remaining(&self) -> u32 {
-        self.limits.max_escalations_per_step.saturating_sub(self.escalations)
-    }
-
     pub fn legacy_mapping(&self, is_last_step: bool) -> LegacyMapping {
         self.state.legacy_mapping(self.retries_left(), self.last_legacy_status, is_last_step)
     }

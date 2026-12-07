@@ -26,5 +26,3 @@ pub fn after_restart(state: &str, needs: &[&str], held: &[&str]) -> AfterRestart
     if missing.is_empty() { AfterRestart::Resume } else { AfterRestart::AwaitSecrets(missing) }
 }
 
-/// The run state recorded while waiting.
-pub const AWAITING: RunState = RunState::AwaitingSecrets;
