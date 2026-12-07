@@ -105,7 +105,7 @@ fn a_native_run_plans_executes_audits_and_can_be_read_back() {
     let e = env();
     let (out, events) = e.run_ok(&["--run-id", "run-e2e"]);
     assert_eq!(out.status.code(), Some(0), "stdout: {}\nstderr: {}", text(&out), String::from_utf8_lossy(&out.stderr));
-    assert_eq!(states(&events), ["plan", "execute", "harden", "audit", "done"]);
+    assert_eq!(states(&events), ["plan", "execute", "synthesize", "harden", "audit", "done"]);
     assert_eq!(e.read("calc/a.txt").unwrap(), "ok a");
     assert_eq!(e.read("calc/b.txt").unwrap(), "ok b");
     let receipt: Value = serde_json::from_str(&std::fs::read_to_string(e.home.join("orchestrator/run-e2e/receipt.json")).unwrap()).unwrap();
