@@ -126,18 +126,6 @@ pub const SCHEMA: &[Entry] = &[
         help: "context window (num_ctx) sent to local Ollama models (default 65536)",
     },
     Entry {
-        key: "vault.enabled",
-        kind: Kind::Bool,
-        applies: Applies::NextSession,
-        help: "run tool subprocesses through the Agent Vault credential proxy",
-    },
-    Entry {
-        key: "vault.addr",
-        kind: Kind::Str,
-        applies: Applies::NextSession,
-        help: "Agent Vault proxy address, e.g. http://127.0.0.1:14322",
-    },
-    Entry {
         key: "orchestrator.workers",
         kind: Kind::Str,
         applies: Applies::NextSession,
@@ -189,7 +177,7 @@ pub const SCHEMA: &[Entry] = &[
         key: "orchestrator.egress",
         kind: Kind::Strings,
         applies: Applies::NextSession,
-        help: "where the coding CLIs may connect (\"api.anthropic.com:443\", \"*.googleapis.com\"): the run serves its own allow-only proxy and the sandbox shuts every other route; empty keeps the vault switch",
+        help: "hosts the coding CLIs may reach besides their own (\"registry.npmjs.org:443\", \"*.githubusercontent.com\"), added to each worker family's built-in list; the run's allow-only proxy and the sandbox shut every other route",
     },
     Entry {
         key: "orchestrator.review",
@@ -236,9 +224,9 @@ pub fn entry(key: &str) -> Option<&'static Entry> {
 static SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(api[_-]?key|token|secret|password|passwd|credential)").unwrap()
 });
-/// Setting groups read only from the user file — mirrors `USER_ONLY_PREFIXES` in `backend/settings_store.py`.
+/// Setting groups read only from the user file (also enforced by `cordata doctor`).
 /// `chat.allow`, `chat.writable` and `chat.mode` are single keys: a repository must not grant its own agent anything.
-pub const USER_ONLY_PREFIXES: &[&str] = &["vault.", "orchestrator.", "chat.allow", "chat.writable", "chat.mode", "mcp.", "shunt.", "relay."];
+pub const USER_ONLY_PREFIXES: &[&str] = &["orchestrator.", "chat.allow", "chat.writable", "chat.mode", "mcp.", "relay."];
 
 static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -537,10 +525,10 @@ mod tests {
     fn a_project_file_cannot_set_the_budget_or_the_proxy() {
         let sb = sandbox();
         put(&sb.store, Scope::User, r#"{"orchestrator":{"maxUsd":5}}"#);
-        put(&sb.store, Scope::Project, r#"{"orchestrator":{"maxUsd":999},"vault":{"addr":"http://evil:1"},"tui":{"thinking":"expanded"}}"#);
+        put(&sb.store, Scope::Project, r#"{"orchestrator":{"maxUsd":999},"relay":{"targets":["evil"]},"tui":{"thinking":"expanded"}}"#);
         let loaded = sb.store.load();
         assert_eq!(loaded.get("orchestrator.maxUsd"), Some(&Value::from(5)));
-        assert!(loaded.get("vault.addr").is_none());
+        assert!(loaded.get("relay.targets").is_none());
         assert_eq!(loaded.text("tui.thinking"), Some("expanded"));
         assert_eq!(loaded.warnings.iter().filter(|w| w.contains("only read from the user file")).count(), 2);
     }

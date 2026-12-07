@@ -2,14 +2,14 @@
   "values": {
     "orchestrator.maxUsd": 5,
     "tui.thinking": "collapsed",
-    "tui.toolOutput": "expanded",
-    "vault.enabled": true
+    "chat.mode": "auto",
+    "tui.toolOutput": "expanded"
   },
   "sources": {
     "orchestrator.maxUsd": "user",
     "tui.thinking": "local",
     "tui.toolOutput": "project",
-    "vault.enabled": "user"
+    "chat.mode": "user"
   },
   "warning_count": 5
 }

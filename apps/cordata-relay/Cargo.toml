@@ -18,7 +18,6 @@ harness-checkpoints = { path = "../../crates/harness-checkpoints" }
 cordata-doctor = { path = "../cordata-doctor" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
 cordata-quota = { path = "../cordata-quota" }
-cordata-shunt = { path = "../cordata-shunt" }
 # The relay renders its brief with the workers' untrusted-data fence.
 worker-cli = { path = "../../crates/worker-cli" }
 libc.workspace = true

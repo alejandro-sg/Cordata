@@ -1,4 +1,4 @@
-//! M9c wiring: `orchestrator.egress` rules replace the vault switch. The run serves its own allow-only proxy on a
+//! M9c wiring: a run serves its own allow-only proxy (one per CLI family) on a
 //! loopback port, the CLIs get it in their environment, and the worker's Seatbelt profile leaves the proxy as the only
 //! route out. All loopback: no network.
 

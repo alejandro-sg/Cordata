@@ -1,5 +1,5 @@
 {
   "tui": { "thinking": "expanded" },
-  "vault": { "enabled": true },
+  "chat": { "mode": "auto" },
   "orchestrator": { "maxUsd": 5 }
 }

@@ -34,7 +34,6 @@ remote-ec2 = { path = "../../crates/remote-ec2" }
 cordata-doctor = { path = "../cordata-doctor" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
 cordata-quota = { path = "../cordata-quota" }
-cordata-shunt = { path = "../cordata-shunt" }
 harness-orchestra = { path = "../../crates/harness-orchestra" }
 harness-routing = { path = "../../crates/harness-routing" }
 # This run's allow-only egress proxy and the Seatbelt route to it (`orchestrator.egress`).

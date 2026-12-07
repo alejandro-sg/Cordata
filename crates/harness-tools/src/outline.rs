@@ -1,4 +1,4 @@
-//! The outline a deny quotes and the native engine's `code_outline` returns: text in, one line per definition out.
+//! The outline the native engine's `code_outline` and an over-long `read_file` return: text in, one line per definition out.
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;

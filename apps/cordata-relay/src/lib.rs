@@ -13,6 +13,7 @@ pub mod proc;
 
 pub mod handoff;
 pub mod install;
+pub mod settings_file;
 pub mod statusline;
 pub mod transcript;
 

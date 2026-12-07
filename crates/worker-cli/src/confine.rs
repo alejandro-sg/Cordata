@@ -3,13 +3,13 @@
 //!
 //! * **Its own `TMPDIR`.** Each run gets a private `0700` folder under `/private/tmp`, removed when the run ends
 //!   ([`run_tmp`]). Sockets in it are reachable (a test's own server), while the shared temporary folders' sockets
-//!   stay shut. The folders Cordata makes in the shared temporary roots (other steps' clones, other runs' `TMPDIR`s,
-//!   shunt spools) are unwritable but for this run's own ([`sandbox_seatbelt::worker::private_temp_lines`]).
+//!   stay shut. The folders Cordata makes in the shared temporary roots (other steps' clones, other runs' `TMPDIR`s)
+//!   are unwritable but for this run's own ([`sandbox_seatbelt::worker::private_temp_lines`]).
 //! * **Its CLI's state, and no other's.** Claude Code's state folders, `~/.claude.json` and the Keychain files are
 //!   Claude's workers' alone (`Dialect::state_rules`); agy reopens only its own folder under `~/.gemini`
 //!   (`Dialect::home_rules`).
 //! * **The project, read-only, from a clone** ([`ClonedFrom`], audit R3).
-//! * **The route out**, when the egress enforces one ([`crate::vault::Egress::profile_lines`]).
+//! * **The route out**, when the egress enforces one ([`crate::egress::Egress::profile_lines`]).
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +17,7 @@ use harness_orchestra::worker::{ClonedFrom, TaskPacket};
 use sandbox_seatbelt::chat::PrivateTmp;
 
 use crate::cli::Dialect;
-use crate::vault::Egress;
+use crate::egress::Egress;
 
 /// In a task's extensions: this run's private temporary folder, the worker's `TMPDIR`.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -477,10 +477,8 @@ fn read_file(args: &Value, cwd: &Path, offload: &Path) -> Result<String, String>
     Ok(out)
 }
 
-/// Definition lines of a source or markdown text, numbered: what `code_outline` returns and the shunt quotes in a deny.
-pub fn outline(text: &str) -> String {
-    shunt_core::outline(text)
-}
+/// Definition lines of a source or markdown text, numbered: what `code_outline` returns.
+pub use crate::outline::outline;
 
 fn code_search(args: &Value, cwd: &Path, offload: &Path) -> Result<String, String> {
     let re = Regex::new(arg(args, "pattern")?).map_err(|e| format!("bad pattern: {e}"))?;

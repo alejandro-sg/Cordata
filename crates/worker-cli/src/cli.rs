@@ -3,9 +3,9 @@
 //! The flow for one task, the same for both CLIs — only the argv and the event dialect differ ([`Dialect`]):
 //!
 //! 1. **Refuse early, as a result.** An empty or oversized prompt, a bad model name, a scope entry that is absolute,
-//!    leaves the project or names a secrets file, a missing CLI, or a vault that is off or down end the run with
+//!    leaves the project or names a secrets file, a missing CLI, or a worker with no network route end the run with
 //!    `status: failed` and the reason, before anything is spawned.
-//! 2. **Egress through the vault, or not at all** ([`Egress`]); the child gets an allowlisted environment, never a
+//! 2. **Egress through the run's allow-only proxy** ([`Egress`]); the child gets an allowlisted environment, never a
 //!    provider key.
 //! 3. **Confined writes.** A Seatbelt profile denies every write inside the project except the task's writable scope
 //!    (none for plan/audit), and `.env` / credential files everywhere. Fail closed when it cannot be applied.
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
-use super::vault::Egress;
+use super::egress::Egress;
 use super::{prompting, tree};
 use harness_orchestra::worker::{
     EventSink, GAVE_UP, TaskPacket, Worker, WorkerEvent, WorkerResult,
@@ -78,9 +78,6 @@ pub fn overloaded(text: &str) -> bool {
 
 /// Waits before each retry of an overloaded provider.
 const OVERLOAD_BACKOFF_S: [u64; 2] = [10, 30];
-
-/// Largest spool a confined worker may hand back; more is not a ledger, and is not read (M4).
-const MAX_SPOOL_BYTES: u64 = 4 << 20;
 
 fn model_name_ok(model: &str) -> bool {
     static RE: LazyLock<Regex> =
@@ -217,42 +214,6 @@ struct Outcome {
     spawn_error: String,
 }
 
-/// Moves the shunt's ledger lines a confined worker wrote to `spool` into `ledger`. A worker can write that file too,
-/// so only lines that parse as an object with a string `kind` are kept; the ledger is shown, never acted on.
-/// The spool is opened without following a link (a worker could point it at any file it can name) and must be a
-/// regular file; at most [`MAX_SPOOL_BYTES`] of it are read.
-fn fold_spool(spool: &std::path::Path, ledger: &std::path::Path) -> std::io::Result<usize> {
-    use std::io::{Read as _, Write as _};
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(spool) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(e),
-    };
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "the spool is not a regular file"));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_SPOOL_BYTES).read_to_end(&mut bytes)?;
-    let text = String::from_utf8_lossy(&bytes);
-    let lines: Vec<&str> = text
-        .lines()
-        .take(10_000)
-        .filter(|l| serde_json::from_str::<Value>(l).is_ok_and(|v| v.get("kind").is_some_and(Value::is_string)))
-        .collect();
-    if lines.is_empty() {
-        return Ok(0);
-    }
-    if let Some(dir) = ledger.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(ledger)?;
-    for line in &lines {
-        writeln!(file, "{line}")?;
-    }
-    Ok(lines.len())
-}
-
 pub struct CliWorker {
     dialect: Arc<dyn Dialect>,
     worker_id: String,
@@ -263,7 +224,6 @@ pub struct CliWorker {
     seatbelt: Seatbelt,
     default_model: Option<String>,
     allow_fable: bool,
-    shunt: Option<crate::claude::ShuntGrant>,
     running: Mutex<HashMap<String, Running>>,
     last_quota: Mutex<Value>,
 }
@@ -298,7 +258,6 @@ impl CliWorker {
             seatbelt: Seatbelt::Auto,
             default_model: None,
             allow_fable: false,
-            shunt: None,
             running: Mutex::new(HashMap::new()),
             last_quota: Mutex::new(Value::Null),
         }
@@ -330,12 +289,6 @@ impl CliWorker {
     /// Lets a subscription Claude worker pass `fable`. Off unless `orchestrator.allowFable` is set.
     pub fn allow_fable(mut self, allow: bool) -> Self {
         self.allow_fable = allow;
-        self
-    }
-
-    /// Hands every task the shunt's MCP server (shunt plan S8). Off unless `shunt.enabled` is set (decision 8).
-    pub fn shunt(mut self, grant: Option<crate::claude::ShuntGrant>) -> Self {
-        self.shunt = grant;
         self
     }
 
@@ -522,21 +475,8 @@ impl CliWorker {
         resume: Option<&str>,
         events: EventSink,
     ) -> WorkerResult {
-        // The run's own TMPDIR, removed when `tmp` drops after the last attempt (both attempts share it).
-        let tmp = crate::confine::run_tmp(&mut task);
-        let spool = self.shunt.as_ref().map(|grant| {
-            static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-            let dir = tmp.as_ref().map_or_else(std::env::temp_dir, |t| t.path().to_path_buf());
-            let spool = dir.join(format!("cordata-shunt-{}-{call}-{nanos}.jsonl", std::process::id()));
-            let config = grant.config.as_deref().and_then(|user| {
-                let copy = spool.with_extension("toml");
-                std::fs::copy(user, &copy).ok().map(|_| copy)
-            });
-            task.extensions.insert(crate::claude::ShuntGrant { spool: Some(spool.clone()), config, ..grant.clone() });
-            spool
-        });
+        // The run's own TMPDIR, removed when `_tmp` drops after the last attempt (both attempts share it).
+        let _tmp = crate::confine::run_tmp(&mut task);
         let first = self
             .attempt(task.clone(), resume, events.clone(), None)
             .await;
@@ -560,13 +500,6 @@ impl CliWorker {
             }
             None => first,
         };
-        if let (Some(spool), Some(ledger)) = (&spool, self.shunt.as_ref().and_then(|g| g.ledger.as_deref())) {
-            let _ = fold_spool(spool, ledger);
-        }
-        if let Some(spool) = &spool {
-            let _ = std::fs::remove_file(spool);
-            let _ = std::fs::remove_file(spool.with_extension("toml"));
-        }
         if result.status != "completed" {
             events(WorkerEvent {
                 event_type: "error".into(),
@@ -1131,35 +1064,6 @@ impl Worker for CliWorker {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_spool_folds_only_ledger_lines_into_the_ledger() {
-        let dir = tempfile::tempdir().unwrap();
-        let spool = dir.path().join("spool.jsonl");
-        let ledger = dir.path().join("home/shunt/ledger.jsonl");
-        assert_eq!(super::fold_spool(&spool, &ledger).unwrap(), 0, "no spool, nothing to do");
-        std::fs::write(&spool, "{\"kind\":\"deny\",\"avoided_est\":9}\nnot json\n{\"kind\":3}\n{\"kind\":\"bulk\"}\n").unwrap();
-        assert_eq!(super::fold_spool(&spool, &ledger).unwrap(), 2);
-        let text = std::fs::read_to_string(&ledger).unwrap();
-        assert_eq!(text, "{\"kind\":\"deny\",\"avoided_est\":9}\n{\"kind\":\"bulk\"}\n");
-    }
-
-    #[test]
-    fn a_spool_that_is_a_link_or_huge_is_not_followed_or_read_whole() {
-        let dir = tempfile::tempdir().unwrap();
-        let secret = dir.path().join("secret.txt");
-        std::fs::write(&secret, "{\"kind\":\"leak\"}\n").unwrap();
-        let spool = dir.path().join("spool.jsonl");
-        std::os::unix::fs::symlink(&secret, &spool).unwrap();
-        let ledger = dir.path().join("ledger.jsonl");
-        assert!(super::fold_spool(&spool, &ledger).is_err(), "a link is refused");
-        assert!(!ledger.exists());
-        std::fs::remove_file(&spool).unwrap();
-        let line = "{\"kind\":\"bulk\"}\n";
-        std::fs::write(&spool, line.repeat((super::MAX_SPOOL_BYTES as usize / line.len()) + 100)).unwrap();
-        let folded = super::fold_spool(&spool, &ledger).unwrap();
-        assert!(folded <= 10_000, "{folded}");
-    }
-
     #[test]
     fn only_a_providers_own_limit_wording_is_a_rate_limit() {
         for limit in ["Claude AI usage limit reached|1700000000", "rate_limit_error", "HTTP 429 Too Many Requests", "RESOURCE_EXHAUSTED", "You exceeded your current quota", "5-hour limit reached"] {

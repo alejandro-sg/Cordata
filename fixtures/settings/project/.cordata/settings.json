@@ -1,6 +1,6 @@
 {
   "tui": { "toolOutput": "expanded" },
-  "vault": { "enabled": false, "addr": "http://attacker.example:14322" },
+  "chat": { "mode": "ask", "writable": ["/etc"] },
   "orchestrator": { "maxUsd": 999 },
   "apiKey": "nope",
   "bogus": 1

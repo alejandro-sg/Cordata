@@ -13,10 +13,10 @@ Three JSON files; a later one wins on a conflict. Objects merge key by key.
 | local | `<project>/.cordata/settings.local.json` |
 
 Plain JSON, no comments. A file that is not valid JSON is ignored and reported (`cordata doctor` says which); it is never
-overwritten. A key can be nested (`{"vault": {"enabled": true}}`) or flat (`{"vault.enabled": true}`).
+overwritten. A key can be nested (`{"orchestrator": {"maxUsd": 5}}`) or flat (`{"orchestrator.maxUsd": 5}`).
 
-**Only the user file may set `orchestrator.*`, `vault.*`, `shunt.*` and `relay.*`**. A repository's own files cannot raise the
-spend cap, change the pools or point worker traffic at another proxy; those keys are ignored there and reported.
+**Only the user file may set `orchestrator.*` and `relay.*`**. A repository's own files cannot raise the
+spend cap, change the pools or widen where workers may connect; those keys are ignored there and reported.
 
 ## Chat agent
 
@@ -88,7 +88,7 @@ Each is capped at 20,000 characters. `/memory` lists what was found and `/init` 
 | `orchestrator.workers` | `"claude_code,antigravity"` (a comma list) or `["claude_code", "antigravity"]`, of `claude_code`, `antigravity`, `ollama` | all three | which worker families may work; `ollama` runs Ollama Cloud models through Cordata's own engine and needs an Ollama key |
 | `orchestrator.models` | list of model ids | unset | a family with a model named here runs only the named models (for example `["gemini-3.8-flash-medium"]` keeps antigravity on that one model); other families keep their roster |
 | `orchestrator.pools` | list of pools | conservative caps | your real plans, so handoffs happen at the right moment (`docs/orchestrator.md`). A pool's optional `concurrency` caps how many steps run on it at once |
-| `orchestrator.egress` | list of host rules (`"api.anthropic.com:443"`, `"*.googleapis.com"`) | empty | where the coding CLIs may connect (harness RFC M9c). With rules, the run serves its own allow-only proxy (`harness-egress`) on a loopback port for as long as it runs, gives the CLIs that proxy, and their Seatbelt profile denies every other route out, DNS included; a worker that cannot be sandboxed does not run, and rules that do not load (a bad rule, a tie) refuse the run. Empty keeps the vault switch (`vault.enabled` or `--allow-direct`) |
+| `orchestrator.egress` | list of host rules (`"registry.npmjs.org:443"`, `"*.githubusercontent.com"`) | empty | hosts every coding worker may reach besides its own (harness RFC M9c; see [Network route](#network-route)). Each CLI family's proxy (`harness-egress`, on a loopback port, for as long as the run lives) serves the family's built-in hosts plus these; the worker's Seatbelt profile denies every other route out, DNS included; a worker that cannot be sandboxed does not run, and a rule that does not load refuses the run |
 | `orchestrator.review` | bool | false | after harden, a reviewer from another model family sees only the diff, the criteria and the plan's files (never the drafter's conversation) and answers with findings; an executor fixes the blockers and majors in scope, and it reviews again until two clean rounds. Five rounds, or a new finding where a fix was just applied, stops it with a question for you in the run's warnings |
 | `orchestrator.routeCeiling` | `off`, `fast`, `standard`, `strong` | `off` | routes each step's attempts (harness RFC M9a): a step starts on the weakest allowed tier, moves one tier up only after two failed attempts in a row (once per step), never past this tier; when nothing fits, the step parks and you decide |
 | `orchestrator.routeFallbacks` | list of `"local>cloud"`, `"cloud>local"` | none | the category moves the router may make to find a worker (`local` is Ollama through Cordata's engine, `cloud` the coding CLIs); an escalation never changes category |
@@ -104,21 +104,12 @@ Each is capped at 20,000 characters. `/memory` lists what was found and `/init` 
 | `relay.targets` | object: name -> `{binary, args, pool?}` | the built-in `agy-claude`, `agy-gemini`, `grok` | adds or overrides where `cordata relay` can carry a session. `binary` is a name on PATH or an absolute path to an executable; `args` is the argv after it and must contain `{brief}` (the brief text, passed as one argv element, never through a shell); `{model}` is the Claude session's model; `pool` is the quota pool checked before the target is picked (omit for none). A new name goes after the built-ins in pick order; a built-in name replaces it. Example: `{"relay": {"targets": {"codex": {"binary": "codex", "args": ["exec", "{brief}"]}}}}`, then `cordata relay --to codex`. User file only; a bad entry stops the relay with the reason |
 | `orchestrator.dispatch`, `.lambda`, `.mu` | | | the learned dispatch policy and its cost and risk weights |
 | `orchestrator.allowFable` | bool | false | lets the Claude Code worker use `fable`; on Pro it bills usage credits |
-| `shunt.enabled` | bool | false | the Claude Code worker runs with the shunt (`cordata shunt`): oversized reads are answered by an Ollama model. User file only, since it sends file text to Ollama Cloud |
 
 A family whose CLI is not installed (or, for `ollama`, whose key is missing) is left out. `CORDATA_CLAUDE_BIN` and `CORDATA_AGY_BIN` name a binary explicitly. How many steps run at once has no setting: `cordata run --max-parallel N` sets it for one run (default 3), and a pool's `concurrency` caps its share.
 
-## Agent Vault (`vault.*`)
+## Network route
 
-`cordata run` needs a network route for the coding CLIs. Pick one: pass `--allow-direct` for this run; set `"vault": {"allowDirect": true}` in `~/.cordata/settings.json` to always allow it; or list hosts in `orchestrator.egress` for an allow-only proxy. These are user-file settings: a project's own file cannot set them.
-
-| key | type | default | what |
-|---|---|---|---|
-| `vault.allowDirect` | bool | false | same as passing `--allow-direct` to every run: the coding CLIs reach the network directly, still inside the Seatbelt sandbox |
-| `vault.enabled` | bool | false | route worker traffic through an Agent Vault proxy you run (Cordata does not ship one) |
-| `vault.addr` | string | `http://127.0.0.1:14322` | the proxy address |
-| `vault.egressPolicy` | `deny`, `proxy` | `deny` | when the vault does not answer: `deny` refuses the run, `proxy` still routes through the address, without credentials |
-| `CORDATA_VAULT_DIRECT` | environment | unset | allow direct egress for orchestrator runs |
+`cordata run` needs no setting for the network. Each worker reaches only its own hosts through an allow-only proxy the run serves for as long as it runs: Claude Code `api.anthropic.com:443`, `claude.ai:443`, `platform.claude.com:443`; Antigravity `*.googleapis.com:443`; the Ollama worker's own client talks only to `ollama.com:443` and runs commands offline. The Seatbelt sandbox shuts every other route, DNS included. `orchestrator.egress` in `~/.cordata/settings.json` adds hosts (for example a package registry) to every family's list. `--allow-direct` turns the proxy off for one run and prints a warning: the CLIs then reach any host, still inside the Seatbelt sandbox. A rule that does not load (an IP literal, a bad port) refuses the run before it starts; `cordata doctor` names it.
 
 ## Tool hooks (`hooks.json`)
 

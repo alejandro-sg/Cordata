@@ -64,7 +64,7 @@ No Anthropic key? Use Ollama instead: `make key PROVIDER=ollama`, or just run a 
 ```bash
 cordata                                   # chat in the current project; Ctrl+K opens the command deck
 cordata "why does the build fail?"        # start with a prompt
-cordata run "Add retries to the HTTP client and test them" --allow-direct
+cordata run "Add retries to the HTTP client and test them"
 cordata run "…" --review-plan            # stop after the plan so you read it before anything is built
 cordata run "…" --land review --detach   # leave the result for review; keep running if the terminal closes
 cordata attach <run_id>                   # follow a detached run; a notification says when it stops
@@ -80,7 +80,7 @@ In the chat prompt: `/` lists commands (`/run` starts an orchestrated run from t
 prompt, `/model` switches model), `@` attaches a file, `!git status` runs a command and shows the agent its output, `?`
 shows every key, ⇧⇥ switches between ask and auto mode.
 
-`cordata run` needs a network route for the coding CLIs. Pick one: pass `--allow-direct` for this run; set `"vault": {"allowDirect": true}` in `~/.cordata/settings.json` to always allow it; or list hosts in `orchestrator.egress` for an allow-only proxy. A direct route still runs the CLIs inside the Seatbelt sandbox. Before a run says it started, it checks its workers, routing settings, network route and sandbox, and refuses with the fix (exit 2 or 78) without doing anything. The spend cap (`--max-usd`, default 2) bounds pay-as-you-go spend; it bounds Claude Code and Antigravity's list-price estimates too only when you set it yourself. Set `orchestrator.pools` to your real plans so handoffs happen at the right moment. Details: [docs/orchestrator.md](docs/orchestrator.md).
+`cordata run` needs no setting for the network. Each worker reaches only its own hosts through an allow-only proxy the run serves for as long as it runs: Claude Code `api.anthropic.com:443`, `claude.ai:443`, `platform.claude.com:443`; Antigravity `*.googleapis.com:443`; the Ollama worker's own client talks only to `ollama.com:443` and runs commands offline. The Seatbelt sandbox shuts every other route, DNS included. `orchestrator.egress` in `~/.cordata/settings.json` adds hosts (for example a package registry) to every family's list. `--allow-direct` turns the proxy off for one run and prints a warning: the CLIs then reach any host, still inside the Seatbelt sandbox. Before a run says it started, it checks its workers, routing settings, egress rules and sandbox, and refuses with the fix (exit 2 or 78) without doing anything. The spend cap (`--max-usd`, default 2) bounds pay-as-you-go spend; it bounds Claude Code and Antigravity's list-price estimates too only when you set it yourself. Set `orchestrator.pools` to your real plans so handoffs happen at the right moment. Details: [docs/orchestrator.md](docs/orchestrator.md).
 
 ## Documentation
 

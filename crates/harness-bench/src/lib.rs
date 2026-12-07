@@ -12,7 +12,6 @@
 pub mod fixtures;
 pub mod replay;
 pub mod repo;
-pub mod shunt;
 pub mod timing;
 
 use serde::{Deserialize, Serialize};

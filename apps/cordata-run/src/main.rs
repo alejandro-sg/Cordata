@@ -30,7 +30,7 @@ enum Command {
         /// how workers are picked: off (fixed order), shadow (learn, do not act), live (learned policy), auto (live once it has earned it)
         #[arg(long, value_parser = ["off", "shadow", "live", "auto"])]
         dispatch: Option<String>,
-        /// let the coding CLIs reach the network directly (still sandboxed); needed unless vault or orchestrator.egress is set
+        /// this run only: no allow-only proxy, the coding CLIs reach any host (still sandboxed); prints a warning
         #[arg(long)]
         allow_direct: bool,
         /// spend cap for this run in dollars (default: orchestrator.maxUsd, 2)
@@ -399,12 +399,12 @@ async fn main() -> ExitCode {
         } => {
             if detach {
                 // The checks run here first, so a refusal reaches the person, not only the detached run's log.
-                let mut environ = harness_security::env::vars();
+                let environ = harness_security::env::vars();
                 if allow_direct {
-                    environ.insert("CORDATA_VAULT_DIRECT".into(), "1".into());
+                    eprintln!("cordata run: {}", cordata_doctor::DIRECT_WARNING);
                 }
                 let project = cwd.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-                if let Err(refused) = cordata_run::preflight::check(workers.as_deref(), &cli::settings_for(&project), &environ) {
+                if let Err(refused) = cordata_run::preflight::check(workers.as_deref(), &cli::settings_for(&project), &environ, allow_direct) {
                     eprintln!("cordata run: {}", refused.reason);
                     return ExitCode::from(u8::try_from(refused.code).unwrap_or(1));
                 }

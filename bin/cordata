@@ -62,7 +62,6 @@ Cordata — AI Coding Assistant & Autonomous Orchestrator
   cordata export RUN_ID            A run as OpenTelemetry GenAI spans (JSON)
   cordata doctor                   Check the CLIs, providers and settings Cordata leans on
   cordata relay [--to T] [--print]  Continue this claude session in agy or grok (relay install first)
-  cordata shunt install --host H    Block oversized reads for claude, grok or agy here; bulk_read answers on Ollama
   cordata tui [OPTIONS]            The terminal client with its own options
 
 Options:
@@ -74,7 +73,6 @@ fi
 
 case "${1:-}" in
   doctor) bin="$(built cordata-doctor)"; shift; exec "$bin" "$@" ;;
-  shunt) bin="$(built cordata-shunt)"; shift; exec "$bin" "$@" ;;
   run|status|show|review|land|reject|board|resume|pause|stop|answer|attach|export|remote|relay) exec "$(built cordata-run)" "$@" ;;
   tui|chat) shift; exec "$(built acp-tui)" "$@" ;;
   ""|-*) exec "$(built acp-tui)" "$@" ;;

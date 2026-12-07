@@ -11,20 +11,20 @@ use harness_orchestra::Role;
 use harness_orchestra::worker::{EventSink, TaskPacket, Worker, WorkerEvent, WorkerResult};
 use serde_json::{Value, json};
 use worker_cli::cli::{CliWorker, Seatbelt, seatbelt_works};
-use worker_cli::vault::Egress;
+use worker_cli::egress::Egress;
 use worker_cli::{agy, claude};
 
 struct Direct;
 impl Egress for Direct {
     fn env(&self) -> Result<Vec<(String, String)>, String> {
-        Ok(vec![("HTTPS_PROXY".into(), "http://vault.test:1".into())])
+        Ok(vec![("HTTPS_PROXY".into(), "http://proxy.test:1".into())])
     }
 }
 
 struct Refuse;
 impl Egress for Refuse {
     fn env(&self) -> Result<Vec<(String, String)>, String> {
-        Err("Refused: no vault".into())
+        Err("Refused: no route".into())
     }
 }
 
@@ -112,9 +112,9 @@ async fn a_claude_run_completes_and_is_accounted() {
     assert!(stdin.starts_with("You are the EXECUTOR") && stdin.contains("do the thing") && stdin.ends_with("Files you may change (project-relative): calc/a.txt"));
     let argv = std::fs::read_to_string(f.dir.path().join("argv.txt")).unwrap();
     assert!(argv.contains("-p --output-format stream-json --verbose --permission-mode acceptEdits"), "{argv}");
-    // The child saw the vault proxy and nothing else from the parent: no provider keys, no arbitrary variables.
+    // The child saw the proxy and nothing else from the parent: no provider keys, no arbitrary variables.
     let env = std::fs::read_to_string(f.dir.path().join("env.txt")).unwrap();
-    assert!(env.contains("HTTPS_PROXY=http://vault.test:1"));
+    assert!(env.contains("HTTPS_PROXY=http://proxy.test:1"));
     assert!(!env.contains("CARGO") && !env.contains("ANTHROPIC_API_KEY"), "{env}");
 }
 
@@ -222,7 +222,7 @@ async fn refusals_happen_before_anything_is_spawned() {
     assert!(r.error_message.unwrap().starts_with("the claude CLI was not found (set CORDATA_CLAUDE_BIN"));
     let refused = claude_worker(&bin, Arc::new(Refuse));
     let (r, _) = run(&refused, f.task(Role::Execute, &[])).await;
-    assert_eq!(r.error_message.as_deref(), Some("Refused: no vault"));
+    assert_eq!(r.error_message.as_deref(), Some("Refused: no route"));
     assert!(!marker.exists(), "the CLI never ran");
 }
 

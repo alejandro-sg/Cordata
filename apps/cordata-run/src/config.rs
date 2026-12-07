@@ -12,7 +12,6 @@ use cordata_doctor::Settings;
 use cordata_orchestrator::dispatch::{Candidate, Spec};
 use cordata_orchestrator::machine::RunConfig;
 use cordata_orchestrator::worker::Worker;
-use cordata_orchestrator::workers::vault::{Egress, JsonPrefs, VaultEgress};
 use cordata_orchestrator::workers::{agy, claude, model_family_of};
 use serde_json::Value;
 
@@ -288,113 +287,57 @@ fn narrow_models(specs: Vec<Spec>, named: &[&str]) -> Vec<Spec> {
         .collect()
 }
 
-/// The ready workers by family id, sharing one egress policy built from the settings.
+/// The ready workers by family id, each CLI worker on its own family's route (see [`egress`]).
 pub fn workers(
     settings: &Settings,
     environ: &HashMap<String, String>,
-    egress: Option<Arc<dyn Egress>>,
+    route: &crate::egress::RunRoute,
 ) -> HashMap<String, Arc<dyn Worker>> {
-    let has_egress_rules = egress.is_some();
-    let egress: Arc<dyn Egress> = egress.unwrap_or_else(|| {
-        Arc::new(VaultEgress::new(
-            JsonPrefs(settings.merged().clone()),
-            environ.clone(),
-        ))
-    });
     let mut out: HashMap<String, Arc<dyn Worker>> = HashMap::new();
-    let mut claude_worker = claude::worker(egress.clone()).environ(environ.clone());
+    let mut claude_worker = claude::worker(route.egress("claude_code")).environ(environ.clone());
     if setting_bool(settings, "orchestrator.allowFable", false) {
         claude_worker = claude_worker.allow_fable(true);
-    }
-    // The shunt (shunt plan S8) stays off unless `shunt.enabled` is set: decision 8 sets no threshold that turns it on.
-    if setting_bool(settings, "shunt.enabled", false) {
-        claude_worker = claude_worker.shunt(shunt_binary(environ));
     }
     out.insert("claude_code".into(), Arc::new(claude_worker));
     out.insert(
         "antigravity".into(),
-        Arc::new(agy::worker(egress).environ(environ.clone())),
+        Arc::new(agy::worker(route.egress("antigravity")).environ(environ.clone())),
     );
-    let mut ollama = crate::native_worker::NativeWorker::ollama_cloud();
-    if has_egress_rules {
-        ollama = ollama.with_egress_refusal(
-            "worker-native (ollama) cannot enforce orchestrator.egress rules yet",
-        );
-    }
-    out.insert("ollama".into(), Arc::new(ollama));
-    let mut ollama_local = crate::native_worker::NativeWorker::ollama_local();
-    if has_egress_rules {
-        ollama_local = ollama_local.with_egress_refusal(
-            "worker-native (ollama_local) cannot enforce orchestrator.egress rules yet",
-        );
-    }
-    out.insert("ollama_local".into(), Arc::new(ollama_local));
+    // The native Ollama workers need no proxy: their own client talks only to `ollama.com` (or the local server), the
+    // family's whole allowlist, and the commands they run are offline.
+    out.insert("ollama".into(), Arc::new(crate::native_worker::NativeWorker::ollama_cloud()));
+    out.insert("ollama_local".into(), Arc::new(crate::native_worker::NativeWorker::ollama_local()));
     out
 }
 
-/// The families whose workers cannot run under `orchestrator.egress` rules (they refuse every step; see [`workers`]).
-pub const NO_EGRESS_FAMILIES: [&str; 2] = ["ollama", "ollama_local"];
+/// The worker families whose CLI runs as a child process and reaches the network through the run's proxy.
+pub const PROXIED_FAMILIES: [&str; 2] = ["claude_code", "antigravity"];
 
-/// `specs` without the workers that would refuse every step of this run, and a note naming them. With egress rules the
-/// native Ollama workers refuse; left in, the router would spend each step's retries on them (one family, three
-/// models, the same refusal) before the run fails, while Claude and agy sat ready.
-pub fn runnable_specs(specs: Vec<Spec>, egress_rules: bool) -> (Vec<Spec>, Option<String>) {
-    if !egress_rules {
-        return (specs, None);
+/// The allow rules for one family's proxy: its own hosts ([`cordata_doctor::FAMILY_HOSTS`]), then the hosts
+/// `orchestrator.egress` adds, each once.
+pub fn egress_rules(settings: &Settings, family: &str) -> Vec<String> {
+    let mut rules: Vec<String> = Vec::new();
+    let own = cordata_doctor::family_hosts(family).iter().map(|h| (*h).to_owned());
+    for rule in own.chain(cordata_doctor::extra_egress(settings)) {
+        if !rules.iter().any(|r| r.trim().eq_ignore_ascii_case(rule.trim())) {
+            rules.push(rule);
+        }
     }
-    let (kept, dropped): (Vec<Spec>, Vec<Spec>) =
-        specs.into_iter().partition(|s| !NO_EGRESS_FAMILIES.contains(&s.candidate.family.as_str()));
-    let note = (!dropped.is_empty()).then(|| {
-        format!(
-            "{} worker(s) of {} left out: they cannot enforce orchestrator.egress rules yet",
-            dropped.len(),
-            NO_EGRESS_FAMILIES.join(" and ")
-        )
-    });
-    (kept, note)
+    rules
 }
 
-/// `orchestrator.egress`: allow rules for the coding CLIs (empty: the Vault switch decides, as before).
-pub fn egress_rules(settings: &Settings) -> Vec<String> {
-    setting(settings, "orchestrator.egress")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect()
-}
-
-/// The coding CLIs' egress, decided once before a run spends anything: with `orchestrator.egress` rules, this run's
-/// proxy (kept alive by the returned handle); else the Vault switch. `Err` is the refusal every worker would hit.
-pub fn egress(
-    settings: &Settings,
-    environ: &HashMap<String, String>,
-) -> Result<Option<crate::egress::RunProxy>, String> {
-    let rules = egress_rules(settings);
-    if !rules.is_empty() {
-        return crate::egress::start(&rules).map(Some);
+/// The coding CLIs' network for this run, decided before it spends anything: one allow-only proxy per CLI family in
+/// `families`, serving that family's rules for as long as the run lives; with `allow_direct`, none (the person's
+/// explicit opt-out for one run). `Err` is a rule set that does not load.
+pub fn egress(settings: &Settings, families: &[String], allow_direct: bool) -> Result<crate::egress::RunRoute, String> {
+    if allow_direct {
+        return Ok(crate::egress::RunRoute::Direct);
     }
-    VaultEgress::new(JsonPrefs(settings.merged().clone()), environ.clone()).env().map(|_| None).map_err(|refused| {
-        let refused = route_refusal(refused);
-        // A project file that set `orchestrator.egress` or `vault.*` is the usual reason; say so, or the refusal reads
-        // as though the setting were never made.
-        let ignored: Vec<&str> = settings
-            .warnings
-            .iter()
-            .filter(|w| w.contains("'orchestrator.egress") || w.contains("'vault."))
-            .map(String::as_str)
-            .collect();
-        if ignored.is_empty() { refused } else { format!("{refused}\n  {}", ignored.join("\n  ")) }
-    })
-}
-
-/// The vault's "no route" refusal in the one wording the README and `cordata doctor` use; other refusals as they are.
-pub fn route_refusal(refused: String) -> String {
-    if refused == cordata_orchestrator::workers::vault::REFUSED_DIRECT {
-        cordata_doctor::NETWORK_ROUTE_FIX.to_owned()
-    } else {
-        refused
+    let mut proxies = HashMap::new();
+    for family in PROXIED_FAMILIES.iter().filter(|f| families.iter().any(|g| g == *f)) {
+        proxies.insert((*family).to_owned(), crate::egress::start(&egress_rules(settings, family))?);
     }
+    Ok(crate::egress::RunRoute::Proxied(proxies))
 }
 
 /// `specs` without the agy models the installed CLI does not offer (`agy models`), and a note naming them. When the
@@ -441,18 +384,6 @@ pub fn unsupported(families: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// `cordata-shunt` beside this binary (a release build puts them together), else on `PATH`.
-fn shunt_binary(environ: &HashMap<String, String>) -> Option<claude::ShuntGrant> {
-    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("cordata-shunt"))).filter(|p| p.is_file());
-    let on_path = || {
-        environ.get("PATH")?.split(':').map(|d| std::path::Path::new(d).join("cordata-shunt")).find(|p| p.is_file())
-    };
-    let home = harness_security::env::cordata_home();
-    let ledger = home.as_deref().map(cordata_shunt::ledger::path);
-    let config = home.as_deref().map(cordata_shunt::config::user_file).filter(|p| p.is_file());
-    beside.or_else(on_path).map(|command| claude::ShuntGrant { command, ledger, spool: None, config })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,15 +420,17 @@ mod tests {
         assert_eq!(narrow_models(all.clone(), &[]).len(), all.len());
     }
 
+    /// Each CLI family's proxy allows its own hosts and what `orchestrator.egress` adds; nothing else, nothing twice.
     #[test]
-    fn egress_rules_leave_out_the_workers_that_would_refuse_every_step() {
-        let all = specs(&["claude_code".to_owned(), "antigravity".to_owned(), "ollama".to_owned(), "ollama_local".to_owned()]);
-        let (open, note) = runnable_specs(all.clone(), false);
-        assert_eq!((open.len(), note), (all.len(), None));
-        let (kept, note) = runnable_specs(all, true);
-        assert!(!kept.is_empty() && kept.iter().all(|s| !NO_EGRESS_FAMILIES.contains(&s.candidate.family.as_str())));
-        assert!(kept.iter().any(|s| s.candidate.family == "claude_code"));
-        assert!(note.unwrap().contains("cannot enforce orchestrator.egress"));
+    fn each_family_gets_its_own_hosts_plus_the_added_ones() {
+        let none = Settings::from_value(serde_json::json!({}));
+        assert_eq!(egress_rules(&none, "claude_code"), ["api.anthropic.com:443", "claude.ai:443", "platform.claude.com:443"]);
+        assert_eq!(egress_rules(&none, "antigravity"), ["*.googleapis.com:443"]);
+        let added = Settings::from_value(serde_json::json!({"orchestrator": {"egress": ["registry.npmjs.org:443", "API.anthropic.com:443"]}}));
+        assert_eq!(egress_rules(&added, "antigravity"), ["*.googleapis.com:443", "registry.npmjs.org:443", "API.anthropic.com:443"]);
+        let claude = egress_rules(&added, "claude_code");
+        assert_eq!(claude.len(), 4, "a host the family already has is not a tie: {claude:?}");
+        assert!(crate::egress::check(&claude).is_ok());
     }
 
     /// S0b: every antigravity roster slug is one `agy models` listed on this machine (agy 1.5.25).

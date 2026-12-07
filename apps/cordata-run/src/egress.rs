@@ -1,18 +1,41 @@
-//! Egress rules for the coding CLIs (harness RFC M9c, H-09), in place of the Vault switch when
-//! `orchestrator.egress` lists rules (`"api.anthropic.com:443"`, `"*.googleapis.com"`).
+//! The coding CLIs' one network route (harness RFC M9c, H-09): an allow-only proxy per CLI family, serving that
+//! family's own hosts (`cordata_doctor::FAMILY_HOSTS`) plus what `orchestrator.egress` adds.
 //!
-//! The run serves the allow-only proxy (`harness-egress`) itself, on a loopback port, for as long as the process lives:
-//! no daemon. Each CLI gets that proxy in its environment, and its Seatbelt profile denies every other route out,
-//! DNS included, so a rule the proxy refuses cannot be reached another way. A worker that cannot be confined does not
-//! run. Rules that do not load (a bad rule, a tie) refuse the run before anything starts.
+//! The run serves each proxy (`harness-egress`) itself, on a loopback port, for as long as the process lives: no
+//! daemon. Each CLI gets its family's proxy in its environment, and its Seatbelt profile denies every other route out,
+//! DNS included, so a host the proxy refuses cannot be reached another way. A worker that cannot be confined does not
+//! run. Rules that do not load (a bad rule) refuse the run before anything starts. `--allow-direct` is the one way to
+//! run without the proxies, for one run.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use cordata_orchestrator::workers::vault::{Egress, RulesEgress};
+use cordata_orchestrator::workers::egress::{Direct, Egress, Refused, RulesEgress};
 use harness_security::credentials::ProcessCredentials;
 use sandbox_seatbelt::egress::{EgressRules, ProxyEndpoint};
 
-/// The proxy for this run, serving on a loopback port; its handle is the workers' egress.
+/// The coding CLIs' network for one run.
+pub enum RunRoute {
+    /// `--allow-direct`: no proxy; the CLIs reach any host, still inside their Seatbelt profile.
+    Direct,
+    /// One proxy per CLI family the run may use, by family id.
+    Proxied(HashMap<String, RunProxy>),
+}
+
+impl RunRoute {
+    /// `family`'s egress. A family the run started no proxy for gets no route at all: never a direct one by omission.
+    pub fn egress(&self, family: &str) -> Arc<dyn Egress> {
+        match self {
+            Self::Direct => Arc::new(Direct),
+            Self::Proxied(proxies) => proxies.get(family).map_or_else(
+                || Arc::new(Refused(format!("Refused: this run has no network route for {family}"))) as Arc<dyn Egress>,
+                |p| p.egress.clone(),
+            ),
+        }
+    }
+}
+
+/// One proxy for this run, serving on a loopback port; its handle is the workers' egress.
 pub struct RunProxy {
     pub port: u16,
     pub egress: Arc<dyn Egress>,

@@ -302,14 +302,32 @@ fn without_a_usable_worker_run_refuses_before_doing_anything() {
 }
 
 #[test]
-fn without_egress_run_refuses_before_research_or_planning() {
+fn egress_rules_that_do_not_load_refuse_before_research_or_planning() {
     let e = env();
-    let out = e.command().env_remove("CORDATA_VAULT_DIRECT").args(["run", "g", "--cwd", e.project.to_str().unwrap(), "--workers", "claude_code"]).output().unwrap();
+    std::fs::write(e.home.join("settings.json"), r#"{"orchestrator": {"egress": ["10.0.0.1"]}}"#).unwrap();
+    let out = e.run(&["run", "g", "--cwd", e.project.to_str().unwrap(), "--workers", "claude_code"]);
     assert_eq!(out.status.code(), Some(78), "{}", String::from_utf8_lossy(&out.stderr));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(stderr.matches("--allow-direct").count(), 1, "one refusal, said once: {stderr}");
+    assert_eq!(stderr.matches("orchestrator.egress").count(), 1, "one refusal, said once: {stderr}");
     assert_eq!(text(&out), "", "no research, plan or usage line was printed");
     assert!(text(&e.run(&["status", "--json"])).contains("\"runs\": []"), "no run record was created");
+}
+
+/// An ordinary run needs no network flag or setting: its workers go through the run's own allow-only proxy. Only
+/// `--allow-direct` turns that off, and says so.
+#[test]
+fn an_ordinary_run_needs_no_network_flag_and_allow_direct_warns() {
+    if !seatbelt_works() {
+        return eprintln!("skipped: sandbox-exec cannot be applied here");
+    }
+    let e = env();
+    let out = e.run(&["run", "write the files", "--cwd", e.project.to_str().unwrap(), "--workers", "claude_code", "--no-research", "--json"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout: {}\nstderr: {stderr}", text(&out));
+    assert!(!stderr.contains("--allow-direct"), "{stderr}");
+    assert_eq!(e.read("calc/a.txt").unwrap(), "ok a");
+    let (direct, _) = e.run_ok(&["--run-id", "run-direct"]);
+    assert!(String::from_utf8_lossy(&direct.stderr).contains("warning: --allow-direct"), "the opt-out is said out loud");
 }
 
 #[test]

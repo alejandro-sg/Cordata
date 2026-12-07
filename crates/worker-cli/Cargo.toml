@@ -1,6 +1,6 @@
 [package]
 name = "worker-cli"
-description = "L3 CLI worker engine, dialect parsers (Claude Code, Antigravity), Seatbelt scoping, and Vault egress (harness RFC M6d)"
+description = "L3 CLI worker engine, dialect parsers (Claude Code, Antigravity), Seatbelt scoping, and egress through the run's allow-only proxy (harness RFC M6d)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

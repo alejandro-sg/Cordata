@@ -26,7 +26,7 @@ tui:
 
 # Only the packages that ship a binary `cordata` runs: a whole-workspace build also links the bench
 # tool, and lets one binary's features leak into the others.
-BIN_PKGS := -p acp-tui -p cordata-run -p cordata-doctor -p peer-bus -p cordata-shunt -p cordata-shunt-mcp -p cordata-guard
+BIN_PKGS := -p acp-tui -p cordata-run -p cordata-doctor -p peer-bus -p cordata-guard
 
 tui-build:
 	@cargo build --release $(BIN_PKGS) --features cordata-run/aws

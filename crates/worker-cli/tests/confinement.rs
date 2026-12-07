@@ -1,21 +1,19 @@
 //! A worker run's whole profile under real Seatbelt (audit 2026-12-07, second round): its own `TMPDIR`, no write to a
 //! sibling clone, another run's temporary folder or the project it was cloned from (R3), Claude's state for Claude's
-//! workers only, and the vault as the one route out (H5). Skips where `sandbox-exec` cannot apply a profile.
+//! workers only, and the run's proxy as the one route out (H5). Skips where `sandbox-exec` cannot apply a profile.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use harness_orchestra::Role;
 use harness_orchestra::worker::{ClonedFrom, TaskPacket};
-use serde_json::json;
 use worker_cli::cli::{Dialect, seatbelt_works};
 use worker_cli::confine::{self, RunTmp};
-use worker_cli::vault::{Egress, JsonPrefs, VaultEgress};
+use worker_cli::egress::{Direct, Egress, RulesEgress};
 use worker_cli::{agy::AgyDialect, claude::ClaudeDialect};
 
-fn direct() -> VaultEgress {
-    VaultEgress::new(JsonPrefs(json!({"vault": {"allowDirect": true}})), HashMap::new())
+fn direct() -> Direct {
+    Direct
 }
 
 fn real(path: &Path) -> String {
@@ -108,18 +106,19 @@ fn only_claudes_workers_write_claudes_state() {
 }
 
 #[test]
-fn through_the_vault_only_its_port_is_reachable() {
+fn through_the_run_proxy_only_its_port_is_reachable() {
     if !seatbelt_works() || !Path::new("/usr/bin/nc").exists() {
         return eprintln!("skipped: no sandbox-exec or nc here");
     }
-    let (vault, other) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
-    let (vault_port, other_port) = (vault.local_addr().unwrap().port(), other.local_addr().unwrap().port());
-    let egress = VaultEgress::new(JsonPrefs(json!({"vault": {"enabled": true, "addr": format!("http://127.0.0.1:{vault_port}")}})), HashMap::new());
+    let (proxy, other) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let (proxy_port, other_port) = (proxy.local_addr().unwrap().port(), other.local_addr().unwrap().port());
+    let rules = sandbox_seatbelt::egress::EgressRules::load(&["api.anthropic.com:443"], sandbox_seatbelt::egress::ProxyEndpoint::Tcp(proxy_port)).unwrap();
+    let egress = RulesEgress::new(&rules).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let tmp = sandbox_seatbelt::chat::PrivateTmp::new().unwrap();
     let worker = task(&real(dir.path()), tmp.path());
     let text = profile(&worker, "/nonexistent-home", &ClaudeDialect, &egress);
     let reach = |port: u16| sandboxed(&text, None, &format!("/usr/bin/nc -z -w2 127.0.0.1 {port}"));
-    assert!(reach(vault_port), "the vault's proxy");
+    assert!(reach(proxy_port), "the run's proxy");
     assert!(!reach(other_port), "any other route out, loopback included");
 }

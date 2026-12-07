@@ -1,8 +1,6 @@
 //! `harness-bench`                              prints the measured baseline as JSON
 //! `harness-bench --write P`                    records it to `P`
-//! `harness-bench --check P [--max-regress N]`  recomputes and fails on difference (or regression > N); a file whose
-//!                                              `kind` is `shunt` is checked against the shunt bench, exactly
-//! `harness-bench shunt [--write P]`            prints (or records) the shunt bench (shunt plan S7)
+//! `harness-bench --check P [--max-regress N]`  recomputes and fails on difference (or regression > N)
 //! `harness-bench --time [--runs N] -- CMD ARGS…`  prints the median wall time of `CMD` in ms (for `make bench`)
 //! `harness-bench repomap --embed off --min-mrr-code-from P`  fails if the repo map's code-word MRR fell below P's
 
@@ -59,10 +57,6 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             }
             let path = path.ok_or("--check needs a path")?;
             let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-            let kind = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v["kind"].as_str().map(str::to_owned));
-            if kind.as_deref() == Some(harness_bench::shunt::KIND) {
-                return shunt_check(path, &text);
-            }
             let recorded: harness_bench::Baseline = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
             let current = measured()?;
             if let Some(limit) = max_regress {
@@ -96,18 +90,6 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Some("repomap") => repomap(&args[1..]),
-        Some("shunt") => {
-            let text = format!("{}\n", serde_json::to_string_pretty(&harness_bench::shunt::measure()).expect("serializes"));
-            match (args.get(1).map(String::as_str), args.get(2)) {
-                (None, _) => print!("{text}"),
-                (Some("--write"), Some(path)) => {
-                    std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
-                    println!("harness-bench: shunt bench written to {path}");
-                }
-                _ => return Err("usage: harness-bench shunt [--write P]".into()),
-            }
-            Ok(ExitCode::SUCCESS)
-        }
         Some(other) => Err(format!("unknown argument {other}")),
     }
 }
@@ -146,16 +128,4 @@ fn repomap(args: &[String]) -> Result<ExitCode, String> {
     }
     println!("harness-bench repomap: at or above {:.4} from {path}", recorded.mrr_code_words);
     Ok(ExitCode::SUCCESS)
-}
-
-fn shunt_check(path: &str, text: &str) -> Result<ExitCode, String> {
-    let recorded: harness_bench::shunt::ShuntBaseline = serde_json::from_str(text).map_err(|e| format!("{path}: {e}"))?;
-    let diff = harness_bench::shunt::differences(&recorded, &harness_bench::shunt::measure());
-    if diff.is_empty() {
-        println!("harness-bench: matches {path}");
-        return Ok(ExitCode::SUCCESS);
-    }
-    eprintln!("harness-bench: differs from {path} (re-record with `harness-bench shunt --write {path}` if intended):");
-    diff.iter().for_each(|d| eprintln!("  {d}"));
-    Ok(ExitCode::FAILURE)
 }

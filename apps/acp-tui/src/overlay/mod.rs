@@ -14,7 +14,6 @@ mod board;
 mod floor;
 mod palette;
 mod review;
-mod shunt_card;
 
 use cordata_view::key::{KeyEvent, MouseEvent};
 use ratatui::buffer::Buffer;
