@@ -101,9 +101,13 @@ pub fn run(command: &mut Command, stdin: Option<Vec<u8>>, timeout: Duration, max
     Err(if detail.is_empty() { format!("exit {code}") } else { format!("exit {code}: {detail}") })
 }
 
+/// Git runs here outside any sandbox, in a repository a worker or a prompt-injected command may have written: no
+/// program its config names runs (`core.fsmonitor`) and no hook (audit H6).
+pub const GIT_SAFE: [&str; 4] = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+
 /// `git -C cwd args…` with stdin null, stdout kept up to 4 MiB, through [`run`].
 pub fn git(cwd: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
-    run(Command::new("git").arg("-C").arg(cwd).args(args), None, timeout, 4 << 20)
+    run(Command::new("git").args(GIT_SAFE).arg("-C").arg(cwd).args(args), None, timeout, 4 << 20)
 }
 
 #[cfg(test)]

@@ -58,7 +58,7 @@ pub struct Agents {
 /// `cordata-run`: `$CORDATA_RUN_BIN`, the one beside this executable (inside Cordata.app), the usual install folders, or
 /// this checkout's release build.
 pub(super) fn cordata_run() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("CORDATA_RUN_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
+    if let Some(path) = harness_security::env::program_override("CORDATA_RUN_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(path);
     }
     let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("cordata-run"))).filter(|p| p.is_file());

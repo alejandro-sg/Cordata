@@ -47,6 +47,10 @@ pub fn valid(entry: &str) -> Option<String> {
     if is_secret_path(raw) {
         return Some(format!("{} is a secrets file", py_repr(raw)));
     }
+    // Git's own folder holds what git later runs outside any sandbox (config, hooks); case-folded, as APFS is (H6).
+    if raw.split('/').any(|p| p.eq_ignore_ascii_case(".git")) {
+        return Some(format!("{} is inside a .git folder", py_repr(raw)));
+    }
     None
 }
 
@@ -201,6 +205,10 @@ mod tests {
         assert!(valid("a/../b").unwrap().contains("leaves the project"));
         assert!(valid("cfg/.env.local").unwrap().contains("secrets file"));
         assert!(valid(".env.example").is_none());
+        for git in [".git/hooks/pre-commit", ".git", "./.git/config", "vendor/sub/.git/", ".GIT/config"] {
+            assert!(valid(git).unwrap().contains(".git folder"), "{git}");
+        }
+        assert!(valid(".github/workflows/ci.yml").is_none() && valid(".gitignore").is_none());
     }
 
     #[test]

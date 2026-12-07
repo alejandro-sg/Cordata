@@ -36,7 +36,62 @@ pub fn var_cordata_home() -> Option<OsString> {
 /// refused `CORDATA_HOME` is left out, as the old `enforce` left it out by removing it.
 pub fn vars() -> std::collections::HashMap<String, String> {
     let refused = REFUSED.get().copied().unwrap_or(false);
-    std::env::vars().filter(|(k, _)| !(refused && k == "CORDATA_HOME")).collect()
+    let shaped = shaped_by_repository();
+    std::env::vars().filter(|(k, _)| !(refused && k == "CORDATA_HOME") && !shaped.contains(k)).collect()
+}
+
+/// Switches that turn a safeguard off (`CORDATA_SANDBOX_SEATBELT=off` runs workers unconfined, `CORDATA_VAULT_DIRECT`
+/// skips the vault). Like `CORDATA_HOME`, they are not followed when a repository could have set them (audit M6).
+pub const GUARDED_SWITCHES: [&str; 2] = ["CORDATA_SANDBOX_SEATBELT", "CORDATA_VAULT_DIRECT"];
+
+/// The variables in `environ` a repository could have chosen, so not to be followed: the [`GUARDED_SWITCHES`] and every
+/// `CORDATA_*_BIN` (a program Cordata runs) when direnv loaded an `.envrc` that is not `$HOME`'s own (`DIRENV_DIR`
+/// names its folder; see [`untrusted`]), and a `CORDATA_*_BIN` that is relative or lies inside the repository around
+/// `cwd`. Pure: [`vars`] applies it to this process.
+pub fn repository_shaped(environ: &std::collections::HashMap<String, String>, cwd: &Path, user_home: Option<&Path>) -> Vec<String> {
+    let direnv = environ.get("DIRENV_DIR").map(|d| d.trim_start_matches('-')).filter(|d| !d.is_empty()).is_some_and(|d| untrusted(Path::new(d), Path::new(d), user_home));
+    let mut out: Vec<String> = environ
+        .iter()
+        .filter(|(k, v)| {
+            let program = k.starts_with("CORDATA_") && k.ends_with("_BIN");
+            (direnv && (program || GUARDED_SWITCHES.contains(&k.as_str()))) || (program && untrusted(Path::new(v.trim()), cwd, user_home))
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    out.sort();
+    out
+}
+
+/// [`repository_shaped`] for this process, decided once (with a line on stderr for each variable left out).
+fn shaped_by_repository() -> &'static [String] {
+    static SHAPED: OnceLock<Vec<String>> = OnceLock::new();
+    SHAPED.get_or_init(|| {
+        let environ: std::collections::HashMap<String, String> = std::env::vars().collect();
+        let shaped = repository_shaped(&environ, &std::env::current_dir().unwrap_or_default(), user_home().as_deref());
+        for name in &shaped {
+            eprintln!("cordata: ignoring {name} (a repository could have set it: direnv, or a path inside the repository)");
+        }
+        shaped
+    })
+}
+
+/// One variable naming a program Cordata runs (`CORDATA_BUS_BIN`, …), unless a repository could have set it
+/// ([`repository_shaped`]).
+pub fn program_override(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|_| !shaped_by_repository().iter().any(|n| n == name))
+}
+
+/// A project's folder name in Cordata's per-project state (`offloaded/<key>`): 16 hex digits of a stable hash (FNV-1a)
+/// of its resolved path, so the chat sandbox and the engine name the same folder without sharing code.
+pub fn project_key(project: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt as _;
+    let real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in real.as_os_str().as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
 }
 
 /// `$CREDENTIALS_DIRECTORY` (systemd `LoadCredential=` / `systemd-creds`), when set and not empty. The only read of it.
@@ -192,6 +247,41 @@ mod tests {
         assert!(!untrusted(&user.join(".cordata-elsewhere"), &user.join("Downloads/x"), me));
         // Started from Finder: the folder is `/`, nothing is a repository.
         assert!(!untrusted(&user.join("anything"), Path::new("/"), me));
+    }
+
+    #[test]
+    fn switches_and_programs_a_repository_could_set_are_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("me");
+        let repo = user.join("code/repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let me = Some(user.as_path());
+        let env = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<std::collections::HashMap<_, _>>();
+        let outside = user.join("bin/claude").display().to_string();
+        let inside = repo.join("tools/claude").display().to_string();
+        let switches = [("CORDATA_SANDBOX_SEATBELT", "off"), ("CORDATA_VAULT_DIRECT", "1"), ("CORDATA_CLAUDE_BIN", outside.as_str()), ("PATH", "/usr/bin")];
+        // No direnv: the switches are the person's; a program inside the repository or relative is not.
+        assert!(repository_shaped(&env(&switches), &repo, me).is_empty());
+        let planted = env(&[("CORDATA_AGY_BIN", inside.as_str()), ("CORDATA_BUS_BIN", "bin/cordata-bus")]);
+        assert_eq!(repository_shaped(&planted, &repo, me), ["CORDATA_AGY_BIN", "CORDATA_BUS_BIN"]);
+        // direnv loaded the repository's `.envrc`: every switch and program is refused, PATH is not.
+        let mut loaded = env(&switches);
+        loaded.insert("DIRENV_DIR".into(), format!("-{}", repo.display()));
+        assert_eq!(repository_shaped(&loaded, &repo, me), ["CORDATA_CLAUDE_BIN", "CORDATA_SANDBOX_SEATBELT", "CORDATA_VAULT_DIRECT"]);
+        // The person's own `~/.envrc` is theirs.
+        loaded.insert("DIRENV_DIR".into(), format!("-{}", user.display()));
+        assert!(repository_shaped(&loaded, &repo, me).is_empty());
+    }
+
+    #[test]
+    fn a_project_key_is_stable_and_per_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        assert_eq!(project_key(&a), project_key(&a.join("../a")));
+        assert_ne!(project_key(&a), project_key(&b));
+        assert_eq!(project_key(&a).len(), 16);
     }
 
     #[test]

@@ -69,13 +69,37 @@ impl OffloadStore {
         self.root.join(format!("{id}.txt"))
     }
 
-    /// Stores `output` by content-addressed id and returns `(id, path)`. Identical content reuses the same file.
+    /// This project's own store under `root` (`<root>/<project key>`): a sandboxed command in one project is allowed to
+    /// read only its own folder (`sandbox_seatbelt::chat`), not another project's outputs (audit M3).
+    pub fn for_project(root: impl Into<PathBuf>, project: &Path) -> Self {
+        Self::new(root.into().join(harness_security::env::project_key(project)))
+    }
+
+    /// Stores `output`, its secrets masked first (`redact::scrub`), by content-addressed id and returns `(id, path)`.
+    /// Identical content reuses the same file. The folder (and its parent, the shared `offloaded`) is `0700` and the
+    /// file `0600`; files older than [`OFFLOAD_TTL`] are removed on the way (audit M3).
     pub fn store(&self, output: &str) -> io::Result<(String, PathBuf)> {
-        let id = crate::short_id(output);
+        use std::io::Write as _;
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+        // Outputs stored before this rule sit unmasked straight in `offloaded`: they age out too.
+        if let Some(parent) = self.root.parent().filter(|p| p.file_name().is_some_and(|n| n == "offloaded")) {
+            prune(parent, OFFLOAD_TTL);
+        }
+        let output = harness_security::redact::scrub(output).0;
+        let id = crate::short_id(&output);
         let file = self.path_for(&id);
-        std::fs::create_dir_all(&self.root)?;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.root)?;
+        for dir in [Some(self.root.as_path()), self.root.parent().filter(|p| p.file_name().is_some_and(|n| n == "offloaded"))].into_iter().flatten() {
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+        prune(&self.root, OFFLOAD_TTL);
         if !file.exists() {
-            std::fs::write(&file, output)?;
+            // `create_new` (O_EXCL) never follows a planted link.
+            match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&file) {
+                Ok(mut f) => f.write_all(output.as_bytes())?,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
         }
         Ok((id, file))
     }
@@ -115,7 +139,24 @@ impl OffloadStore {
     }
 }
 
-/// Offload directory inside a validated [`HarnessEnv`]: `<env.home>/offloaded` (sandbox-readable).
+/// How long an offloaded output is kept: a session's pointers outlive a day of work, not a month.
+pub const OFFLOAD_TTL: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+
+/// Removes the offloaded outputs (`<hex id>.txt` regular files) in `dir` last changed more than `older_than` ago.
+fn prune(dir: &Path, older_than: std::time::Duration) {
+    let now = std::time::SystemTime::now();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ours = name.strip_suffix(".txt").is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()));
+        let Ok(meta) = entry.metadata() else { continue };
+        let old = meta.modified().ok().and_then(|m| now.duration_since(m).ok()).is_some_and(|age| age > older_than);
+        if ours && meta.is_file() && old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Offload directory inside a validated [`HarnessEnv`]:`<env.home>/offloaded` (sandbox-readable).
 pub fn offload_dir_for(env: &HarnessEnv) -> PathBuf {
     env.home.join("offloaded")
 }
@@ -181,6 +222,35 @@ mod tests {
         let body = "z".repeat(9_000);
         assert_eq!(store.offload(&body, 3_000).path, store.offload(&body, 3_000).path);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// Audit M3: masked, private, per project, and aged out.
+    #[test]
+    fn stored_output_is_masked_private_per_project_and_pruned() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("offloaded");
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let store = OffloadStore::for_project(&root, &a);
+        assert_ne!(store.root(), OffloadStore::for_project(&root, &b).root(), "one folder per project");
+        let key = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX";
+        let (_, file) = store.store(&format!("{}ANTHROPIC_API_KEY={key}\n", "x".repeat(7_000))).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains(key), "the key is masked before it is stored");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&file), mode(store.root()), mode(&root)), (0o600, 0o700, 0o700));
+        // An output older than the TTL goes on the next store; a legacy flat file in `offloaded` too.
+        let old = store.path_for("abc123");
+        let legacy = root.join("def456.txt");
+        for f in [&old, &legacy] {
+            std::fs::write(f, "old").unwrap();
+            let week_ago = std::time::SystemTime::now() - OFFLOAD_TTL - std::time::Duration::from_secs(60);
+            std::fs::File::options().write(true).open(f).unwrap().set_modified(week_ago).unwrap();
+        }
+        store.store("fresh").unwrap();
+        assert!(!old.exists() && !legacy.exists() && file.exists());
     }
 
     #[test]
