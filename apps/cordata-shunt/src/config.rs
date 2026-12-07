@@ -94,10 +94,10 @@ pub fn ollama_only(model: &str) -> Option<String> {
     }
     let lower = model.to_ascii_lowercase();
     if lower.contains("cloud") {
-        return Some(format!("{model}: name an Ollama Cloud model as `ollama_cloud::<model>` (decision 7)"));
+        return Some(format!("{model}: name an Ollama Cloud model as `ollama_cloud::<model>`; the shunt sends file text only to Ollama"));
     }
     if harness_providers::OllamaChat::for_model(model).is_none() {
-        return Some(format!("{model}: not an Ollama model; the shunt sends file text only to Ollama (decision 7)"));
+        return Some(format!("{model}: not an Ollama model; the shunt sends file text only to Ollama"));
     }
     None
 }

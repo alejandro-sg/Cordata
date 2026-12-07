@@ -9,6 +9,19 @@ use cordata_shunt::{config::Config, hook, install, ledger, mcp};
 
 const USAGE: &str = "usage: cordata-shunt hook --host claude|agy|grok | mcp | install --host H [--user] [--yes] [--print] [--remove] | ledger";
 
+const HELP: &str = "cordata-shunt: keeps oversized file reads out of a coding CLI's context; a bulk_read tool answers them on Ollama.
+
+  cordata-shunt install --host claude|agy|grok   wire the read hook and the bulk_read tool into that CLI, for this project
+      --user     the hook for every project (the CLI's user settings); the bulk_read tool stays per project
+      --print    print the settings to add by hand; change nothing
+      --yes      write without asking
+      --remove   take it out again
+  cordata-shunt ledger                            reads blocked and tokens avoided so far (JSON)
+  cordata-shunt hook --host H                     the read hook itself (the CLI runs it; reads a hook event on stdin)
+  cordata-shunt mcp                               the bulk_read tool server (the CLI runs it, over stdio)
+
+Settings: shunt.* in ~/.cordata/settings.json (docs/settings.md). The answering model must be an Ollama model.";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
@@ -38,6 +51,14 @@ fn cwd() -> PathBuf {
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
     match args.first().map(String::as_str) {
+        None | Some("-h" | "--help" | "help") => {
+            println!("{HELP}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(_) if flag(args, "--help") || flag(args, "-h") => {
+            println!("{HELP}");
+            Ok(ExitCode::SUCCESS)
+        }
         Some("hook") => {
             let host = hook::parse_host(value(args, "--host").ok_or("hook needs --host")?)?;
             let policy = Config::load(home().as_deref()).map(|c| c.policy()).unwrap_or_default();

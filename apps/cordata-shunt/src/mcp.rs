@@ -267,6 +267,6 @@ mod tests {
     #[test]
     fn the_real_backend_refuses_a_non_ollama_model_before_any_request() {
         let err = OllamaModel::new().unwrap().answer("claude-sonnet-5-5", "s", "u").unwrap_err();
-        assert!(err.contains("decision 7"), "{err}");
+        assert!(err.contains("only to Ollama"), "{err}");
     }
 }
