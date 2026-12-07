@@ -1,7 +1,7 @@
 # The orchestrator
 
-`cordata run "goal"` hands a coding task to real coding CLIs (Claude Code `claude`, Antigravity `agy`) and moves the work
-between them when a quota runs low. A cheap model researches and plans, a strong one implements, a different model
+`cordata run "goal"` hands a coding task to real coding CLIs (Claude Code `claude`, Antigravity `agy`) and to Ollama Cloud
+models through Cordata's own engine, and moves the work between them when a quota runs low. A cheap model researches and plans, a strong one implements, a different model
 family reviews, and the planner checks the result against its own plan.
 
 ```text
@@ -19,12 +19,15 @@ cordata run "Add retries to the HTTP client and test them" --cwd ~/proj --allow-
 cordata status            # quota left in each pool, recent runs and handoffs; spends nothing
 cordata show <run_id>     # plan, history, audit, verdicts, usage per role and worker
 cordata board <run_id>    # the run as a team: lanes, members, posts, waits on, stalls; --upto N replays, --json
+cordata review <run_id>   # a finished run: its diff, each step's worker and result, failing checks, cost (--stat: no diff)
+cordata land <run_id>     # commit the run's files as "cordata: <goal>"
+cordata reject <run_id>   # restore the run's files from its start checkpoint; --undo puts them back
 cordata resume <run_id>   # continue a paused or interrupted run (refused if your settings now turn off a safety guard
                           # the run started with — harden, tier2, screen, conformance, isolate_waves —
                           # unless you pass --allow-weaker-guards; other changed settings are recorded as a warning)
 ```
 
-On a Cordata box (remote mode, harness RFC R2-R4; the AWS side is not built yet) the same binary is also the login
+On a Cordata box (remote mode, harness RFC R2-R4) the same binary is also the login
 shell and the idle check:
 
 ```bash
@@ -57,10 +60,28 @@ the worktree's `.git`). A receive that fails part way leaves no worktree or ref,
 
 `idle-check` caps every box-keeping condition. A run's runner holds an exclusive `flock` on `runner.lock` for as long as its process lives (the kernel drops it on any death, so a recycled pid never looks alive, and a second `resume` is refused, as is one whose lock file cannot be used or whose record changed between its read and the lock); `runner.pid` is cleared only when the run settles cleanly, so a crashed runner stays visible and counts as idle. A run with no recorded progress (record update or step event) for 4 h stops keeping the box up even behind a live runner. `attach --json` clients age out 30 min after their last control command. `cordata-run@.service` has no `RuntimeMaxSec` (systemd counts it as a failure and `Restart=on-failure` would loop); `resume --foreground` exits 0 once settled or parked, or when another runner already drives the run, so only unexpected crashes restart, and SIGTERM (power-off, `systemctl stop`) leaves the run as last saved, not terminal, with its unit still enabled, so it resumes at the next boot (Ctrl+C still cancels).
 
-`--allow-direct` is needed unless `orchestrator.egress` lists the hosts the CLIs may reach (the run then serves its own allow-only proxy and the sandbox shuts every other route) or an Agent Vault proxy is configured (`vault.enabled`, see
-[`settings.md`](settings.md)). Cordata does not ship that proxy; without it the coding CLIs reach the network directly,
-still inside the Seatbelt sandbox described in [`THREAT_MODEL.md`](../THREAT_MODEL.md). `CORDATA_VAULT_DIRECT=1` is the
-environment form of the flag.
+A run needs a network route for the coding CLIs: `--allow-direct` (or `vault.allowDirect` in your settings, or
+`CORDATA_VAULT_DIRECT=1`), `orchestrator.egress` listing the hosts the CLIs may reach (the run then serves its own
+allow-only proxy and the sandbox shuts every other route), or an Agent Vault proxy (`vault.enabled`, see
+[`settings.md`](settings.md); Cordata does not ship one). A direct route still runs the CLIs inside the Seatbelt sandbox
+described in [`THREAT_MODEL.md`](../THREAT_MODEL.md).
+
+**Pre-flight.** Before a run prints its header (and before `--detach` forks, so the refusal reaches you, not the run's
+log), `cordata run` checks, in this order: every `--workers` name is one it has a worker for (`grok` is relay and
+shunt only), a worker of those families is installed (for `ollama`, its key is set), the routing settings load, the
+CLIs have a network route, and the Seatbelt sandbox applies (inside another sandbox it does not;
+`CORDATA_SANDBOX_SEATBELT=off` accepts that). A refusal names the fix and exits 2 for an unknown worker name or a bad
+routing setting, 78 (`EX_CONFIG`) for no worker, no route or no sandbox; nothing has been done. `resume` makes the same
+worker, routing and route checks. The kernel then asks every ranked worker whether it can run (a missing CLI, no
+Seatbelt) and stops before spending anything when no worker can take the plan or execute role.
+
+**Handing a run back.** A run works in the project itself, so what it did is what changed since its start checkpoint
+inside its plan's file scopes. `cordata review <run_id>` prints that diff (`--stat` for the summary only) with each
+step's worker and result, the failing checks and the cost. `cordata land <run_id>` commits exactly those files as
+`cordata: <goal>` (a run that is done or ready to review, once). `cordata reject <run_id>` snapshots the present, then
+restores those files from the start checkpoint and records the run `cancelled`; `reject --undo` brings them back. Files
+changed outside the plan's scopes are listed and never touched, and a run still running is refused (`cordata stop` it
+first).
 
 `cordata show <run_id> --step <id>` prints that step's tape, the scrubbed, size-capped event log each worker attempt writes
 to `~/.cordata/orchestrator/<run_id>/steps/<step>-<attempt>.ndjson`; add `--attempt N` for an earlier attempt and
@@ -88,8 +109,8 @@ only if it passes four gates (it compiles, the hermetic tests pass, the evaluato
 score improves by at least the threshold). The `economizer` target improves `harness-context`.
 
 `run` also takes `--workers claude_code,antigravity,ollama` (`ollama` is Ollama Cloud through Cordata's own engine and needs a key rather than a CLI), `--run-id ID`, `--max-usd N`, `--max-rounds N`, `--max-parallel N` (default 3),
-`--no-research`, `--no-harden`, `--no-tier2`, `--no-step-check`, `--no-screen`, `--no-conformance` and `--json`. With no installed worker, or no egress (no vault and no `--allow-direct`), `run` and
-`resume` exit 78 before doing anything. Ctrl+C stops the run where it is and records it `cancelled`. Every run has a control file, `~/.cordata/orchestrator/<run_id>/control.ndjson`: a line `{"cmd":"pause"}` pauses the run at its next safe point (never mid-call), and the window's Hold button writes exactly that. `cordata resume <run_id> --direction "…"` adds your words to the next unfinished step's task and notes it on the run; `--workers` picks who continues. `--redo-step <step_id>` runs a step again, even a completed one, with its worker and acceptance checks; an ended run goes back to `execute`, so later steps, hardening and the audit run again, and `--direction` then goes on that step (cancelled runs refuse). Every run writes
+`--no-research`, `--no-harden`, `--no-tier2`, `--no-step-check`, `--no-screen`, `--no-conformance` and `--json`. A run that
+fails the pre-flight exits 2 or 78 before doing anything (above). Ctrl+C stops the run where it is and records it `cancelled`. Every run has a control file, `~/.cordata/orchestrator/<run_id>/control.ndjson`: a line `{"cmd":"pause"}` pauses the run at its next safe point (never mid-call), and the window's Hold button writes exactly that. `cordata resume <run_id> --direction "…"` adds your words to the next unfinished step's task and notes it on the run; `--workers` picks who continues. `--redo-step <step_id>` runs a step again, even a completed one, with its worker and acceptance checks; an ended run goes back to `execute`, so later steps, hardening and the audit run again, and `--direction` then goes on that step (cancelled runs refuse). Every run writes
 `~/.cordata/orchestrator/<run_id>/plan.md` and `walkthrough.md`. Every run (and resume) also writes `receipt.json` there:
 criteria results, diffstat, cost, wall time and audit findings, and prints a one-line summary (not with `--json`). Its
 `logic` list is the run read as a logic diff: for each plan step, the behavior it was to bring and why (`behavior`,
@@ -111,10 +132,18 @@ Set `orchestrator.pools` to your real plans so handoffs happen at the right mome
 ]
 ```
 
+A pool may also set `concurrency`, the tasks its vendor allows at once (the default `ollama_cloud` pool has 3): a wave never
+runs more steps on that pool together, and a step that finds every fitting pool full waits for a slot.
+
 Default pools your list does not name are added after it (the run prints a warning, and `cordata status` lists them),
 so what your list leaves out runs under the default caps, not uncapped. To keep a family out of a run, pass
-`--workers`. Each step of a parallel wave reserves its share of the run's `--max-usd` and of each pool's headroom when
-it starts; its retries spend from that share, and a step that spends it waits for the next wave. A CLI learns a
+`--workers`.
+
+The run's dollar cap (`--max-usd`, `orchestrator.maxUsd`, default 2) bounds pay-as-you-go spend (Ollama Cloud). The
+dollars Claude Code and Antigravity report are a list-price estimate on a subscription, so the default cap does not cut
+them off; their pools do. Set the cap yourself, with the flag or the setting, and it bounds every family's dollars. The
+token cap (`orchestrator.maxTokens`) always counts everything. Each step of a parallel wave reserves its share of the
+run's cap and of each pool's headroom when it starts; its retries spend from that share, and a step that spends it waits for the next wave. A CLI learns a
 request's cost only after it, so every worker is given its budget less a hold for one more request: twice the costliest
 request this run has made (before its first, the costliest in the ledger), at least a tenth of the budget and at most
 half. Each request re-sends a longer conversation, hence the doubling. Claude Code steps also stream their token counts
@@ -136,12 +165,22 @@ Other `orchestrator.*` settings are in [`settings.md`](settings.md).
    brief is refused if fewer than half survive.
 2. **Plan.** Steps name the files they may write, carry acceptance criteria that need no judgement (`command`, `test`,
    `file_exists`, `file_not_changed`, `regex_match`, and `regex_absent` for text that must be gone from a file or a whole
-   directory), a `complexity`, optional `lane` label and `depends_on`. A plan with an unknown dependency,
-   a cycle, or no step grounded in a finding is refused.
-3. **Execute.** Steps whose dependencies are done and whose write scopes are disjoint run together in copy-on-write
-   sandboxes (`crates/isolation-cow`); a rollback restores only that step's scope. Before a step's output is harvested, the project's copy of every file the step touched is compared with what the sandbox was cloned from; if the project changed any of them meanwhile, nothing is written and those files are reported as conflicts. A step that defeats every attempt is retried with the strongest
-   worker before the run replans. Before a replan or a failure restores the project, the discarded work is saved as
-   `discarded-NNN.patch` beside the plan.
+   directory), a `complexity`, optional `lane` label and `depends_on`. The planner is asked for an explicit `depends_on`
+   graph that leaves steps independent wherever their scopes are disjoint. A step whose draft gave no `depends_on` waits
+   for every earlier step whose write scope overlaps its own (or is unknown, or either step only reads); a step that
+   declared it, even as `[]`, keeps it. A plan with an unknown dependency, a cycle, or no step grounded in a finding is
+   refused. `plan.md` says how many steps can start at once and how long the critical path is.
+3. **Execute.** Steps run in waves of up to `--max-parallel` (default 3): pending steps whose dependencies are done,
+   taken in plan order while their write scopes are pairwise disjoint, and never ahead of an earlier pending step whose
+   scope overlaps theirs. Each step of a multi-step wave runs in its own copy-on-write sandbox (`crates/isolation-cow`),
+   and its output is harvested in SYNTHESIZE; a rollback restores only that step's scope. A wave is spread over the
+   pools: each attempt takes the least busy pool among equally good candidates, and a pool at its `concurrency` takes
+   no more. Before a step's output is harvested, the project's copy of every file the step touched is compared with what the sandbox was cloned from; if the project changed any of them meanwhile, nothing is written and those files are reported as conflicts. A step that defeats every attempt is retried with the strongest
+   worker before the run replans. A step that fails for good does not stop the steps that do not depend on it. Each
+   step's state is saved to the run record when it starts and ends, so a crash or stop resumes past the finished steps.
+   When a step still fails after its recoveries but other steps finished, the run ends `to_review` with the finished
+   work kept in the project and the reason naming what is not done, instead of restoring it. Before a replan or a
+   failure restores the project, the discarded work is saved as `discarded-NNN.patch` beside the plan.
 4. **Harden.** A worker from another model family runs the acceptance commands and fixes real failures inside the scope.
    With `orchestrator.review` on (off by default), fresh-context review rounds follow (`crates/pipeline-coding/src/review.rs`,
    `harness-review`): a reviewer from another model family sees only the diff, the criteria and the plan's files, and
@@ -154,7 +193,12 @@ Other `orchestrator.*` settings are in [`settings.md`](settings.md).
    the same screened commands run once on the untouched project (a plain `cargo test` with `--no-fail-fast`); a check
    that fails after the work only on tests that already failed before is passed with a warning instead of sent back as
    drift. Tier 2 has the planner compare the result with its plan.
-6. **Conformance.** The planner judges the final diff against its own brief: `accept`, `gaps` or `replan`.
+6. **Conformance.** The lead judges the final diff against the plan and brief: `accept`, `gaps` or `replan`. The lead is
+   `orchestrator.lead` (a candidate key or its prefix, such as `claude_code:opus`) when it names a usable worker, else
+   the strongest usable planner that can run commands. Its prompt pages the diff by whole file and names every file left
+   out, with a digest per step (worker, status, files, the worker's own account) and a summary of known problems. The
+   complete hand-in, full diff included, is saved as `handin.md` in the run's folder. When the lead gives no usable
+   verdict, the run is accepted on the deterministic checks with a warning.
 
 After each step the sandboxed output is checked (syntax of changed Python, JSON, TOML and YAML files, and imports between
 project modules; Python is parsed with tree-sitter) before it is harvested into the project.
@@ -282,7 +326,9 @@ composition are `crates/sandbox-seatbelt`, shared with the chat engine. `crates/
 waves and `crates/harness-checkpoints` the checkpoint store. The `ollama` worker is `crates/worker-native`
 (`apps/cordata-run/src/native_worker.rs` re-exports it): it drives `harness-core` and answers the engine's approvals for
 the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
-`apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `routing.rs` (the execute phase's route hook), `learn.rs` (`cordata learn`: the adoption log and its revert), `egress.rs` (the run's allow-only proxy for `orchestrator.egress`), `remote_run.rs` (`run --remote`, `receive-bundle`, the published result and `remote pull`), `show.rs` (show, export, evolve), `direction.rs`,
+`crates/pipeline-coding` also holds `lead.rs` (the lead's hand-in) and `artifacts.rs` (`plan.md`, `walkthrough.md`).
+`apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `preflight.rs` (the checks before a run starts),
+`review.rs` (`review`, `land`, `reject`), `routing.rs` (the execute phase's route hook), `learn.rs` (`cordata learn`: the adoption log and its revert), `egress.rs` (the run's allow-only proxy for `orchestrator.egress`), `remote_run.rs` (`run --remote`, `receive-bundle`, the published result and `remote pull`), `show.rs` (show, export, evolve), `direction.rs`,
 `display.rs` (`events.ndjson`) and `detach.rs` (the detached run's log, `caffeinate`, the notification, `attach` and
 `attach --json`), `idle.rs` (the box's idle rule and the runner lock), `serve_ssh.rs` (the box's login-shell allowlist)
 and `remote.rs` (`cordata remote`: the laptop's side of an EC2 box). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and

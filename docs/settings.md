@@ -28,7 +28,8 @@ The terminal client and the app run the agent in their own process. The model an
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_API_KEY` | provider key; wins over the Keychain |
 | Keychain `cordata-anthropic-api-key`, `cordata-ollama-api-key` | provider key (`make key` stores one: `PROVIDER=anthropic` by default, or `ollama`) |
 
-Edits and commands ask first unless a rule says otherwise; "Always allow" lasts for the session and is per tool (a
+In `auto` mode (the default) fixed rules allow the edits and commands they can show are safe and the rest ask; in `ask`
+mode every edit and command asks unless a rule says otherwise. "Always allow" lasts for the session and is per tool (a
 command that asks for the network is asked about on its own). Reads and searches do not ask. `/permissions` shows what is
 in effect.
 
@@ -86,7 +87,7 @@ Each is capped at 20,000 characters. `/memory` lists what was found and `/init` 
 |---|---|---|---|
 | `orchestrator.workers` | `"claude_code,antigravity"` (a comma list) or `["claude_code", "antigravity"]`, of `claude_code`, `antigravity`, `ollama` | all three | which worker families may work; `ollama` runs Ollama Cloud models through Cordata's own engine and needs an Ollama key |
 | `orchestrator.models` | list of model ids | unset | a family with a model named here runs only the named models (for example `["gemini-3.8-flash-medium"]` keeps antigravity on that one model); other families keep their roster |
-| `orchestrator.pools` | list of pools | conservative caps | your real plans, so handoffs happen at the right moment (`docs/orchestrator.md`) |
+| `orchestrator.pools` | list of pools | conservative caps | your real plans, so handoffs happen at the right moment (`docs/orchestrator.md`). A pool's optional `concurrency` caps how many steps run on it at once |
 | `orchestrator.egress` | list of host rules (`"api.anthropic.com:443"`, `"*.googleapis.com"`) | empty | where the coding CLIs may connect (harness RFC M9c). With rules, the run serves its own allow-only proxy (`harness-egress`) on a loopback port for as long as it runs, gives the CLIs that proxy, and their Seatbelt profile denies every other route out, DNS included; a worker that cannot be sandboxed does not run, and rules that do not load (a bad rule, a tie) refuse the run. Empty keeps the vault switch (`vault.enabled` or `--allow-direct`) |
 | `orchestrator.review` | bool | false | after harden, a reviewer from another model family sees only the diff, the criteria and the plan's files (never the drafter's conversation) and answers with findings; an executor fixes the blockers and majors in scope, and it reviews again until two clean rounds. Five rounds, or a new finding where a fix was just applied, stops it with a question for you in the run's warnings |
 | `orchestrator.routeCeiling` | `off`, `fast`, `standard`, `strong` | `off` | routes each step's attempts (harness RFC M9a): a step starts on the weakest allowed tier, moves one tier up only after two failed attempts in a row (once per step), never past this tier; when nothing fits, the step parks and you decide |
@@ -105,7 +106,7 @@ Each is capped at 20,000 characters. `/memory` lists what was found and `/init` 
 | `orchestrator.allowFable` | bool | false | lets the Claude Code worker use `fable`; on Pro it bills usage credits |
 | `shunt.enabled` | bool | false | the Claude Code worker runs with the shunt (`cordata shunt`): oversized reads are answered by an Ollama model. User file only, since it sends file text to Ollama Cloud |
 
-A family whose CLI is not installed (or, for `ollama`, whose key is missing) is left out. `CORDATA_CLAUDE_BIN` and `CORDATA_AGY_BIN` name a binary explicitly. How many steps run at once has no setting: `cordata run --max-parallel N` sets it for one run.
+A family whose CLI is not installed (or, for `ollama`, whose key is missing) is left out. `CORDATA_CLAUDE_BIN` and `CORDATA_AGY_BIN` name a binary explicitly. How many steps run at once has no setting: `cordata run --max-parallel N` sets it for one run (default 3), and a pool's `concurrency` caps its share.
 
 ## Agent Vault (`vault.*`)
 
@@ -149,10 +150,11 @@ that exact file, otherwise `~/.cordata/hooks.json` (`$CORDATA_HOME/hooks.json`; 
 ## Built-in guard
 <!-- covers: crates/cordata-guard, crates/harness-security/src/guard.rs, crates/harness-security/src/policy/mod.rs @ d51e955 -->
 
-Before the approval prompt, the chat engine refuses (without asking) edits to `.env` files and inside `.git/`,
-recursive deletes of `/`, `~` or `..`, and shell redirects into `.env`. It is not configurable. It checks every tool by
+Before the approval prompt, the chat engine refuses (without asking) edits to `.env` files and inside `.git/` (judged
+where the path lands after symlinks), recursive deletes of `/`, `~`, `$HOME`, `..` or a top-level folder however they
+are spelled, and shell redirects into `.env`. It is not configurable. It checks every tool by
 kind, MCP tools included; a tool of unknown kind also always asks. The rules live in
-`crates/harness-security/src/guard.rs` (`crates/cordata-guard` re-exports them for the `cordata-secrets` hook binary).
+`crates/harness-security/src/guard.rs`.
 
 **Kill switch.** `touch ~/.cordata/HALT` (`$CORDATA_HOME/HALT`) refuses every tool call and parks every orchestrated run at
 its next safe point, between phases; `rm ~/.cordata/HALT` lifts it (`cordata resume` continues a parked run). No

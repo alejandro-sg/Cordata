@@ -10,7 +10,7 @@
 //! preferences; this module reads the same files so the TUI can show what is in
 //! effect and where it came from, apply its own display preferences, and write
 //! changes (`/config`, `/permissions`, `/trust`). `docs/settings.md` is the
-//! contract; both implementations are tested against `fixtures/settings`.
+//! contract; it is tested against `fixtures/settings`.
 //!
 //! Credentials never belong here (they live in the environment or the macOS
 //! Keychain) — a key named like one, or a value shaped like one, is refused.
