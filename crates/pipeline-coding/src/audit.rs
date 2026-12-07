@@ -40,7 +40,7 @@ use harness_orchestra::types::Role;
 use harness_orchestra::worker::{EventSink, TaskPacket, WorkerResult};
 use harness_security::redact;
 
-/// Finding from an optional source-ergonomics linter (e.g. `cordata-evolve::taste`).
+/// Finding from an optional source-ergonomics linter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErgonomicsFinding {
     pub is_error: bool,

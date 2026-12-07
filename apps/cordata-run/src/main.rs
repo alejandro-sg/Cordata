@@ -228,11 +228,6 @@ enum Command {
         #[command(subcommand)]
         command: cordata_run::remote::RemoteCommand,
     },
-    /// what the learning gate adopted (newest first), or `learn revert <id>` to restore its parent byte for byte
-    Learn {
-        #[command(subcommand)]
-        command: Option<LearnCommand>,
-    },
     /// carry an interactive claude session to agy or grok when its usage nears the limit (`relay install` first)
     Relay {
         #[command(subcommand)]
@@ -259,34 +254,6 @@ enum Command {
         #[arg(long)]
         otlp: bool,
     },
-    /// propose a change to one subsystem and keep it only if it passes four checks (builds, tests pass, evaluator untouched, fitness up)
-    Evolve {
-        /// target subsystem to optimize (repomap, economizer, guard, custom)
-        #[arg(default_value = "repomap")]
-        target: String,
-        /// minimum fitness improvement threshold to promote
-        #[arg(long, default_value_t = 0.001, allow_hyphen_values = true)]
-        threshold: f64,
-        /// run gates without harvesting changes
-        #[arg(long)]
-        dry_run: bool,
-        /// shell command that proposes a change by editing files in its cwd (the CoW sandbox, never the project)
-        #[arg(long)]
-        mutate: Option<String>,
-        /// let a model propose the change (runs the orchestrator on the sandbox); optional direction text
-        #[arg(long, num_args = 0..=1, default_missing_value = "")]
-        propose: Option<String>,
-        /// dollar cap for the model proposal
-        #[arg(long, default_value_t = 1.0)]
-        propose_usd: f64,
-        /// worker families the model proposal may use, comma-separated (default: those enabled in settings)
-        #[arg(long, value_name = "FAMILIES")]
-        propose_workers: Option<String>,
-        #[arg(long)]
-        cwd: Option<PathBuf>,
-        #[arg(long)]
-        json: bool,
-    },
 }
 
 #[derive(Subcommand)]
@@ -305,14 +272,6 @@ enum RelayCommand {
         #[arg(long)]
         remove: bool,
     },
-}
-
-#[derive(Subcommand)]
-enum LearnCommand {
-    /// every adoption, newest first (the default)
-    List,
-    /// put an adoption's files back as they were before it
-    Revert { id: String },
 }
 
 // The machine's futures borrow the SQLite-backed ledger, so they are not `Send`: a current-thread runtime.
@@ -569,10 +528,6 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        Command::Learn { command } => cordata_run::learn::learn_cmd(match &command {
-            Some(LearnCommand::Revert { id }) => Some(id.as_str()),
-            Some(LearnCommand::List) | None => None,
-        }),
         Command::Remote { command } => cordata_run::remote::remote_cmd(command).await,
         Command::Export { run_id, otlp } => show::export_cmd(&run_id, otlp),
         Command::Board { run_id, upto, json } => cordata_run::board::board_cmd(&run_id, upto, json),
@@ -667,27 +622,6 @@ async fn main() -> ExitCode {
             )
             .await
         }
-        Command::Evolve {
-            target,
-            threshold,
-            dry_run,
-            mutate,
-            propose,
-            propose_usd,
-            propose_workers,
-            cwd,
-            json,
-        } => show::evolve_cmd(
-            &target,
-            threshold,
-            dry_run,
-            json,
-            cwd,
-            mutate,
-            propose,
-            propose_usd,
-            propose_workers,
-        ),
     };
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }

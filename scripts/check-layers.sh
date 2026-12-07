@@ -33,7 +33,6 @@ layer_of() {
     store-sqlite) echo 3 ;;
     worker-cli) echo 3 ;;
     worker-native) echo 3 ;;
-    cordata-evolve) echo 4 ;;
     cordata-quota) echo 4 ;;
     cordata-shunt) echo 4 ;;
     harness-bench) echo dev ;;
@@ -44,14 +43,12 @@ layer_of() {
     harness-routing) echo 2 ;;
     shunt-core) echo 2 ;;
     harness-review) echo 2 ;;
-    harness-learn) echo 2 ;;
-    harness-learner) echo 1 ;;
     remote-ec2) echo 3 ;;
     remote-ssh) echo 3 ;;
     *) echo "" ;;
   esac
 }
-PLACED=(harness harness-learn harness-learner remote-ec2 remote-ssh harness-review harness-routing shunt-core harness-repomap harness-ui-model harness-notify harness-protocol harness-security harness-store harness-sandbox harness-context harness-core harness-orchestra harness-providers harness-tools harness-mcp harness-checkpoints harness-egress isolation-cow peer-bus pipeline-coding sandbox-linux sandbox-seatbelt store-sqlite worker-cli worker-native cordata-evolve cordata-quota cordata-shunt harness-bench)
+PLACED=(harness remote-ec2 remote-ssh harness-review harness-routing shunt-core harness-repomap harness-ui-model harness-notify harness-protocol harness-security harness-store harness-sandbox harness-context harness-core harness-orchestra harness-providers harness-tools harness-mcp harness-checkpoints harness-egress isolation-cow peer-bus pipeline-coding sandbox-linux sandbox-seatbelt store-sqlite worker-cli worker-native cordata-quota cordata-shunt harness-bench)
 # Files allowed to start a process in an L0-L2 crate, each with its reason:
 #   harness-security credentials.rs: Keychain reads through /usr/bin/security, which created the items (no prompt).
 SPAWN_OK="crates/harness-security/src/credentials.rs"
@@ -93,11 +90,6 @@ for name in "${PLACED[@]}"; do
     if (( layer == 0 )); then
       [[ "$dep" == serde || "$dep" == serde_json ]] || bad "$name (L0) depends on $dep; L0 is serde only"
       continue
-    fi
-    # M10: the gate (validator, grader, adoption log) is for L4 hosts only. A learner below L4 uses
-    # harness-learner, so it cannot import the grader.
-    if [[ "$dep" == harness-learn ]] && (( layer < 4 )); then
-      bad "$name (L$layer) depends on harness-learn; only L4 hosts may (learners use harness-learner)"
     fi
     dl="$(layer_of "$dep")"
     if [[ -n "$dl" ]]; then

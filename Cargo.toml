@@ -2,15 +2,14 @@
 #
 #   crates/  harness, harness-*, cordata-guard, cordata-orchestrator, cordata-view, isolation-cow, peer-bus,
 #            pipeline-coding, remote-ec2, remote-ssh, sandbox-linux, sandbox-seatbelt, shunt-core, store-sqlite, worker-*
-#   apps/    cordata-run, acp-tui, cordata-app (Cordata.app, docs/app.md), cordata-doctor, cordata-evolve,
+#   apps/    cordata-run, acp-tui, cordata-app (Cordata.app, docs/app.md), cordata-doctor,
 #            cordata-floorplan, cordata-quota, cordata-relay, cordata-shunt, cordata-theme
-#   examples/sql-reviewer (the harness facade embedded from outside)
 [workspace]
 resolver = "3"
 members = [
     "crates/harness", "crates/cordata-guard",
-    "crates/cordata-orchestrator", "crates/harness-repomap", "crates/harness-learn", "crates/remote-ec2", "examples/sql-reviewer", "crates/remote-ssh", "crates/harness-learner", "crates/harness-review", "crates/harness-routing", "crates/cordata-view", "crates/harness-bench", "crates/harness-checkpoints", "crates/harness-context", "crates/harness-egress", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-notify", "crates/harness-ui-model", "crates/harness-tools", "crates/isolation-cow", "crates/peer-bus", "crates/pipeline-coding", "crates/sandbox-linux", "crates/sandbox-seatbelt", "crates/shunt-core", "crates/store-sqlite", "crates/worker-cli", "crates/worker-native",
-    "apps/acp-tui", "apps/cordata-app", "apps/cordata-doctor", "apps/cordata-evolve", "apps/cordata-floorplan", "apps/cordata-quota", "apps/cordata-relay", "apps/cordata-run", "apps/cordata-shunt", "apps/cordata-shunt-mcp", "apps/cordata-theme",
+    "crates/cordata-orchestrator", "crates/harness-repomap", "crates/remote-ec2", "crates/remote-ssh", "crates/harness-review", "crates/harness-routing", "crates/cordata-view", "crates/harness-bench", "crates/harness-checkpoints", "crates/harness-context", "crates/harness-egress", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-notify", "crates/harness-ui-model", "crates/harness-tools", "crates/isolation-cow", "crates/peer-bus", "crates/pipeline-coding", "crates/sandbox-linux", "crates/sandbox-seatbelt", "crates/shunt-core", "crates/store-sqlite", "crates/worker-cli", "crates/worker-native",
+    "apps/acp-tui", "apps/cordata-app", "apps/cordata-doctor", "apps/cordata-floorplan", "apps/cordata-quota", "apps/cordata-relay", "apps/cordata-run", "apps/cordata-shunt", "apps/cordata-shunt-mcp", "apps/cordata-theme",
 ]
 
 [workspace.package]

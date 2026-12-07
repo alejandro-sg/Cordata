@@ -103,11 +103,6 @@ the environment. `cordata pause|stop <run_id>` write one control line for a run 
 unattended background use on consumer plans. `--session-id` ties a run
 to the chat thread that started it (`/run` in the chat passes it).
 
-`cordata evolve [repomap|economizer|guard|custom] [--threshold N] [--dry-run] [--mutate CMD | --propose [TEXT]]` is a
-self-improvement cycle for Cordata's own subsystems: a candidate change is made in a copy-on-write sandbox and harvested
-only if it passes four gates (it compiles, the hermetic tests pass, the evaluator files are untouched, and a fitness
-score improves by at least the threshold). The `economizer` target improves `harness-context`.
-
 `run` also takes `--workers claude_code,antigravity,ollama` (`ollama` is Ollama Cloud through Cordata's own engine and needs a key rather than a CLI), `--run-id ID`, `--max-usd N`, `--max-rounds N`, `--max-parallel N` (default 3),
 `--no-research`, `--no-harden`, `--no-tier2`, `--no-step-check`, `--no-screen`, `--no-conformance` and `--json`. A run that
 fails the pre-flight exits 2 or 78 before doing anything (above). Ctrl+C stops the run where it is and records it `cancelled`. Every run has a control file, `~/.cordata/orchestrator/<run_id>/control.ndjson`: a line `{"cmd":"pause"}` pauses the run at its next safe point (never mid-call), and the window's Hold button writes exactly that. `cordata resume <run_id> --direction "…"` adds your words to the next unfinished step's task and notes it on the run; `--workers` picks who continues. `--redo-step <step_id>` runs a step again, even a completed one, with its worker and acceptance checks; an ended run goes back to `execute`, so later steps, hardening and the audit run again, and `--direction` then goes on that step (cancelled runs refuse). Every run writes
@@ -328,11 +323,11 @@ waves and `crates/harness-checkpoints` the checkpoint store. The `ollama` worker
 the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
 `crates/pipeline-coding` also holds `lead.rs` (the lead's hand-in) and `artifacts.rs` (`plan.md`, `walkthrough.md`).
 `apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `preflight.rs` (the checks before a run starts),
-`review.rs` (`review`, `land`, `reject`), `routing.rs` (the execute phase's route hook), `learn.rs` (`cordata learn`: the adoption log and its revert), `egress.rs` (the run's allow-only proxy for `orchestrator.egress`), `remote_run.rs` (`run --remote`, `receive-bundle`, the published result and `remote pull`), `show.rs` (show, export, evolve), `direction.rs`,
+`review.rs` (`review`, `land`, `reject`), `routing.rs` (the execute phase's route hook), `egress.rs` (the run's allow-only proxy for `orchestrator.egress`), `remote_run.rs` (`run --remote`, `receive-bundle`, the published result and `remote pull`), `show.rs` (show, export), `direction.rs`,
 `display.rs` (`events.ndjson`) and `detach.rs` (the detached run's log, `caffeinate`, the notification, `attach` and
 `attach --json`), `idle.rs` (the box's idle rule and the runner lock), `serve_ssh.rs` (the box's login-shell allowlist)
 and `remote.rs` (`cordata remote`: the laptop's side of an EC2 box). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and
-handoffs, and `apps/cordata-evolve` the self-improvement cycle.
+handoffs.
 
 ## What a project teaches
 

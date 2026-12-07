@@ -59,8 +59,6 @@ Cordata — AI Coding Assistant & Autonomous Orchestrator
   cordata attach RUN_ID            Follow a detached run (cordata run --detach) until it stops
   cordata board RUN_ID [--upto N]  The run as a team: lanes, members, posts, waits, stalls (--json)
   cordata remote init|start|status|pull|destroy  A Cordata box on EC2: cost first, then your yes
-  cordata learn [revert ID]        What the learning gate adopted; revert one byte for byte
-  cordata evolve [TARGET] [OPTS]   Propose a change; keep it only if it builds, tests pass, the evaluator is untouched and fitness goes up
   cordata export RUN_ID            A run as OpenTelemetry GenAI spans (JSON)
   cordata floorplan [OPTIONS]      Architectural map & active-work visualizer (--html to open)
   cordata doctor                   Check the CLIs, providers and settings Cordata leans on
@@ -80,7 +78,7 @@ case "${1:-}" in
   doctor) bin="$(built cordata-doctor)"; shift; exec "$bin" "$@" ;;
   floorplan) bin="$(built cordata-floorplan)"; shift; exec "$bin" "$@" ;;
   shunt) bin="$(built cordata-shunt)"; shift; exec "$bin" "$@" ;;
-  run|status|show|review|land|reject|board|resume|pause|stop|answer|attach|export|evolve|remote|learn|relay) exec "$(built cordata-run)" "$@" ;;
+  run|status|show|review|land|reject|board|resume|pause|stop|answer|attach|export|remote|relay) exec "$(built cordata-run)" "$@" ;;
   app|gui)
     shift || true
     if [[ -d "$HOME/Applications/Cordata.app" ]]; then

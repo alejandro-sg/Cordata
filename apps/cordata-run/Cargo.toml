@@ -32,14 +32,11 @@ remote-ssh = { path = "../../crates/remote-ssh" }
 # The EC2 provisioner; its AWS SDK adapter only with this crate's `aws` feature (the release build turns it on).
 remote-ec2 = { path = "../../crates/remote-ec2" }
 cordata-doctor = { path = "../cordata-doctor" }
-cordata-evolve = { path = "../cordata-evolve" }
 cordata-orchestrator = { path = "../../crates/cordata-orchestrator" }
 cordata-quota = { path = "../cordata-quota" }
 cordata-shunt = { path = "../cordata-shunt" }
 harness-orchestra = { path = "../../crates/harness-orchestra" }
 harness-routing = { path = "../../crates/harness-routing" }
-# The learning gate (adoption log, revert); only L4 hosts may depend on it.
-harness-learn = { path = "../../crates/harness-learn" }
 # This run's allow-only egress proxy and the Seatbelt route to it (`orchestrator.egress`).
 harness-egress = { path = "../../crates/harness-egress" }
 sandbox-seatbelt = { path = "../../crates/sandbox-seatbelt" }

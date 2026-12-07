@@ -64,7 +64,7 @@ fn the_seven_commands_map_to_fixed_argument_vectors() {
 #[test]
 fn everything_else_is_refused() {
     for command in [
-        "", "bash", "sh -c id", "run goal", "resume r-1", "export r-1", "evolve", "serve-ssh -c status", "status; rm -rf /",
+        "", "bash", "sh -c id", "run goal", "resume r-1", "export r-1", "serve-ssh -c status", "status; rm -rf /",
         "status && id", "status | sh", "show $(id)", "show `id`", "show ../etc", "show r-1 --step s1", "attach r-1 | sh",
         "pause r-1 now", "pause", "stop", "answer r-1", "answer ../x ask-0123456789abcdef hi", "answer r-1 ask-xyz hi", "status\nid", "status --workers=x",
         &"status ".repeat(1000),

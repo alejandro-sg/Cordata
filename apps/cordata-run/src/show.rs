@@ -1,8 +1,5 @@
-//! `show`, `export`, and `evolve` inspection/utility subcommands for `cordata-run`.
+//! `show` and `export` inspection subcommands for `cordata-run`.
 
-use std::path::PathBuf;
-
-use cordata_evolve::evolution::{EvolutionConfig, EvolutionTarget, run_evolution_cycle};
 use cordata_orchestrator::machine;
 use cordata_orchestrator::plan::Plan;
 use cordata_quota::Ledger;
@@ -345,58 +342,6 @@ pub fn export_cmd(run_id: &str, _otlp: bool) -> i32 {
     });
     println!("{}", serde_json::to_string_pretty(&otlp).unwrap());
     0
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn evolve_cmd(target: &str, threshold: f64, dry_run: bool, as_json: bool, cwd: Option<PathBuf>, mutate_cmd: Option<String>, propose: Option<String>, propose_usd: f64, propose_workers: Option<String>) -> i32 {
-    let target: EvolutionTarget = target.parse().unwrap_or(EvolutionTarget::Repomap);
-    let project_root = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    let config = EvolutionConfig {
-        target,
-        threshold,
-        dry_run,
-        project_root,
-        mutate_cmd,
-        propose: propose.and_then(|d| {
-            let exe = std::env::current_exe().ok()?;
-            Some(cordata_evolve::evolution::ModelProposal { exe, direction: (!d.trim().is_empty()).then_some(d), max_usd: propose_usd, workers: propose_workers.clone() })
-        }),
-    };
-    if !as_json {
-        println!("Cordata Recursive Self-Improvement Engine (RSI)");
-        println!("Target: {} · Threshold: {:+.4} · Dry run: {}\n", config.target, config.threshold, config.dry_run);
-    }
-
-    match run_evolution_cycle(config) {
-        Ok(report) => {
-            if as_json {
-                println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
-                return if report.promoted { 0 } else { 1 };
-            }
-            println!("Baseline Fitness:  {:.4} ({})", report.baseline_fitness.primary, report.baseline_fitness.details);
-            if let Some(cand) = &report.candidate_fitness {
-                println!("Candidate Fitness: {:.4} ({})", cand.primary, cand.details);
-                println!("Delta Fitness:     {:+.4} (latency: {:.1}ms)", report.delta_fitness, cand.latency_ms);
-            }
-            println!("\nChecks:");
-            for gate in &report.gates {
-                let mark = if gate.passed { "✓ PASS" } else { "✗ FAIL" };
-                println!("  Gate {}: {:<30} [{}] — {}", gate.gate_number, gate.name, mark, gate.output);
-            }
-            println!();
-            if report.promoted {
-                println!("Promoted: the change passed all four checks and improved fitness by {:+.4}.", report.delta_fitness);
-                0
-            } else {
-                println!("Not promoted: the change did not pass all four checks (builds, tests pass, evaluator untouched, fitness up), or this was a dry run.");
-                1
-            }
-        }
-        Err(e) => {
-            eprintln!("Evolution cycle error: {e}");
-            2
-        }
-    }
 }
 
 #[cfg(test)]
