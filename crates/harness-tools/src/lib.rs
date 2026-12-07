@@ -4,6 +4,7 @@
 //! `Execute` and `Network` tools return [`ToolPlan::Exec`] carrying an [`ExecPlan`]; the caller hands that plan to a
 //! [`Sandbox`] rather than spawning a subprocess inside the tool itself (H-01).
 
+mod beneath;
 pub mod builtin;
 
 use std::path::PathBuf;

@@ -206,11 +206,12 @@ fn normalize(path: &Path) -> PathBuf {
     clean
 }
 
-/// The project-relative path a file tool names, or `None` when it points outside the project.
+/// The project-relative path a file tool names, as it lands once its symlinks are followed, or `None` when it lands
+/// outside the project: `src/l -> ../build.rs` is `build.rs`, so `edit_file(src/**)` does not cover it, and a link
+/// out of the project is outside it (`crate::paths::landing`, the edit tool's own check).
 pub(crate) fn relative(raw: &str, cwd: &Path) -> Option<String> {
     let joined = normalize(&if Path::new(raw).is_absolute() { PathBuf::from(raw) } else { cwd.join(raw) });
-    let root = normalize(cwd);
-    let rel = joined.strip_prefix(&root).ok()?;
+    let rel = crate::paths::relative_to(&joined, &normalize(cwd))?;
     Some(rel.to_string_lossy().into_owned())
 }
 
@@ -440,6 +441,27 @@ mod tests {
         assert_eq!(p.decide("edit_file", &json!({"path": "src/../build.rs"}), cwd), Verdict::Ask);
         assert_eq!(p.decide("edit_file", &json!({"path": "../other/src/x.rs"}), cwd), Verdict::Ask);
         assert_eq!(p.decide("read_file", &json!({"path": "anything"}), cwd), Verdict::Allow("read_file".into()));
+    }
+
+    /// L2: file rules match where the path lands. A link inside `src/` to `build.rs` is not covered by `src/**`, and
+    /// a link out of the project has no subject (C2: the auto judge asks for it).
+    #[test]
+    fn file_rules_match_the_resolved_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cwd, outside) = (dir.path().join("p"), dir.path().join("o"));
+        std::fs::create_dir_all(cwd.join("src")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(cwd.join("build.rs"), "").unwrap();
+        std::os::unix::fs::symlink("../build.rs", cwd.join("src/l")).unwrap();
+        std::os::unix::fs::symlink(&outside, cwd.join("b")).unwrap();
+        std::os::unix::fs::symlink("b", cwd.join("a")).unwrap();
+        let p = policy(json!({"chat": {"allow": ["edit_file(src/**)"]}}), json!({"chat": {"deny": ["edit_file(build.rs)"]}}));
+        assert_eq!(p.decide("edit_file", &json!({"path": "src/l"}), &cwd), Verdict::Deny("edit_file(build.rs)".into()));
+        assert_eq!(p.decide("edit_file", &json!({"path": "src/real.rs"}), &cwd), Verdict::Allow("edit_file(src/**)".into()));
+        assert_eq!(relative("a/evil.fish", &cwd), None, "two hops out of the project");
+        assert_eq!(relative("src/l", &cwd).as_deref(), Some("build.rs"));
+        let judged = auto::judge("edit_file", &json!({"path": "a/evil.fish", "target": "", "replacement": "x"}), &cwd, &Policy::default());
+        assert!(!judged.is_allow(), "{judged:?}");
     }
 
     #[test]

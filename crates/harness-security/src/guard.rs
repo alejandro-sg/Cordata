@@ -26,10 +26,62 @@ pub fn is_secret_path(path: &Path) -> bool {
 
 static ENV_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|/)(\.env|\.env\..+)$").expect("env path"));
 static GIT_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|/)\.git(/|$)").expect("git path"));
-static RM_RF: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\brm\s+(-[a-zA-Z]*r[a-zA-Z]*f*|-f[a-zA-Z]*r)\s+(/|~|\.\.|/\w+)(\s|$)").expect("rm")
-});
 static ENV_REDIRECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r">+\s*(\./)?(\w+/)*\.env\b").expect("redirect"));
+
+/// A recursive `rm` of `/`, `~`, `$HOME`, `..` (or only `..` steps) or a top-level folder, however it is spelled:
+/// `rm -rf ~/`, `rm -r -f /`, `rm -rf /*`, `rm --recursive --force "$HOME"`, `sudo rm -rf ../`. Both readings of the
+/// command are checked, as the auto judge does: split at every operator and quote, and quote-aware words.
+fn wipes_a_root(command: &str) -> bool {
+    use crate::policy::auto::{Tok, strip_wrappers, tokenize};
+    let mut segments: Vec<Vec<String>> = crate::policy::simple_commands(command).iter().map(|s| s.split_whitespace().map(str::to_owned).collect()).collect();
+    if let Ok(tokens) = tokenize(command) {
+        let mut current = Vec::new();
+        for tok in tokens.into_iter().chain(std::iter::once(Tok::Op(";".into()))) {
+            match tok {
+                Tok::Word(w) => current.push(w),
+                Tok::Op(_) => segments.push(strip_wrappers(std::mem::take(&mut current))),
+            }
+        }
+    }
+    segments.iter().any(|words| recursive_rm_of_a_root(words))
+}
+
+fn recursive_rm_of_a_root(words: &[String]) -> bool {
+    let Some((first, rest)) = words.split_first() else { return false };
+    if !first.rsplit('/').next().unwrap_or(first).eq_ignore_ascii_case("rm") {
+        return false;
+    }
+    let (mut recursive, mut options, mut targets) = (false, true, Vec::new());
+    for word in rest {
+        match word.as_str() {
+            "--" if options => options = false,
+            w if options && w.starts_with("--") => recursive |= w == "--recursive",
+            w if options && w.len() > 1 && w.starts_with('-') => recursive |= w.contains(['r', 'R']),
+            w => targets.push(w),
+        }
+    }
+    recursive && targets.iter().any(|t| is_a_root(t))
+}
+
+/// `/`, `~`, `$HOME`, `..`-only paths and `/top`, after quotes and trailing `/`, `/.` and `/*` are dropped.
+fn is_a_root(target: &str) -> bool {
+    let mut t = target.trim_matches(['\'', '"']).to_owned();
+    loop {
+        if let Some(stripped) = t.strip_suffix("/*").or_else(|| t.strip_suffix("/.")) {
+            t = stripped.to_owned();
+        } else if t.len() > 1 && t.ends_with('/') {
+            t.pop();
+        } else {
+            break;
+        }
+    }
+    let home = ["~", "$HOME", "${HOME}"];
+    matches!(t.as_str(), "" | "/")
+        || home.contains(&t.as_str())
+        || t.split('/').all(|s| s == "..")
+        || home.iter().any(|h| t.strip_prefix(h).and_then(|r| r.strip_prefix('/')).is_some_and(|r| r.split('/').all(|s| s == "..")))
+        || (t.starts_with('/') && t.len() > 1 && !t[1..].contains('/'))
+}
 
 /// `Some(reason)` when the call must be blocked. Unparseable input is allowed: a broken hook must not wedge the agent.
 pub fn check(raw: &str) -> Option<String> {
@@ -49,7 +101,7 @@ pub fn check(raw: &str) -> Option<String> {
     }
     if tool == "run_command" {
         let command = text("cmd");
-        if RM_RF.is_match(&command) {
+        if wipes_a_root(&command) {
             return Some("GUARD REFUSAL (exit 2): Dangerous recursive delete detected outside workspace boundaries.\n".into());
         }
         if ENV_REDIRECT.is_match(&command) {
@@ -89,7 +141,7 @@ fn edit_refusal(path: &str) -> Option<String> {
 }
 
 fn command_refusal(command: &str) -> Option<String> {
-    if RM_RF.is_match(command) {
+    if wipes_a_root(command) {
         return Some("GUARD REFUSAL (exit 2): Dangerous recursive delete detected outside workspace boundaries.\n".into());
     }
     ENV_REDIRECT.is_match(command).then(|| "GUARD REFUSAL (exit 2): Shell redirection into .env is blocked. Store credentials in macOS Keychain.\n".into())
@@ -160,6 +212,32 @@ mod tests {
         assert!(call("edit_file", r#"{"path":"src/main.rs"}"#).is_none());
         assert!(call("run_command", r#"{"cmd":"rm -rf target"}"#).is_none());
         assert!(check("not json").is_none() && check("").is_none());
+    }
+
+    /// L1: the spellings the old pattern missed.
+    #[test]
+    fn recursive_deletes_of_a_root_are_refused_however_spelled() {
+        for wipe in [
+            "rm -rf ~/",
+            "rm -rf \"$HOME\"",
+            "rm -rf ${HOME}/",
+            "rm -r -f /",
+            "rm -rf /*",
+            "rm --recursive --force ~",
+            "rm -rf ../",
+            "rm -rf ../..",
+            "rm -Rf /usr",
+            "sudo rm -rf /",
+            "cd x && /bin/rm -fr ~/*",
+            "sh -c 'rm -rf ~'",
+            "rm -rf -- /",
+        ] {
+            assert!(wipes_a_root(wipe), "{wipe}");
+            assert!(matches!(check_call(ToolKind::Execute, &serde_json::json!({"cmd": wipe})), GuardVerdict::Refuse(_)), "{wipe}");
+        }
+        for fine in ["rm -rf target", "rm -rf ./build/", "rm -f /tmp/x", "rm ~/x", "rm -rf ~/.cache/foo", "rm -rf /tmp/x/y", "echo rm -rf /", "rm -r src/../dist"] {
+            assert!(!wipes_a_root(fine), "{fine}");
+        }
     }
 }
 
