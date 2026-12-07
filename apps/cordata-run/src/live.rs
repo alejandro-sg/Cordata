@@ -25,6 +25,11 @@ const CURL_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_OUT: u64 = 1 << 20;
 const BALANCE_URL: &str = "https://ollama.com/api/balance";
 
+/// The system's curl, never the first one on `PATH`: a `curl` planted in `~/.local/bin` would be handed the key (L4).
+fn system_curl() -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from("/usr/bin/curl")).filter(|p| crate::proc::is_executable(p))
+}
+
 /// Read every live source and record what came back. Returns `{source: {"ok": bool, "note": text, ...}}`.
 /// The three probes run side by side (each has its own deadline), so the wait is the slowest one, not their sum.
 pub fn refresh(ledger: &Ledger) -> Value {
@@ -115,7 +120,7 @@ fn ollama(ledger: &Ledger) -> Value {
     let Ok(key) = ProcessCredentials.get(&CredentialUri::Keychain(OLLAMA_SERVICE)) else {
         return json!({"ok": false, "note": "no Ollama key in the Keychain"});
     };
-    let Some(curl) = on_path("curl") else {
+    let Some(curl) = system_curl() else {
         return json!({"ok": false, "note": "curl not installed"});
     };
     let header = format!("Authorization: Bearer {}\n", key.expose());
@@ -190,6 +195,12 @@ mod tests {
         assert_eq!(report["ok"], json!(true));
         assert!(report["plan"].is_null());
         assert!(report.get("warning").is_none());
+    }
+
+    #[test]
+    fn the_ollama_key_goes_only_to_the_system_curl() {
+        let want = std::path::Path::new("/usr/bin/curl");
+        assert_eq!(system_curl().as_deref(), crate::proc::is_executable(want).then_some(want));
     }
 
     #[test]

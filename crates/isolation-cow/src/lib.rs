@@ -8,7 +8,8 @@
 //!
 //! **How it is cheap.** On APFS a file is copied with `clonefile(2)` — copy-on-write, no data blocks duplicated until
 //! someone writes. Elsewhere it falls back to an ordinary copy. Dependency and build directories are not copied but
-//! *symlinked*; `.git` and `.cordata` are left out.
+//! *symlinked*, then each link is replaced by a whole-folder clone or an own folder ([`unshare`]), so a step never
+//! writes the project's; `.git` and `.cordata` are left out.
 //!
 //! **Harvest.** When a step completes, the files it changed *inside its scope* are copied back into the primary tree.
 //! Divergence is all-or-nothing: if the primary tree changed any file the step touched since the sandbox was cloned,
@@ -26,6 +27,8 @@ use harness_orchestra::scope;
 pub use harness_orchestra::transport::{Harvest, Isolation, SandboxHandle};
 use harness_sandbox::{CowBackend, CowCopy};
 use sha1::{Digest, Sha1};
+
+pub mod unshare;
 
 /// Left out of a sandbox entirely (not linked either): a sandbox is not a repository, and the shadow store is the run's.
 pub const SKIP: [&str; 2] = [".git", ".cordata"];
@@ -167,14 +170,17 @@ pub fn probe_cow_copy(project: &Path) -> Arc<dyn CowCopy> {
     }
 }
 
+/// Git runs here outside any sandbox, on the person's project: no program its config names, no hook (audit H6).
+const GIT_SAFE: [&str; 4] = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+
 fn is_git_repo_with_head(dir: &Path) -> bool {
-    let Ok(top) = std::process::Command::new(harness_security::env::git()).args(["-C"]).arg(dir).args(["rev-parse", "--show-toplevel"]).output() else {
+    let Ok(top) = std::process::Command::new(harness_security::env::git()).args(GIT_SAFE).args(["-C"]).arg(dir).args(["rev-parse", "--show-toplevel"]).output() else {
         return false;
     };
     if !top.status.success() {
         return false;
     }
-    let head = std::process::Command::new(harness_security::env::git()).args(["-C"]).arg(dir).args(["rev-parse", "--verify", "HEAD"]).output();
+    let head = std::process::Command::new(harness_security::env::git()).args(GIT_SAFE).args(["-C"]).arg(dir).args(["rev-parse", "--verify", "HEAD"]).output();
     let Ok(head) = head else { return false };
     if !head.status.success() {
         return false;
@@ -188,7 +194,7 @@ fn clone_via_git_worktree(src: &Path, dst: &Path) -> std::io::Result<()> {
     if dst.exists() {
         let _ = std::fs::remove_dir(dst);
     }
-    let status = std::process::Command::new(harness_security::env::git())
+    let status = std::process::Command::new(harness_security::env::git()).args(GIT_SAFE)
         .arg("-C")
         .arg(src)
         .args(["worktree", "add", "--detach"])
@@ -205,7 +211,7 @@ fn clone_via_git_worktree(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 
     // Overlay working-tree changes (dirty tracked files, deleted tracked files, untracked files).
-    let diff = std::process::Command::new(harness_security::env::git())
+    let diff = std::process::Command::new(harness_security::env::git()).args(GIT_SAFE)
         .arg("-C")
         .arg(src)
         .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
@@ -508,6 +514,8 @@ pub fn create_with_copy(
             Sandbox { root: root.clone(), source: source.clone(), cloned: stats.cloned, copied: stats.copied, linked: stats.linked, base: HashMap::new() }
         }
     };
+    // R3: no folder of the clone stays a writable link into the project (see `unshare`).
+    let _ = unshare::unshare(&source, &root, &sandbox.linked);
     if !scope.is_empty() {
         let files = scoped_files(&sandbox, scope);
         remember(&mut sandbox, &files);

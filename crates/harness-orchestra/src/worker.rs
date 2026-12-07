@@ -35,6 +35,11 @@ pub struct TaskPacket {
     pub extensions: Extensions,
 }
 
+/// In a task's [`Extensions`]: the project an isolated step's clone was made from (the packet's `cwd` is the clone).
+/// A confined worker may not write it, directly or through a link the clone kept (audit R3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClonedFrom(pub std::path::PathBuf);
+
 impl TaskPacket {
     pub fn new(task_id: &str, role: Role, prompt: &str, cwd: &str) -> Self {
         Self {

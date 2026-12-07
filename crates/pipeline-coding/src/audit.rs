@@ -382,6 +382,19 @@ pub async fn build_check(root: &str, command: &str, timeout_s: f64, environ: &st
     (!ok).then(|| detail.chars().rev().take(2500).collect::<Vec<_>>().into_iter().rev().collect())
 }
 
+/// Kills a command's whole process group when dropped: `kill_on_drop` reaches only `sh`, so a build's or test's
+/// children (and a server it left in the background) would outlive a stopped run, or a finished check (R4).
+struct KillGroupOnDrop(Option<u32>);
+
+impl Drop for KillGroupOnDrop {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0.filter(|p| *p > 0) {
+            // SAFETY: killpg only sends a signal; a stale pgid fails with ESRCH, which is ignored.
+            unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
+        }
+    }
+}
+
 /// Runs `command` under the audit sandbox. `(ok, detail)` — `ok` means the exit code was `expected`.
 pub async fn run_command(root: &str, command: &str, guard: &dyn CommandGuard, timeout_s: f64, expected: i64, environ: &std::collections::HashMap<String, String>) -> (bool, String) {
     let (score, why) = guard.score(command, root);
@@ -421,6 +434,8 @@ pub async fn run_command(root: &str, command: &str, guard: &dyn CommandGuard, ti
         .kill_on_drop(true);
     let Ok(mut child) = cmd.spawn() else { return (false, "no result".into()) };
     let pid = child.id();
+    // The whole group goes when this call ends, however it ends: done, timed out, or the run dropped (R4).
+    let _group = KillGroupOnDrop(pid);
     let (out, err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
     let collect = async {
         let (a, b) = tokio::join!(read_tail(out), read_tail(err));
@@ -1042,6 +1057,32 @@ mod tests {
         let environ: HashMap<String, String> = [("HOME".to_owned(), home), ("PATH".to_owned(), path.to_string_lossy().into_owned())].into();
         let failed = build_check(root, "cargo check --offline --quiet", 120.0, &environ).await;
         assert_eq!(failed, None, "the build check failed under the audit profile");
+    }
+
+    /// R4: a stopped run (the future dropped) takes the command's whole group, not only its shell.
+    #[tokio::test]
+    async fn a_dropped_check_leaves_no_process_behind() {
+        if !sandbox_seatbelt::chat::available() {
+            return eprintln!("skipped: no sandbox-exec here");
+        }
+        let project = tempfile::Builder::new().prefix("cag").tempdir_in("/private/tmp").unwrap();
+        // Outside the project, which the check may not write.
+        let out = tempfile::Builder::new().prefix("cag-out").tempdir_in("/private/tmp").unwrap();
+        let pid_file = out.path().join("pid");
+        let environ: HashMap<String, String> = [("PATH".to_owned(), "/usr/bin:/bin".to_owned())].into();
+        let cmd = format!("/bin/sleep 60 & echo $! > '{}'; wait", pid_file.display());
+        let run = run_command(project.path().to_str().unwrap(), &cmd, &Trusted, 30.0, 0, &environ);
+        assert!(tokio::time::timeout(Duration::from_millis(1500), run).await.is_err(), "the check was still running");
+        let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        // SAFETY: signal 0 only asks whether the process exists.
+        let alive = || unsafe { libc::kill(pid, 0) } == 0;
+        for _ in 0..50 {
+            if !alive() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the check's background sleep {pid} outlived it");
     }
 
     /// M5: output past the kept tail is read and dropped, and the tail is what stays.

@@ -175,7 +175,8 @@ pub fn random_hex(bytes: usize) -> std::io::Result<String> {
 /// The `cordata-bus` binary: `$CORDATA_BUS_BIN`, beside the running binary (or one folder up, for test builds), or
 /// on `PATH`. `None`: the bus is not offered.
 pub fn binary() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("CORDATA_BUS_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
+    // Not followed when a repository could have set it (audit M6).
+    if let Some(path) = harness_security::env::program_override("CORDATA_BUS_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(path);
     }
     let exe = std::env::current_exe().ok()?;

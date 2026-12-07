@@ -42,8 +42,14 @@ fn a_worker_writes_its_scope_temp_caches_and_cli_state_and_nothing_else() {
     for dir in ["proj/src", "primary", ".claude/projects", ".claude/hooks", ".cargo/registry", ".cargo/bin", ".local/bin", "Library/LaunchAgents", ".local/state/claude/locks"] {
         std::fs::create_dir_all(Path::new(&home).join(dir)).unwrap();
     }
-    let profile = worker::profile(&home, &root, &scope(&root), None);
+    // A Claude worker: its dialect puts Claude Code's state rules before the scope (`worker-cli`'s `state_rules`).
+    let profile = worker::profile(&home, &root, &[worker::claude_home_rules(&home), scope(&root)].concat(), None);
     let write = |path: &str| sandboxed(&profile, &format!("echo x > '{path}'"));
+    // Any other worker: Claude's state is not its to write.
+    let other = worker::profile(&home, &root, &scope(&root), None);
+    for state in [".claude/projects/session.jsonl", ".claude.json", ".local/state/claude/locks/1.lock"] {
+        assert!(!sandboxed(&other, &format!("echo x > '{home}/{state}'")), "a non-Claude worker must not write {state}");
+    }
     let tmp = tempfile::tempdir().unwrap();
     for ok in [
         format!("{root}/src/lib.rs"),

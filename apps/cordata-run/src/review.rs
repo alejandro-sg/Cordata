@@ -159,9 +159,11 @@ pub fn review_cmd(run_id: &str, stat_only: bool) -> i32 {
 }
 
 fn git(project: &Path, args: &[&str]) -> Result<String, String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(harness_security::env::git());
     harness_security::env::for_child(&mut cmd);
-    let out = cmd.arg("-C").arg(project).args(args).stdin(std::process::Stdio::null()).output().map_err(|e| format!("git: {e}"))?;
+    // The tree holds what workers wrote: no program its git config names runs. Hooks stay on, so `land` still runs the
+    // person's own commit hooks (workers cannot write `.git/hooks`).
+    let out = cmd.args(["-c", "core.fsmonitor=false"]).arg("-C").arg(project).args(args).stdin(std::process::Stdio::null()).output().map_err(|e| format!("git: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     } else {

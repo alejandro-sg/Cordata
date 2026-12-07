@@ -441,7 +441,7 @@ fn floorplan_bin() -> Option<PathBuf> {
     static FLOORPLAN: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     FLOORPLAN
         .get_or_init(|| {
-            if let Some(path) = std::env::var_os("CORDATA_FLOORPLAN_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
+            if let Some(path) = harness_security::env::program_override("CORDATA_FLOORPLAN_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
                 return Some(path);
             }
             let home = PathBuf::from(harness_security::env::var_home().unwrap_or_default());

@@ -18,15 +18,14 @@ pub fn base_profile(home: &str) -> Vec<String> {
     lines
 }
 
-/// Everything a worker may write outside its project, as the lines that follow `(allow default)`: every write refused,
-/// then the temporary folders, devices and package caches, then the coding CLIs' own state ([`claude_home_rules`]).
-/// The project's scope rules come after these, so inside the project only the step's scope is writable. A worker
-/// cannot write the person's shell start-up files, launch agents, `~/.local/bin` or `~/.cargo/bin`, nor the primary
-/// checkout when it runs in a copy-on-write clone.
+/// Everything every worker may write outside its project, as the lines that follow `(allow default)`: every write
+/// refused, then the temporary folders, devices and package caches ([`tool_writes`]). A coding CLI's own state is its
+/// dialect's to add (`worker-cli`'s `Dialect::state_rules`: [`claude_home_rules`] for Claude Code only). The project's
+/// scope rules come after these, so inside the project only the step's scope is writable. A worker cannot write the
+/// person's shell start-up files, launch agents, `~/.local/bin` or `~/.cargo/bin`, nor the primary checkout when it
+/// runs in a copy-on-write clone ([`source_lines`]).
 pub fn write_baseline(home: &str) -> Vec<String> {
-    let mut lines = tool_writes(home);
-    lines.extend(claude_home_rules(home));
-    lines
+    tool_writes(home)
 }
 
 /// Every write refused, then the temporary folders, devices and package caches (and Cargo's locks) allowed, `npx`'s
@@ -49,8 +48,8 @@ pub fn tool_writes(home: &str) -> Vec<String> {
 /// line), `CLAUDE.md`, commands, agents, skills, plugins, output styles, its own binaries, and scripts beside the
 /// settings.
 ///
-/// Every worker gets these for now (a dialect's own rules live in `worker-cli`, `Dialect::home_rules`).
-/// Known gap: `~/.claude.json` can name MCP servers a later `claude` starts, and Claude rewrites that file on every run.
+/// Only Claude Code's workers get these (`worker-cli`'s `ClaudeDialect::state_rules`), placed with the scope rules,
+/// before the profile's denials, so the credential and `.git` denials still win inside `~/.claude`. Known gap: `~/.claude.json` can name MCP servers a later `claude` starts, and Claude rewrites that file on every run.
 pub fn claude_home_rules(home: &str) -> Vec<String> {
     let claude = format!("{home}/.claude");
     let state = [claude.clone(), format!("{home}/.local/state/claude"), format!("{home}/Library/Keychains")];
@@ -80,6 +79,29 @@ pub fn agy_home_rules(home: &str) -> Vec<String> {
     let files = ["settings.json"].iter().map(|f| format!("(literal {})", quote(&format!("{cli}/{f}"))));
     lines.push(format!("(deny file-write* {})", shut.chain(files).collect::<Vec<_>>().join(" ")));
     lines
+}
+
+/// The folders Cordata makes in the shared temporary roots (`/private/tmp`, the orchestrator's `$TMPDIR`, a clone's
+/// parent): other steps' copy-on-write clones (`cordata-sandbox-*`), other workers' and commands' private `TMPDIR`s,
+/// shunt spools. A worker writes none of them except `own_tmp`, its own private `TMPDIR`; its own clone is opened by
+/// its scope rules, which follow these lines. Other temporary files stay writable (for tools that ignore `TMPDIR`).
+pub fn private_temp_lines(own_tmp: &str, shared_roots: &[String]) -> Vec<String> {
+    let mut roots = vec!["/private/tmp".to_owned()];
+    for root in shared_roots {
+        let root = root.trim_end_matches('/');
+        if !root.is_empty() && !roots.iter().any(|r| r == root) {
+            roots.push(root.to_owned());
+        }
+    }
+    let made = roots.iter().map(|r| format!("(regex #\"^{}/cordata-\")", ere(r))).collect::<Vec<_>>().join(" ");
+    vec![format!("(deny file-write* {made})"), format!("(allow file-write* (subpath {}))", quote(own_tmp))]
+}
+
+/// An isolated step's worker runs in a clone of `source`: the project itself is read-only to it, by absolute path or
+/// through a link the clone kept (audit R3). Appended last, so nothing earlier reopens it.
+pub fn source_lines(source: &str) -> Vec<String> {
+    let real = std::fs::canonicalize(source).map_or_else(|_| source.to_owned(), |p| p.to_string_lossy().into_owned());
+    vec![format!("(deny file-write* (subpath {}))", quote(&real))]
 }
 
 /// Unix sockets lead to local daemons that act outside the sandbox (herdr, tmux and other multiplexers start

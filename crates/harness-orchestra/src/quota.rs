@@ -29,7 +29,7 @@ pub struct PoolState {
     pub used: f64,
     pub limit: Option<f64>,
     pub pct: f64,
-    /// `ok` | `soft` | `hard` | `exhausted`
+    /// `ok` | `soft` | `hard` | `exhausted` | `unknown` (the meter could not be read; not offered)
     pub level: &'static str,
     pub window_seconds: i64,
     pub weekly_used: f64,

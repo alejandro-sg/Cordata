@@ -130,19 +130,54 @@ impl VaultEgress {
     }
 }
 
-impl Egress for VaultEgress {
-    fn env(&self) -> Result<Vec<(String, String)>, String> {
+impl VaultEgress {
+    /// The vault's proxy address when egress goes through it: `None` when direct egress is allowed (or the vault is off).
+    fn routed(&self) -> Option<String> {
         if matches!(self.environ.get("CORDATA_VAULT_DIRECT").map(String::as_str), Some("1" | "true" | "yes")) {
-            return Ok(Vec::new());
+            return None;
         }
         let truthy = |key: &str| self.prefs.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
-        if truthy("vault.allowDirect") || truthy("vault.allow_direct") {
-            return Ok(Vec::new());
+        if truthy("vault.allowDirect") || truthy("vault.allow_direct") || !truthy("vault.enabled") {
+            return None;
         }
-        if !truthy("vault.enabled") {
-            return Err(REFUSED_DIRECT.into());
+        Some(self.prefs.get("vault.addr").and_then(|v| v.as_str().map(|s| s.trim().to_owned())).filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_ADDR.into()))
+    }
+}
+
+/// The loopback port of a vault address (`127.0.0.1`, `localhost`, `::1`), the one route a profile can pin.
+fn loopback_port(addr: &str) -> Option<u16> {
+    let (host, port) = split_addr(addr)?;
+    matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1").then_some(port)
+}
+
+/// A worker's network when egress goes through the vault at `localhost:port` (audit H5): no outbound IP and no DNS
+/// (the proxy resolves names), then the one route to the proxy, so a worker that ignores `HTTPS_PROXY` (`curl
+/// --noproxy`, a raw socket) reaches nothing. The caller appends `sandbox_seatbelt::worker::egress_socket_lines`.
+pub fn vault_lines(port: u16) -> Vec<String> {
+    let mut lines = vec![
+        r#"(deny network-outbound (remote ip "*:*"))"#.to_owned(),
+        format!("(deny network-outbound (remote unix-socket (path-literal {})))", sandbox_seatbelt::chat::quote(sandbox_seatbelt::chat::MDNS_SOCKET)),
+        format!("; egress (H5): only through the Agent Vault proxy on localhost:{port}"),
+    ];
+    lines.push(format!(r#"(allow network-outbound (remote ip "localhost:{port}"))"#));
+    lines
+}
+
+impl Egress for VaultEgress {
+    fn profile_lines(&self) -> Vec<String> {
+        self.routed().as_deref().and_then(loopback_port).map(vault_lines).unwrap_or_default()
+    }
+
+    fn env(&self) -> Result<Vec<(String, String)>, String> {
+        let truthy = |key: &str| self.prefs.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+        let Some(addr) = self.routed() else {
+            let direct = matches!(self.environ.get("CORDATA_VAULT_DIRECT").map(String::as_str), Some("1" | "true" | "yes")) || truthy("vault.allowDirect") || truthy("vault.allow_direct");
+            return if direct { Ok(Vec::new()) } else { Err(REFUSED_DIRECT.into()) };
+        };
+        // Seatbelt cannot pin a hostname: a vault elsewhere would leave every other route open too (H5).
+        if loopback_port(&addr).is_none() {
+            return Err(format!("Refused: the vault at {addr} is not on this machine, so the sandbox cannot hold a worker to it; run the vault on 127.0.0.1, or set orchestrator.egress rules"));
         }
-        let addr = self.prefs.get("vault.addr").and_then(|v| v.as_str().map(|s| s.trim().to_owned())).filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_ADDR.into());
         if (self.health)(&addr) {
             return Ok(build_proxy_env(&addr, &self.environ));
         }
@@ -186,9 +221,26 @@ mod tests {
         let env = egress(on, &[("NO_PROXY", "corp.internal")], true).unwrap();
         assert!(env.contains(&("HTTPS_PROXY".into(), DEFAULT_ADDR.into())));
         assert!(env.contains(&("NO_PROXY".into(), "corp.internal,127.0.0.1,localhost,::1".into())), "the user's exclusions stay: {env:?}");
-        let routed = egress(json!({"vault": {"enabled": true, "egressPolicy": "proxy", "addr": "http://v:1/"}}), &[], false).unwrap();
-        assert!(routed.contains(&("HTTP_PROXY".into(), "http://v:1".into())));
+        let routed = egress(json!({"vault": {"enabled": true, "egressPolicy": "proxy", "addr": "http://127.0.0.1:1/"}}), &[], false).unwrap();
+        assert!(routed.contains(&("HTTP_PROXY".into(), "http://127.0.0.1:1".into())));
+        // A vault on another host cannot be pinned by the profile (H5); this used to route there by variable alone.
+        let remote = egress(json!({"vault": {"enabled": true, "egressPolicy": "proxy", "addr": "http://v:1/"}}), &[], true).unwrap_err();
+        assert!(remote.contains("not on this machine"), "{remote}");
         let ca = egress(json!({"vault.enabled": true}), &[("CORDATA_VAULT_CA", "/ca.pem")], true).unwrap();
         assert!(ca.contains(&("NODE_EXTRA_CA_CERTS".into(), "/ca.pem".into())));
+    }
+
+    /// H5: through the vault, the profile itself holds a worker to the proxy; direct egress adds nothing.
+    #[test]
+    fn the_vault_route_is_enforced_by_the_profile() {
+        let lines = |prefs: Value, env: &[(&str, &str)]| VaultEgress::new(JsonPrefs(prefs), env.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect()).profile_lines();
+        let on = lines(json!({"vault": {"enabled": true}}), &[]);
+        assert_eq!(on.first().map(String::as_str), Some(r#"(deny network-outbound (remote ip "*:*"))"#));
+        assert!(on.iter().any(|l| l.contains("mDNSResponder") && l.starts_with("(deny")), "DNS shut: {on:?}");
+        assert_eq!(on.last().map(String::as_str), Some(r#"(allow network-outbound (remote ip "localhost:14322"))"#));
+        assert!(lines(json!({"vault": {"enabled": true, "addr": "http://[::1]:9"}}), &[]).last().unwrap().contains("localhost:9"));
+        assert!(lines(json!({"vault": {"enabled": true}}), &[("CORDATA_VAULT_DIRECT", "1")]).is_empty());
+        assert!(lines(json!({"vault": {"allowDirect": true}}), &[]).is_empty());
+        assert!(lines(json!({}), &[]).is_empty());
     }
 }

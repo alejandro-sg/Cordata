@@ -485,6 +485,17 @@ fn spend_the_database_refuses_still_counts() {
     assert!((l.state_of("cc").used - 4.0).abs() < 1e-9);
 }
 
+/// R13: a meter that cannot be read is unknown, not a quota fact ("exhausted" at 100 %).
+#[test]
+fn an_unreadable_meter_is_unknown_not_exhausted() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = Ledger::open(&dir.path().join("state.db"), vec![Pool::new("cc", "claude_code").unit(Unit::Usd).limit(10.0)]).unwrap();
+    l.store().with_conn(|other| other.execute_batch("ALTER TABLE quota_usage RENAME TO gone;").unwrap());
+    let state = l.state_of("cc");
+    assert_eq!((state.level, state.pct), ("unknown", 0.0), "{state:?}");
+    assert_eq!(l.level("claude_code", None), "unknown");
+}
+
 #[test]
 fn default_pools_follow_the_published_meters() {
     let pools = cordata_quota::default_pools();

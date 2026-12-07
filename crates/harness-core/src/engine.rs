@@ -330,7 +330,8 @@ pub async fn drive(
         switched: None,
         env,
         cwd: cwd.clone(),
-        offload,
+        // This project's own folder: the only one its sandboxed commands may read (audit M3).
+        offload: OffloadStore::for_project(offload, &cwd).root().to_path_buf(),
         always: HashSet::new(),
         economizer,
         policy,

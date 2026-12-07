@@ -73,6 +73,8 @@ pub fn changed(before: Option<&Snapshot>, after: Option<&Snapshot>) -> Option<Ve
 
 fn git(root: &Path, args: &[&str]) -> Option<(bool, String)> {
     let out = Command::new(harness_security::env::git())
+        // Outside any sandbox, in a tree a worker wrote: no program the repository's config names (H6).
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
         .arg("-C")
         .arg(root)
         .args(args)
@@ -155,6 +157,26 @@ mod tests {
         std::fs::write(root.join("b.txt"), "n").unwrap();
         let stat = diff_stat(root, &["a.txt".into(), "b.txt".into()]);
         assert!(stat.contains("1 file changed") && stat.ends_with("1 new file(s)"), "{stat}");
+    }
+
+    /// H6: the repository's config cannot make this unsandboxed git run a program (a worker could have written it).
+    #[test]
+    fn diff_stat_runs_no_fsmonitor_the_repository_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let run = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(root).args(args).output().unwrap().status.success(), "git {args:?}");
+        run(&["init", "-q"]);
+        std::fs::write(root.join("a.txt"), "1\n").unwrap();
+        run(&["add", "."]);
+        run(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+        let marker = root.join("ran");
+        let hook = root.join("monitor.sh");
+        std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        run(&["config", "core.fsmonitor", hook.to_str().unwrap()]);
+        std::fs::write(root.join("a.txt"), "1\n2\n").unwrap();
+        assert!(diff_stat(root, &["a.txt".into()]).contains("1 file changed"));
+        assert!(!marker.exists(), "the fsmonitor hook ran");
     }
 
     #[test]
