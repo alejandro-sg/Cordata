@@ -205,8 +205,7 @@ fn other_network_commands_ask_with_why() {
         let j = run(cmd, true);
         assert!(asks(&j, why), "{cmd:?} -> {j:?}");
     }
-    let mut off = Policy::default();
-    off.network = Network::Off;
+    let off = Policy { network: Network::Off, ..Policy::default() };
     let j = judge("run_command", &json!({"cmd": "curl https://example.com", "network": true}), Path::new(CWD), &off);
     assert!(asks(&j, "chat.network is off"), "{j:?}");
 }
