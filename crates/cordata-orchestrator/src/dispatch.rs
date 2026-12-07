@@ -77,9 +77,14 @@ pub fn classify(goal: &str, complexity: Option<f64>) -> String {
         ("refactor", r"\b(refactor|rename|extract|move|split|clean ?up|simplify|dedupe)\b"),
         ("feature", r"\b(add|implement|create|support|build|introduce|new)\b"),
     ];
+    // Compiled once per process: the router classifies every goal and every step.
+    static COMPILED: std::sync::LazyLock<(Vec<Regex>, Regex)> = std::sync::LazyLock::new(|| {
+        (CLASSES.iter().map(|(_, p)| Regex::new(p).expect("static")).collect(), Regex::new(r"\b(and then|also|plus)\b").expect("static"))
+    });
+    let (classes, joiner) = &*COMPILED;
     let text = goal.to_lowercase();
-    let kind = CLASSES.iter().find(|(_, p)| Regex::new(p).is_ok_and(|re| re.is_match(&text))).map_or("general", |(name, _)| name);
-    let joiners = Regex::new(r"\b(and then|also|plus)\b").expect("static").find_iter(&text).count();
+    let kind = CLASSES.iter().zip(classes).find(|(_, re)| re.is_match(&text)).map_or("general", |((name, _), _)| name);
+    let joiners = joiner.find_iter(&text).count();
     let large = text.chars().count() > 600 || text.matches("\n- ").count() >= 4 || joiners >= 3 || complexity.is_some_and(|c| c >= 0.7);
     if large { format!("{kind}/large") } else { kind.to_owned() }
 }

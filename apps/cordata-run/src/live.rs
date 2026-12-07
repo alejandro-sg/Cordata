@@ -26,12 +26,18 @@ const MAX_OUT: u64 = 1 << 20;
 const BALANCE_URL: &str = "https://ollama.com/api/balance";
 
 /// Read every live source and record what came back. Returns `{source: {"ok": bool, "note": text, ...}}`.
+/// The three probes run side by side (each has its own deadline), so the wait is the slowest one, not their sum.
 pub fn refresh(ledger: &Ledger) -> Value {
+    let (agy, ollama, grok) = std::thread::scope(|scope| {
+        let (a, o, g) = (scope.spawn(|| agy(ledger)), scope.spawn(|| ollama(ledger)), scope.spawn(|| grok(ledger)));
+        let joined = |h: std::thread::ScopedJoinHandle<'_, Value>| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+        (joined(a), joined(o), joined(g))
+    });
     let mut report = serde_json::Map::new();
-    report.insert("antigravity".into(), agy(ledger));
-    report.insert("ollama_cloud".into(), ollama(ledger));
+    report.insert("antigravity".into(), agy);
+    report.insert("ollama_cloud".into(), ollama);
     report.insert("claude_code".into(), json!({"ok": false, "note": "read from a run's stream"}));
-    report.insert("grok_build".into(), grok(ledger));
+    report.insert("grok_build".into(), grok);
     Value::Object(report)
 }
 

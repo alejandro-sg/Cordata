@@ -67,16 +67,18 @@ pub fn run(command: &mut Command, stdin: Option<Vec<u8>>, timeout: Duration, max
         let _ = etx.send(String::from_utf8_lossy(&bytes).into_owned());
     });
     let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() >= timeout => {
-                kill_group(pid);
-                let _ = child.wait();
-                return Err(format!("timed out after {:.0?}", timeout));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(15)),
-            Err(e) => return Err(e.to_string()),
+    // A thread blocks in `wait` and hands the status over, so the exit is seen at once instead of on the next poll.
+    let (wtx, wrx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = wtx.send(child.wait());
+    });
+    let status = match wrx.recv_timeout(timeout) {
+        Ok(Ok(status)) => status,
+        Ok(Err(e)) => return Err(e.to_string()),
+        Err(_) => {
+            kill_group(pid);
+            let _ = wrx.recv();
+            return Err(format!("timed out after {:.0?}", timeout));
         }
     };
     // The child is gone; a grandchild may still hold the pipe. Wait only for the time left.
@@ -103,7 +105,7 @@ pub fn run(command: &mut Command, stdin: Option<Vec<u8>>, timeout: Duration, max
 
 /// `git -C cwd args…` with stdin null, stdout kept up to 4 MiB, through [`run`].
 pub fn git(cwd: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
-    run(Command::new("git").arg("-C").arg(cwd).args(args), None, timeout, 4 << 20)
+    run(Command::new(harness_security::env::git()).arg("-C").arg(cwd).args(args), None, timeout, 4 << 20)
 }
 
 #[cfg(test)]

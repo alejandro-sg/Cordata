@@ -300,7 +300,7 @@ fn unquote(text: &str) -> String {
 
 /// `git` in `cwd` with the repository's own code-running settings switched off.
 pub fn git(cwd: &Path) -> Command {
-    let mut command = Command::new("git");
+    let mut command = Command::new(harness_security::env::git());
     command
         .current_dir(cwd)
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "-c", "diff.external=", "-c", "color.ui=false"])

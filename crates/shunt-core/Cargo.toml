@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
-# No I/O and no process spawn. The binary in S6 supplies sizes and outline text.
+# No I/O and no process spawn. The binary in S6 supplies sizes and the file text an outline is made from.
 [dependencies]
+regex.workspace = true
 serde_json.workspace = true

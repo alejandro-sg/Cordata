@@ -139,21 +139,31 @@ fn collect(mut command: Command, pipe: Option<std::io::PipeReader>, name: &str, 
     });
 
     let started = Instant::now();
+    // A thread blocks in `wait` and hands the status over, so the exit is seen at once; the slices only bound how
+    // late a cancel is noticed. A kill goes to the pid (what `Child::kill` sends), and the thread then reaps it.
+    let pid = child.id() as i32;
+    let (wtx, wrx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = wtx.send(child.wait());
+    });
+    let stop = || {
+        // SAFETY: SIGKILL to our own child, not yet reaped (the waiter has not sent its status).
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        let _ = wrx.recv();
+    };
     let (code, timed_out) = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break (status.code(), false),
-            Ok(None) if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) => {
-                let _ = child.kill();
-                let _ = child.wait();
+        match wrx.recv_timeout(Duration::from_millis(20).min(timeout.saturating_sub(started.elapsed()))) {
+            Ok(Ok(status)) => break (status.code(), false),
+            Ok(Err(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break (None, false),
+            Err(_) if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) => {
+                stop();
                 break (None, false);
             }
-            Ok(None) if started.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
+            Err(_) if started.elapsed() >= timeout => {
+                stop();
                 break (None, true);
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => break (None, false),
+            Err(_) => {}
         }
     };
     let (mut bytes, mut cut) = reader.join().unwrap_or_default();

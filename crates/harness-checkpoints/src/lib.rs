@@ -281,17 +281,20 @@ fn run_with_timeout(mut cmd: Command, input: Option<Vec<u8>>, timeout: Duration)
     });
     let out_t = drain(Box::new(child.stdout.take().expect("piped")));
     let err_t = drain(Box::new(child.stderr.take().expect("piped")));
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status.code().unwrap_or(-1)),
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("timed out".into());
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-            Err(e) => return Err(e.to_string()),
+    // A thread blocks in `wait` and hands the status over, so each of a snapshot's git calls ends when git does.
+    let pid = child.id() as i32;
+    let (wtx, wrx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = wtx.send(child.wait());
+    });
+    let status = match wrx.recv_timeout(timeout) {
+        Ok(Ok(status)) => Some(status.code().unwrap_or(-1)),
+        Ok(Err(e)) => return Err(e.to_string()),
+        Err(_) => {
+            // SAFETY: SIGKILL to our own child, not yet reaped (the waiter has not sent its status).
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            let _ = wrx.recv();
+            return Err("timed out".into());
         }
     };
     if let Some(w) = writer {
@@ -331,7 +334,7 @@ impl Git {
 
     /// Literal pathspecs: a file called `*.txt` or `[a]` is that file, not a glob.
     fn run(&self, args: &[&str], input: Option<Vec<u8>>, timeout: Duration, check: bool) -> Result<Output, String> {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(harness_security::env::git());
         cmd.arg("--literal-pathspecs").args(args).env_clear().envs(self.env.iter().cloned()).current_dir(&self.project);
         let out = run_with_timeout(cmd, input, timeout)?;
         if check && out.status != Some(0) {
@@ -946,7 +949,7 @@ impl Store {
                     let tree = git.out(&["rev-parse", &format!("{commit}^{{tree}}")])?.trim().to_owned();
                     let message = git.out(&["log", "-1", "--format=%B", &commit])?;
                     let date = git.out(&["log", "-1", "--format=%cI", &commit])?.trim().to_owned();
-                    let mut cmd = Command::new("git");
+                    let mut cmd = Command::new(harness_security::env::git());
                     cmd.args(["commit-tree", &tree]);
                     if let Some(p) = &parent {
                         cmd.args(["-p", p]);

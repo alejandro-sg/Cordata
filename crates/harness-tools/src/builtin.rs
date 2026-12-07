@@ -479,17 +479,7 @@ fn read_file(args: &Value, cwd: &Path, offload: &Path) -> Result<String, String>
 
 /// Definition lines of a source or markdown text, numbered: what `code_outline` returns and the shunt quotes in a deny.
 pub fn outline(text: &str) -> String {
-    let def = Regex::new(
-        r"^\s*(pub(\([^)]*\))?\s+)?(async\s+)?(unsafe\s+)?(fn|struct|enum|trait|impl|mod|class|def|function|interface|type|export)\b|^#{1,4}\s",
-    )
-    .expect("static regex");
-    let mut out = String::new();
-    for (i, line) in text.lines().enumerate() {
-        if def.is_match(line) {
-            let _ = writeln!(out, "{:>5}  {}", i + 1, line.trim_end());
-        }
-    }
-    if out.is_empty() { "(no definitions found)".into() } else { out }
+    shunt_core::outline(text)
 }
 
 fn code_search(args: &Value, cwd: &Path, offload: &Path) -> Result<String, String> {

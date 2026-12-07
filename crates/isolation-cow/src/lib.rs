@@ -34,8 +34,9 @@ pub const MAX_FILES: usize = 60_000;
 pub const SANDBOX_PREFIX: &str = "cordata-sandbox-";
 
 fn digest(path: &Path) -> Option<String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let bytes = std::fs::read(path).ok()?;
-    Some(Sha1::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
+    Some(Sha1::digest(&bytes).iter().flat_map(|b| [HEX[(b >> 4) as usize] as char, HEX[(b & 15) as usize] as char]).collect())
 }
 
 /// Copies one file, copy-on-write via `clonefile(2)` (macOS) or `ioctl(FICLONE)` (Linux XFS/btrfs) when enabled.
@@ -167,13 +168,13 @@ pub fn probe_cow_copy(project: &Path) -> Arc<dyn CowCopy> {
 }
 
 fn is_git_repo_with_head(dir: &Path) -> bool {
-    let Ok(top) = std::process::Command::new("git").args(["-C"]).arg(dir).args(["rev-parse", "--show-toplevel"]).output() else {
+    let Ok(top) = std::process::Command::new(harness_security::env::git()).args(["-C"]).arg(dir).args(["rev-parse", "--show-toplevel"]).output() else {
         return false;
     };
     if !top.status.success() {
         return false;
     }
-    let head = std::process::Command::new("git").args(["-C"]).arg(dir).args(["rev-parse", "--verify", "HEAD"]).output();
+    let head = std::process::Command::new(harness_security::env::git()).args(["-C"]).arg(dir).args(["rev-parse", "--verify", "HEAD"]).output();
     let Ok(head) = head else { return false };
     if !head.status.success() {
         return false;
@@ -187,7 +188,7 @@ fn clone_via_git_worktree(src: &Path, dst: &Path) -> std::io::Result<()> {
     if dst.exists() {
         let _ = std::fs::remove_dir(dst);
     }
-    let status = std::process::Command::new("git")
+    let status = std::process::Command::new(harness_security::env::git())
         .arg("-C")
         .arg(src)
         .args(["worktree", "add", "--detach"])
@@ -204,7 +205,7 @@ fn clone_via_git_worktree(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 
     // Overlay working-tree changes (dirty tracked files, deleted tracked files, untracked files).
-    let diff = std::process::Command::new("git")
+    let diff = std::process::Command::new(harness_security::env::git())
         .arg("-C")
         .arg(src)
         .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
@@ -287,7 +288,85 @@ struct CopyStats {
 }
 
 fn copy_tree_with(source: &Path, root: &Path, use_clonefile: bool, max_files: usize) -> std::io::Result<CopyStats> {
+    copy_tree(source, root, use_clonefile, max_files, cfg!(target_os = "macos") && use_clonefile)
+}
+
+/// Directories under `source/rel` that [`copy_tree`] may clone whole with one `clonefile(2)`, each with its file count:
+/// every entry, all the way down, is a regular file, a symlink to a non-directory (both copied as they are by the walk
+/// too) or such a directory that its owner can enter and write (as the walk's `create_dir` would make it), and no name
+/// is in [`SKIP`] or [`DEPENDENCY_DIRS`]. Returns `rel`'s own counts (files and links, and regular files alone)
+/// when it qualifies. A subtree with more than `budget`
+/// files does not qualify, so the walk reaches it and reports the project as too large, as it always did.
+fn whole_dirs(source: &Path, rel: &Path, budget: usize, out: &mut HashMap<PathBuf, (usize, usize)>) -> Option<(usize, usize)> {
+    use std::os::unix::fs::PermissionsExt;
+    let (mut count, mut regular) = (0usize, 0usize);
+    let mut whole = true;
+    for entry in std::fs::read_dir(source.join(rel)).into_iter().flatten() {
+        let Ok(entry) = entry else {
+            whole = false;
+            continue;
+        };
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let Ok(kind) = entry.file_type() else {
+            whole = false;
+            continue;
+        };
+        if SKIP.contains(&name_str.as_ref()) || DEPENDENCY_DIRS.contains(&name_str.as_ref()) {
+            whole = false;
+            continue;
+        }
+        if kind.is_dir() {
+            let open = entry.metadata().is_ok_and(|m| m.permissions().mode() & 0o700 == 0o700);
+            match whole_dirs(source, &rel.join(&name), budget, out) {
+                Some((n, r)) if open => {
+                    count += n;
+                    regular += r;
+                }
+                _ => whole = false,
+            }
+        } else if kind.is_file() {
+            count += 1;
+            regular += 1;
+        } else if kind.is_symlink() && !std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()) {
+            count += 1;
+        } else {
+            whole = false;
+        }
+    }
+    if !whole || count > budget {
+        return None;
+    }
+    out.insert(rel.to_path_buf(), (count, regular));
+    Some((count, regular))
+}
+
+/// Clones directory `src` to `dst` (which must not exist) with one `clonefile(2)`.
+fn clone_dir(src: &Path, dst: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let (Ok(s), Ok(d)) = (CString::new(src.as_os_str().as_bytes()), CString::new(dst.as_os_str().as_bytes())) else { return false };
+        // SAFETY: both pointers are valid NUL-terminated strings for the call; CLONE_NOFOLLOW (1) never follows a symlink.
+        if unsafe { libc::clonefile(s.as_ptr(), d.as_ptr(), 1) } == 0 {
+            return true;
+        }
+        if std::fs::symlink_metadata(dst).is_ok() {
+            let _ = std::fs::remove_dir_all(dst);
+        }
+    }
+    let _ = (src, dst);
+    false
+}
+
+/// The walk behind [`copy_tree_with`]. With `whole`, a directory [`whole_dirs`] approves is cloned in one call instead
+/// of file by file (7× faster on a 5.6 k-file project); one that fails to clone (another file system) is walked.
+fn copy_tree(source: &Path, root: &Path, use_clonefile: bool, max_files: usize, whole: bool) -> std::io::Result<CopyStats> {
     std::fs::create_dir_all(root)?;
+    let mut wholes = HashMap::new();
+    if whole {
+        whole_dirs(source, Path::new(""), max_files, &mut wholes);
+        wholes.remove(Path::new(""));
+    }
     let mut stats = CopyStats { cloned: 0, copied: 0, linked: Vec::new() };
     let mut count = 0usize;
     let mut stack = vec![PathBuf::new()];
@@ -307,6 +386,14 @@ fn copy_tree_with(source: &Path, root: &Path, use_clonefile: bool, max_files: us
                     if std::os::unix::fs::symlink(target, &dst).is_ok() {
                         stats.linked.push(rel_dir.join(&name).to_string_lossy().into_owned());
                     }
+                    continue;
+                }
+                if let Some(&(files, regular)) = wholes.get(&rel_dir.join(&name))
+                    && count + files <= max_files
+                    && clone_dir(&src, &dst)
+                {
+                    count += files;
+                    stats.cloned += regular;
                     continue;
                 }
                 if std::fs::create_dir(&dst).is_ok() {
@@ -637,6 +724,80 @@ mod tests {
         assert_eq!(ficlone.backend(), CowBackend::Copy);
         ficlone.clone_tree(&src, &ficlone_dst).unwrap();
         assert_eq!(std::fs::read_to_string(ficlone_dst.join("a.txt")).unwrap(), "hello");
+    }
+
+    /// Every path under `root` with what it is: a directory, a symlink and its target, or a file's mode and bytes.
+    fn listing(root: &Path) -> Vec<(String, String)> {
+        use std::os::unix::fs::PermissionsExt;
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                let rel = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                let meta = std::fs::symlink_metadata(&path).unwrap();
+                let what = if meta.file_type().is_symlink() {
+                    format!("link {}", std::fs::read_link(&path).unwrap().display())
+                } else if meta.is_dir() {
+                    stack.push(path);
+                    "dir".to_owned()
+                } else {
+                    format!("file {:o} {:?}", meta.permissions().mode() & 0o777, std::fs::read(&path).unwrap())
+                };
+                out.push((rel, what));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn whole_directory_clones_give_the_tree_the_walk_gives() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let w = |rel: &str, body: &str| {
+            let p = src.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        w("top.txt", "top");
+        w("plain/a.rs", "a");
+        w("plain/deep/b.rs", "b");
+        w("plain/deep/deeper/c.rs", "c");
+        w("mixed/ok/d.rs", "d");
+        w("mixed/node_modules/pkg/index.js", "dep");
+        w("mixed/.git/HEAD", "ref");
+        w("nested/.cordata/state", "s");
+        w("nested/sub/e.rs", "e");
+        w("links/f.rs", "f");
+        w("exec/run.sh", "#!/bin/sh\n");
+        std::fs::set_permissions(src.join("exec/run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        symlink("f.rs", src.join("links/to-file")).unwrap();
+        symlink("missing", src.join("plain/deep/broken")).unwrap();
+        symlink("../plain", src.join("links/to-dir")).unwrap();
+        w("files-only/.git", "gitdir: elsewhere");
+        std::fs::create_dir_all(src.join("empty/inner")).unwrap();
+
+        let walked = dir.path().join("walked");
+        let cloned = dir.path().join("cloned");
+        let by_file = copy_tree(&src, &walked, cfg!(target_os = "macos"), MAX_FILES, false).unwrap();
+        let by_dir = copy_tree(&src, &cloned, cfg!(target_os = "macos"), MAX_FILES, true).unwrap();
+        assert_eq!(listing(&walked), listing(&cloned));
+        assert_eq!(by_file.linked, by_dir.linked);
+        assert_eq!(by_file.cloned + by_file.copied, by_dir.cloned + by_dir.copied);
+        assert!(listing(&cloned).iter().all(|(rel, _)| !rel.contains(".git/") && !rel.contains(".cordata") && !rel.contains("node_modules/")));
+
+        let mut wholes = HashMap::new();
+        whole_dirs(&src, Path::new(""), MAX_FILES, &mut wholes);
+        assert_eq!(wholes.get(Path::new("plain")), Some(&(4, 3)), "a clean subtree is cloned whole");
+        for walked_dir in ["", "mixed", "nested", "links", "files-only"] {
+            assert!(!wholes.contains_key(Path::new(walked_dir)), "{walked_dir} holds an excluded name or a directory link");
+        }
+        assert!(wholes.contains_key(Path::new("mixed/ok")) && wholes.contains_key(Path::new("nested/sub")));
+        // A subtree over the file limit is walked, so the limit still fails the copy.
+        let small = dir.path().join("small");
+        assert!(copy_tree(&src, &small, cfg!(target_os = "macos"), 3, true).is_err());
     }
 
     #[test]

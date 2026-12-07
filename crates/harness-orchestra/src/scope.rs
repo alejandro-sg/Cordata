@@ -78,8 +78,26 @@ pub fn is_dir_entry(entry: &str, root: &str) -> bool {
     entry.ends_with('/') || (!has_glob(entry) && Path::new(root).join(entry).is_dir())
 }
 
-/// Python's `fnmatch.fnmatchcase`: `*` matches anything including `/`, `?` one char, `[seq]` / `[!seq]`.
+/// Python's `fnmatch.fnmatchcase`: `*` matches anything including `/`, `?` one char, `[seq]` / `[!seq]`. Each pattern
+/// is compiled once per process (a sandbox walk asks thousands of paths against the same few scope entries).
 fn fnmatch(name: &str, pattern: &str) -> bool {
+    type Compiled = std::sync::Mutex<std::collections::HashMap<String, Option<Regex>>>;
+    static COMPILED: std::sync::LazyLock<Compiled> = std::sync::LazyLock::new(Default::default);
+    let cached = COMPILED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(pattern).cloned();
+    let re = cached.unwrap_or_else(|| {
+        let re = Regex::new(&fnmatch_regex(pattern)).ok();
+        let mut compiled = COMPILED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if compiled.len() >= 1024 {
+            compiled.clear();
+        }
+        compiled.insert(pattern.to_owned(), re.clone());
+        re
+    });
+    re.is_some_and(|r| r.is_match(name))
+}
+
+/// The regex [`fnmatch`] matches `pattern` with.
+fn fnmatch_regex(pattern: &str) -> String {
     let chars: Vec<char> = pattern.chars().collect();
     let mut re = String::from("(?s)^");
     let mut i = 0;
@@ -119,7 +137,7 @@ fn fnmatch(name: &str, pattern: &str) -> bool {
         }
     }
     re.push('$');
-    Regex::new(&re).is_ok_and(|r| r.is_match(name))
+    re
 }
 
 /// A step that writes Rust source runs `cargo`, which rewrites the root `Cargo.lock` as a side effect.

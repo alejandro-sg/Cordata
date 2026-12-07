@@ -4,7 +4,8 @@
 //!   would read, and prints that host's allow or deny document ([`shunt_core::hook`]). It calls no model, so it stays
 //!   inside the host's timeout.
 //! * `mcp`: a short JSON-RPC loop serving `outline` and one tool per mode (`bulk_read`, `summarize_log`, …). A mode's
-//!   answer comes from Ollama: Ollama Cloud (`ollama_cloud::`) or the local daemon, nothing else (decision 7).
+//!   answer comes from Ollama: Ollama Cloud (`ollama_cloud::`) or the local daemon, nothing else (decision 7). The
+//!   command execs `cordata-shunt-mcp` from beside this binary, which links the model client the hook does without.
 //! * `install`: writes the hook into a host's settings, and the MCP server into the project's `.mcp.json`, after the
 //!   person approves the exact paths.
 //!

@@ -147,7 +147,7 @@ pub fn cordata_bin() -> String {
 
 /// The branch the project is on (`None` outside a repository or on a detached HEAD).
 pub fn git_branch(dir: &std::path::Path) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = std::process::Command::new(harness_security::env::git())
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .current_dir(dir)
         .stdin(std::process::Stdio::null())

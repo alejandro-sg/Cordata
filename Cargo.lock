@@ -1837,18 +1837,25 @@ dependencies = [
 name = "cordata-shunt"
 version = "0.5.0"
 dependencies = [
+ "harness-security",
+ "serde",
+ "serde_json",
+ "shunt-core",
+ "tempfile",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "cordata-shunt-mcp"
+version = "0.5.0"
+dependencies = [
+ "cordata-shunt",
  "futures",
  "harness-core",
  "harness-protocol",
  "harness-providers",
  "harness-security",
- "harness-tools",
- "serde",
- "serde_json",
- "shunt-core",
- "tempfile",
  "tokio",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -1864,6 +1871,7 @@ dependencies = [
  "harness-protocol",
  "harness-security",
  "harness-ui-model",
+ "libc",
  "regex",
  "serde_json",
  "tempfile",
@@ -4098,6 +4106,7 @@ name = "harness-checkpoints"
 version = "0.5.0"
 dependencies = [
  "harness-security",
+ "libc",
  "serde",
  "serde_json",
  "sha1",
@@ -4308,6 +4317,7 @@ dependencies = [
  "libc",
  "regex",
  "serde_json",
+ "shunt-core",
  "tempfile",
  "tokio",
 ]
@@ -4972,6 +4982,7 @@ dependencies = [
  "harness-checkpoints",
  "harness-orchestra",
  "harness-sandbox",
+ "harness-security",
  "libc",
  "sha1",
  "tempfile",
@@ -8371,6 +8382,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "shunt-core"
 version = "0.5.0"
 dependencies = [
+ "regex",
  "serde_json",
 ]
 

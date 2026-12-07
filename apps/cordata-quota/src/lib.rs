@@ -123,10 +123,24 @@ impl Pool {
     }
 
     /// Family equal and the model regex matching the *whole* model name (Python's `re.fullmatch`).
+    /// Each pattern is compiled once per process: the router asks every pool on every dispatch.
     pub fn matches(&self, family: &str, model: Option<&str>) -> bool {
-        self.family == family
-            && Regex::new(&format!("^(?:{})$", self.model_regex))
-                .is_ok_and(|re| re.is_match(model.unwrap_or("")))
+        type Compiled = std::sync::Mutex<std::collections::HashMap<String, Option<Regex>>>;
+        static COMPILED: std::sync::LazyLock<Compiled> = std::sync::LazyLock::new(Default::default);
+        if self.family != family {
+            return false;
+        }
+        let cached = COMPILED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&self.model_regex).cloned();
+        let re = cached.unwrap_or_else(|| {
+            let re = Regex::new(&format!("^(?:{})$", self.model_regex)).ok();
+            let mut compiled = COMPILED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if compiled.len() >= 256 {
+                compiled.clear();
+            }
+            compiled.insert(self.model_regex.clone(), re.clone());
+            re
+        });
+        re.is_some_and(|re| re.is_match(model.unwrap_or("")))
     }
 }
 

@@ -13,15 +13,9 @@ path = "src/main.rs"
 
 [dependencies]
 shunt-core = { path = "../../crates/shunt-core" }
-harness-core = { path = "../../crates/harness-core" }
-harness-protocol = { path = "../../crates/harness-protocol" }
-harness-providers = { path = "../../crates/harness-providers" }
 harness-security = { path = "../../crates/harness-security" }
-harness-tools = { path = "../../crates/harness-tools" }
-futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
 toml.workspace = true
 
 [dev-dependencies]

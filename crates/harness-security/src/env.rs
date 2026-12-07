@@ -131,6 +131,32 @@ pub fn for_child(command: &mut std::process::Command) -> &mut std::process::Comm
     command
 }
 
+/// The `git` program to spawn, resolved once per process: the first `git` on an absolute `PATH` entry, except that on
+/// macOS the `/usr/bin/git` xcrun shim (≈5 ms slower per spawn) is replaced by the real binary in the active developer
+/// folder (`DEVELOPER_DIR`, else `xcode-select`'s link), which is what the shim would exec. Plain `git` when nothing
+/// resolves, so the spawn behaves as it always did. Reads the file system only; starts no process.
+pub fn git() -> &'static std::ffi::OsStr {
+    static GIT: OnceLock<OsString> = OnceLock::new();
+    GIT.get_or_init(|| resolve_git(std::env::var_os("PATH"), std::env::var_os("DEVELOPER_DIR")).map_or_else(|| "git".into(), PathBuf::into_os_string))
+}
+
+/// [`git`]'s decision for these values of `PATH` and `DEVELOPER_DIR`.
+fn resolve_git(path: Option<OsString>, developer_dir: Option<OsString>) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let runnable = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    let found = std::env::split_paths(&path?).filter(|d| d.is_absolute()).map(|d| d.join("git")).find(|p| runnable(p))?;
+    if !cfg!(target_os = "macos") || found != Path::new("/usr/bin/git") {
+        return Some(found);
+    }
+    let developer = developer_dir
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::fs::read_link("/var/db/xcode_select_link").ok())
+        .unwrap_or_else(|| PathBuf::from("/Library/Developer/CommandLineTools"));
+    let real = [developer.join("usr/bin/git"), developer.join("Contents/Developer/usr/bin/git")].into_iter().find(|p| runnable(p));
+    Some(real.unwrap_or(found))
+}
+
 /// Is `home` one the repository around `cwd` could have chosen? True when it is relative, has `.` or `..` in it, or
 /// lies inside that repository: the outermost folder above `cwd` holding a `.git` (so a planted `sub/.git` does not
 /// narrow it), or `cwd` itself when there is none. `$HOME` and `/` never count as the repository (a dotfiles checkout
@@ -208,5 +234,29 @@ mod tests {
         assert_eq!(empty.home, user.join(".cordata"));
         assert_eq!(HarnessEnv::resolve(None, None, &repo).home, PathBuf::from(".cordata"));
         assert_eq!(fine.brand, "Cordata");
+    }
+
+    #[test]
+    fn git_resolves_to_a_runnable_binary_or_stays_plain_git() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(resolve_git(None, None), None);
+        assert_eq!(resolve_git(Some("relative:".into()), None), None, "relative PATH entries are not followed");
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("git"), "#!/bin/sh\n").unwrap();
+        assert_eq!(resolve_git(Some(bin.clone().into_os_string()), None), None, "not executable");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::join_paths([dir.path().join("empty"), bin.clone()]).unwrap();
+        assert_eq!(resolve_git(Some(path), None), Some(bin.join("git")));
+        if cfg!(target_os = "macos") && Path::new("/usr/bin/git").exists() {
+            // The shim gives way to the developer folder's git when there is one, and stays when there is none.
+            let dev = dir.path().join("Dev");
+            assert_eq!(resolve_git(Some("/usr/bin".into()), Some(dev.clone().into())), Some(PathBuf::from("/usr/bin/git")));
+            std::fs::create_dir_all(dev.join("usr/bin")).unwrap();
+            std::fs::copy(bin.join("git"), dev.join("usr/bin/git")).unwrap();
+            assert_eq!(resolve_git(Some("/usr/bin".into()), Some(dev.clone().into())), Some(dev.join("usr/bin/git")));
+        }
+        assert!(!git().is_empty());
     }
 }

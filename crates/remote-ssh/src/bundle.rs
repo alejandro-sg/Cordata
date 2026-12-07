@@ -70,7 +70,7 @@ fn valid_run(id: &str) -> Result<(), SyncError> {
 
 /// `git` in `dir`, with no system config and no prompt; the output, trimmed.
 fn git(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<String, SyncError> {
-    let out = Command::new("git")
+    let out = Command::new(harness_security::env::git())
         .arg("-C")
         .arg(dir)
         .args(["-c", "user.name=Cordata", "-c", "user.email=cordata@localhost", "-c", "commit.gpgsign=false"])
@@ -93,7 +93,7 @@ fn paths(text: &str) -> Vec<String> {
 
 /// `git` like [`git`], but the raw output (no trim), for `-z` listings.
 fn git_raw(dir: &Path, args: &[&str]) -> Result<String, SyncError> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TERMINAL_PROMPT", "0").output().map_err(|e| SyncError::Git(format!("cannot run git: {e}")))?;
+    let out = Command::new(harness_security::env::git()).arg("-C").arg(dir).args(args).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TERMINAL_PROMPT", "0").output().map_err(|e| SyncError::Git(format!("cannot run git: {e}")))?;
     if !out.status.success() {
         return Err(SyncError::Git(format!("git {}: {}", args.first().unwrap_or(&""), String::from_utf8_lossy(&out.stderr).trim())));
     }
