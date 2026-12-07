@@ -6,9 +6,9 @@ use super::*;
 #[allow(clippy::too_many_arguments)]
 pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, max_usd: Option<f64>, allow_weaker: bool, direction: Option<String>, redo_step: Option<String>, as_json: bool, foreground: bool) -> i32 {
     let started = std::time::Instant::now();
-    let mut environ: HashMap<String, String> = harness_security::env::vars();
+    let environ: HashMap<String, String> = harness_security::env::vars();
     if allow_direct {
-        environ.insert("CORDATA_VAULT_DIRECT".into(), "1".into());
+        eprintln!("cordata resume: {}", cordata_doctor::DIRECT_WARNING);
     }
     let probe = match Ledger::open_default(Vec::new()) {
         Ok(l) => l,
@@ -103,7 +103,7 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         eprintln!("cordata-run: {run_id} changed while this resume started; resume it again");
         return 1;
     }
-    let proxy = match config::egress(&settings, &environ) {
+    let proxy = match config::egress(&settings, &families, allow_direct) {
         Ok(proxy) => proxy,
         Err(reason) => {
             eprintln!("cordata-run: {reason}");
@@ -111,14 +111,13 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         }
     };
     let (specs, _) = config::live_specs(config::only_models(config::specs(&families), &settings), &environ);
-    let (specs, _) = config::runnable_specs(specs, proxy.is_some());
     let checkpoints = Arc::new(GitCheckpoints::new(Store::new(&home)));
     let control_file = machine::artifacts_dir(&home, run_id).join("control.ndjson");
     if control_file.exists() {
         let _ = std::fs::write(&control_file, "");
     }
     let events_file = events_path(&home, run_id);
-    let workers_map = config::workers(&settings, &environ, proxy.as_ref().map(|p| p.egress.clone()));
+    let workers_map = config::workers(&settings, &environ, &proxy);
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);
     let mut dispatch_notes = Vec::new();

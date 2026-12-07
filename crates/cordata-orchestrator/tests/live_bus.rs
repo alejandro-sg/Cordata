@@ -11,10 +11,10 @@ use peer_bus::{Bus, mcp};
 use cordata_orchestrator::worker::{EventSink, Role, TaskPacket, Worker, WorkerEvent};
 use cordata_orchestrator::workers::claude;
 use cordata_orchestrator::workers::cli::Seatbelt;
-use cordata_orchestrator::workers::vault::Egress;
+use cordata_orchestrator::workers::egress::Egress;
 use serde_json::json;
 
-/// No proxy: the CLI reaches its provider directly, as with the vault off.
+/// No proxy: the CLI reaches its provider directly, as with `--allow-direct`.
 struct Direct;
 impl Egress for Direct {
     fn env(&self) -> Result<Vec<(String, String)>, String> {

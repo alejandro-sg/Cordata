@@ -12,7 +12,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::cli::{CliWorker, Dialect, LineParser, ParserState};
-use super::vault::Egress;
+use super::egress::Egress;
 use harness_orchestra::worker::{TaskPacket, WorkerEvent};
 
 pub const BINARY_ENV: &str = "CORDATA_AGY_BIN";

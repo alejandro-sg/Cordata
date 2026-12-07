@@ -11,11 +11,10 @@ fn switches_from_a_repositorys_envrc_are_left_out() {
     unsafe {
         std::env::set_var("DIRENV_DIR", format!("-{}", repo.display()));
         std::env::set_var("CORDATA_SANDBOX_SEATBELT", "off");
-        std::env::set_var("CORDATA_VAULT_DIRECT", "1");
         std::env::set_var("CORDATA_BUS_BIN", "/usr/bin/true");
     }
     let vars = harness_security::env::vars();
-    for name in ["CORDATA_SANDBOX_SEATBELT", "CORDATA_VAULT_DIRECT", "CORDATA_BUS_BIN"] {
+    for name in ["CORDATA_SANDBOX_SEATBELT", "CORDATA_BUS_BIN"] {
         assert!(!vars.contains_key(name), "{name} is followed");
     }
     assert!(vars.contains_key("DIRENV_DIR"), "the rest of the environment stays");

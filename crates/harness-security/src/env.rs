@@ -40,9 +40,9 @@ pub fn vars() -> std::collections::HashMap<String, String> {
     std::env::vars().filter(|(k, _)| !(refused && k == "CORDATA_HOME") && !shaped.contains(k)).collect()
 }
 
-/// Switches that turn a safeguard off (`CORDATA_SANDBOX_SEATBELT=off` runs workers unconfined, `CORDATA_VAULT_DIRECT`
-/// skips the vault). Like `CORDATA_HOME`, they are not followed when a repository could have set them (audit M6).
-pub const GUARDED_SWITCHES: [&str; 2] = ["CORDATA_SANDBOX_SEATBELT", "CORDATA_VAULT_DIRECT"];
+/// Switches that turn a safeguard off (`CORDATA_SANDBOX_SEATBELT=off` runs workers unconfined). Like `CORDATA_HOME`,
+/// they are not followed when a repository could have set them (audit M6).
+pub const GUARDED_SWITCHES: [&str; 1] = ["CORDATA_SANDBOX_SEATBELT"];
 
 /// The variables in `environ` a repository could have chosen, so not to be followed: the [`GUARDED_SWITCHES`] and every
 /// `CORDATA_*_BIN` (a program Cordata runs) when direnv loaded an `.envrc` that is not `$HOME`'s own (`DIRENV_DIR`
@@ -275,7 +275,7 @@ mod tests {
         let env = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<std::collections::HashMap<_, _>>();
         let outside = user.join("bin/claude").display().to_string();
         let inside = repo.join("tools/claude").display().to_string();
-        let switches = [("CORDATA_SANDBOX_SEATBELT", "off"), ("CORDATA_VAULT_DIRECT", "1"), ("CORDATA_CLAUDE_BIN", outside.as_str()), ("PATH", "/usr/bin")];
+        let switches = [("CORDATA_SANDBOX_SEATBELT", "off"), ("CORDATA_CLAUDE_BIN", outside.as_str()), ("PATH", "/usr/bin")];
         // No direnv: the switches are the person's; a program inside the repository or relative is not.
         assert!(repository_shaped(&env(&switches), &repo, me).is_empty());
         let planted = env(&[("CORDATA_AGY_BIN", inside.as_str()), ("CORDATA_BUS_BIN", "bin/cordata-bus")]);
@@ -283,7 +283,7 @@ mod tests {
         // direnv loaded the repository's `.envrc`: every switch and program is refused, PATH is not.
         let mut loaded = env(&switches);
         loaded.insert("DIRENV_DIR".into(), format!("-{}", repo.display()));
-        assert_eq!(repository_shaped(&loaded, &repo, me), ["CORDATA_CLAUDE_BIN", "CORDATA_SANDBOX_SEATBELT", "CORDATA_VAULT_DIRECT"]);
+        assert_eq!(repository_shaped(&loaded, &repo, me), ["CORDATA_CLAUDE_BIN", "CORDATA_SANDBOX_SEATBELT"]);
         // The person's own `~/.envrc` is theirs.
         loaded.insert("DIRENV_DIR".into(), format!("-{}", user.display()));
         assert!(repository_shaped(&loaded, &repo, me).is_empty());

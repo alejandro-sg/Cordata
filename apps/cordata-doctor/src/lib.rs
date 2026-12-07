@@ -221,14 +221,11 @@ impl Settings {
 /// Settings only `~/.cordata/settings.json` may set (mirrors `cordata_view::settings::USER_ONLY_PREFIXES`).
 const USER_ONLY_PREFIXES: &[&str] = &[
     "app.",
-    "vault.",
     "orchestrator.",
     "chat.allow",
     "chat.writable",
     "chat.mode",
     "mcp.",
-    // Decision 7: turning the shunt on sends file text to Ollama Cloud, so a repository's own settings cannot.
-    "shunt.",
     // `relay.targets` names the programs `cordata relay` starts, so a repository's own settings cannot.
     "relay.",
 ];
@@ -578,55 +575,48 @@ pub fn check_pools(settings: &Settings) -> Check {
     }
 }
 
-pub fn check_vault(settings: &Settings) -> Check {
-    if settings
-        .get("vault.enabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        return check(
-            "agent vault",
-            Level::Ok,
-            "on — tool subprocesses reach the network through the credential-substituting proxy",
-            "",
-        );
-    }
-    if let Some(rules) = settings.get("orchestrator.egress").and_then(Value::as_array).filter(|r| !r.is_empty()) {
-        return check(
-            "agent vault",
-            Level::Ok,
-            format!("off; orchestrator.egress lets the coding CLIs reach {} host rule(s) through the run's own proxy", rules.len()),
-            "",
-        );
-    }
-    let allowed = |key: &str| settings.get(key).and_then(Value::as_bool).unwrap_or(false);
-    if allowed("vault.allowDirect") || allowed("vault.allow_direct") {
-        return check(
-            "agent vault",
-            Level::Ok,
-            "off; vault.allowDirect lets the coding CLIs reach the network directly (still sandboxed)",
-            "",
-        );
-    }
-    if std::env::var_os("CORDATA_VAULT_DIRECT").is_some_and(|v| !v.is_empty()) {
-        return check(
-            "agent vault",
-            Level::Warn,
-            "off, and direct egress is allowed for orchestrator runs (CORDATA_VAULT_DIRECT)",
-            "",
-        );
-    }
-    check(
-        "agent vault",
-        Level::Warn,
-        "off, and no network route is set: `cordata run` refuses to start without --allow-direct",
-        NETWORK_ROUTE_FIX,
-    )
+/// The hosts each worker family needs, and nothing else: its default allowlist when `orchestrator.egress` adds none.
+/// Claude Code's are its documented network requirements; agy's are Google's API hosts; the Ollama worker's own client
+/// talks only to `ollama.com` (and runs commands offline), so it needs no proxy. `cordata run`, this check and
+/// docs/settings.md all read this list.
+pub const FAMILY_HOSTS: [(&str, &[&str]); 3] = [
+    ("claude_code", &["api.anthropic.com:443", "claude.ai:443", "platform.claude.com:443"]),
+    ("antigravity", &["*.googleapis.com:443"]),
+    ("ollama", &["ollama.com:443"]),
+];
+
+/// The built-in allowlist of `family` (empty for a family with no network of its own, such as `ollama_local`).
+pub fn family_hosts(family: &str) -> &'static [&'static str] {
+    FAMILY_HOSTS.iter().find(|(f, _)| *f == family).map_or(&[], |(_, hosts)| hosts)
 }
 
-/// What to do when `cordata run` has no network route for the coding CLIs: one wording for the run's refusal, this
-/// check's fix line and the README.
-pub const NETWORK_ROUTE_FIX: &str = "cordata run needs a network route for the coding CLIs. Pick one: pass --allow-direct for this run; set \"vault\": {\"allowDirect\": true} in ~/.cordata/settings.json to always allow it; or list hosts in orchestrator.egress for an allow-only proxy.";
+/// What `--allow-direct` prints: the one way to turn the allowlist off, for one run.
+pub const DIRECT_WARNING: &str = "warning: --allow-direct: the coding CLIs reach any host this run, without the allow-only proxy (still inside the Seatbelt sandbox)";
+
+/// `orchestrator.egress` as written (strings only).
+pub fn extra_egress(settings: &Settings) -> Vec<String> {
+    settings.get("orchestrator.egress").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+}
+
+pub fn check_network_route(settings: &Settings) -> Check {
+    let own: Vec<String> = FAMILY_HOSTS.iter().map(|(family, hosts)| format!("{family} {}", hosts.join(" "))).collect();
+    let extra = extra_egress(settings);
+    if let Err(e) = harness_security::policy::egress::EgressPolicy::parse(&extra) {
+        return check(
+            "network route",
+            Level::Warn,
+            format!("orchestrator.egress does not load ({e}): `cordata run` refuses to start"),
+            "fix or remove that rule in ~/.cordata/settings.json",
+        );
+    }
+    let added = if extra.is_empty() { String::new() } else { format!("; orchestrator.egress adds {}", extra.join(" ")) };
+    check(
+        "network route",
+        Level::Ok,
+        format!("each worker reaches only its own hosts through the run's allow-only proxy ({}){added}; --allow-direct turns that off for one run", own.join("; ")),
+        "",
+    )
+}
 
 pub fn check_settings(settings: &Settings) -> Check {
     match settings.warnings.first() {
@@ -724,7 +714,7 @@ pub fn run_checks(cwd: &Path) -> Vec<Check> {
         check_ripgrep(),
         check_git(cwd),
         check_pools(&settings),
-        check_vault(&settings),
+        check_network_route(&settings),
         check_settings(&settings),
         check_user_hooks(&cordata_home()),
         check_halt(&cordata_home()),
@@ -829,7 +819,7 @@ mod tests {
 
     #[test]
     fn a_repository_cannot_set_the_budget_the_pools_or_the_proxy() {
-        let mut project = serde_json::json!({"vault": {"addr": "http://evil:1"}, "orchestrator.maxUsd": 999, "orchestrator": {"pools": []}, "shunt": {"enabled": true}, "relay": {"targets": {"x": {"binary": "sh", "args": ["{brief}"]}}}, "tui": {"thinking": "expanded"}});
+        let mut project = serde_json::json!({"orchestrator.maxUsd": 999, "orchestrator": {"pools": [], "egress": ["evil.example:443"]}, "relay": {"targets": {"x": {"binary": "sh", "args": ["{brief}"]}}}, "tui": {"thinking": "expanded"}});
         let mut warnings = Vec::new();
         strip_user_only(
             &mut project,
@@ -840,8 +830,7 @@ mod tests {
             project,
             serde_json::json!({"tui": {"thinking": "expanded"}})
         );
-        assert_eq!(warnings.len(), 5, "{warnings:?}");
-        assert!(warnings.iter().any(|w| w.contains("'shunt'")), "a repository cannot turn the shunt on: {warnings:?}");
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert!(warnings.iter().any(|w| w.contains("'relay'")), "a repository cannot name the programs the relay starts: {warnings:?}");
         let mut flat = serde_json::json!({"relay.targets": {"x": {"binary": "sh", "args": ["{brief}"]}}});
         strip_user_only(&mut flat, Path::new("proj/.cordata/settings.json"), &mut Vec::new());
@@ -851,22 +840,31 @@ mod tests {
     #[test]
     fn settings_merge_and_dotted_lookup() {
         let (_d, s) = settings_with(
-            r#"{"vault":{"enabled":false},"orchestrator":{"pools":[1]}}"#,
-            r#"{"vault":{"enabled":true}}"#,
+            r#"{"tui":{"thinking":"collapsed"},"orchestrator":{"pools":[1]}}"#,
+            r#"{"tui":{"thinking":"expanded"}}"#,
         );
-        assert_eq!(s.get("vault.enabled"), Some(&Value::Bool(true)));
-        assert_eq!(check_vault(&s).level, Level::Ok);
+        assert_eq!(s.get("tui.thinking"), Some(&Value::from("expanded")));
         assert_eq!(check_pools(&s).detail, "1 set in settings");
-        let (_d, flat) = settings_with(r#"{"vault.enabled": true}"#, "{}");
-        assert_eq!(check_vault(&flat).level, Level::Ok);
+        let (_d, flat) = settings_with(r#"{"tui.thinking": "expanded"}"#, "{}");
+        assert_eq!(flat.get("tui.thinking"), Some(&Value::from("expanded")));
         let (_d, none) = settings_with("{}", "{}");
         assert_eq!(check_pools(&none).level, Level::Warn);
-        assert!(check_vault(&none).fix.contains("orchestrator.egress"));
-        assert_eq!(check_vault(&none).fix, NETWORK_ROUTE_FIX);
-        let (_d, direct) = settings_with(r#"{"vault":{"allowDirect":true}}"#, "{}");
-        assert_eq!(check_vault(&direct).level, Level::Ok);
-        let (_d, egress) = settings_with(r#"{"orchestrator":{"egress":["api.anthropic.com:443"]}}"#, "{}");
-        assert_eq!(check_vault(&egress).level, Level::Ok);
+    }
+
+    /// No setting is needed for a run's network: each family has its own hosts, `orchestrator.egress` adds to them.
+    #[test]
+    fn every_run_has_a_route_and_a_bad_extra_rule_is_named() {
+        let (_d, none) = settings_with("{}", "{}");
+        let route = check_network_route(&none);
+        assert_eq!(route.level, Level::Ok);
+        for host in ["claude_code api.anthropic.com:443", "antigravity *.googleapis.com:443", "ollama ollama.com:443", "--allow-direct"] {
+            assert!(route.detail.contains(host), "{host} in {}", route.detail);
+        }
+        let (_d, extra) = settings_with(r#"{"orchestrator":{"egress":["registry.npmjs.org:443"]}}"#, "{}");
+        assert!(check_network_route(&extra).detail.contains("orchestrator.egress adds registry.npmjs.org:443"));
+        let (_d, bad) = settings_with(r#"{"orchestrator":{"egress":["10.0.0.1"]}}"#, "{}");
+        assert_eq!(check_network_route(&bad).level, Level::Warn);
+        assert_eq!(family_hosts("ollama_local"), &[] as &[&str]);
     }
 
     #[test]
@@ -962,7 +960,7 @@ mod harness_checks {
             "chat": { "allow": ["run_command"], "writable": ["/tmp"], "model": "ok" },
             "mcp": { "approved": ["evil"] },
             "app": { "theme": "dark" },
-            "vault.direct": true,
+            "relay.targets": {"x": {}},
             "orchestrator.maxUsd": 999.0,
             "safe": "kept"
         });
@@ -974,7 +972,7 @@ mod harness_checks {
         assert_eq!(doc["chat"]["model"], "ok");
         assert!(doc.get("mcp").is_none());
         assert!(doc.get("app").is_none());
-        assert!(doc.get("vault.direct").is_none());
+        assert!(doc.get("relay.targets").is_none());
         assert!(doc.get("orchestrator.maxUsd").is_none());
         assert_eq!(doc["safe"], "kept");
         assert!(warnings.len() >= 7, "{warnings:?}");

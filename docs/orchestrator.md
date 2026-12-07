@@ -15,7 +15,7 @@ family reviews, and the planner checks the result against its own plan.
 <!-- covers: apps/cordata-run/src/main.rs, apps/cordata-run/src/cli.rs, apps/cordata-run/src/cli/resume.rs, apps/cordata-run/src/show.rs, apps/cordata-run/src/detach.rs, apps/cordata-run/src/receipt.rs, crates/worker-cli/src/claude.rs @ d51e955 -->
 
 ```bash
-cordata run "Add retries to the HTTP client and test them" --cwd ~/proj --allow-direct
+cordata run "Add retries to the HTTP client and test them" --cwd ~/proj
 cordata status            # quota left in each pool, recent runs and handoffs; spends nothing
 cordata show <run_id>     # plan, history, audit, verdicts, usage per role and worker
 cordata board <run_id>    # the run as a team: lanes, members, posts, waits on, stalls; --upto N replays, --json
@@ -60,18 +60,19 @@ the worktree's `.git`). A receive that fails part way leaves no worktree or ref,
 
 `idle-check` caps every box-keeping condition. A run's runner holds an exclusive `flock` on `runner.lock` for as long as its process lives (the kernel drops it on any death, so a recycled pid never looks alive, and a second `resume` is refused, as is one whose lock file cannot be used or whose record changed between its read and the lock); `runner.pid` is cleared only when the run settles cleanly, so a crashed runner stays visible and counts as idle. A run with no recorded progress (record update or step event) for 4 h stops keeping the box up even behind a live runner. `attach --json` clients age out 30 min after their last control command. `cordata-run@.service` has no `RuntimeMaxSec` (systemd counts it as a failure and `Restart=on-failure` would loop); `resume --foreground` exits 0 once settled or parked, or when another runner already drives the run, so only unexpected crashes restart, and SIGTERM (power-off, `systemctl stop`) leaves the run as last saved, not terminal, with its unit still enabled, so it resumes at the next boot (Ctrl+C still cancels).
 
-A run needs a network route for the coding CLIs: `--allow-direct` (or `vault.allowDirect` in your settings, or
-`CORDATA_VAULT_DIRECT=1`), `orchestrator.egress` listing the hosts the CLIs may reach (the run then serves its own
-allow-only proxy and the sandbox shuts every other route), or an Agent Vault proxy (`vault.enabled`, see
-[`settings.md`](settings.md); Cordata does not ship one). A direct route still runs the CLIs inside the Seatbelt sandbox
-described in [`THREAT_MODEL.md`](../THREAT_MODEL.md).
+A run needs no network setting: each coding CLI family gets an allow-only proxy the run serves, holding it to its own
+hosts (Claude Code `api.anthropic.com`, `claude.ai`, `platform.claude.com`; agy `*.googleapis.com`, all on 443), plus
+any `orchestrator.egress` adds; the Seatbelt sandbox shuts every other route. The Ollama worker's own client talks only
+to `ollama.com` and runs commands offline. `--allow-direct` turns the proxies off for one run, with a warning; the CLIs
+still run inside the Seatbelt sandbox described in [`THREAT_MODEL.md`](../THREAT_MODEL.md). See
+[`settings.md`](settings.md#network-route).
 
 **Pre-flight.** Before a run prints its header (and before `--detach` forks, so the refusal reaches you, not the run's
-log), `cordata run` checks, in this order: every `--workers` name is one it has a worker for (`grok` is relay and
-shunt only), a worker of those families is installed (for `ollama`, its key is set), the routing settings load, the
-CLIs have a network route, and the Seatbelt sandbox applies (inside another sandbox it does not;
+log), `cordata run` checks, in this order: every `--workers` name is one it has a worker for (`grok` is relay
+only), a worker of those families is installed (for `ollama`, its key is set), the routing settings load, the
+egress rules load, and the Seatbelt sandbox applies (inside another sandbox it does not;
 `CORDATA_SANDBOX_SEATBELT=off` accepts that). A refusal names the fix and exits 2 for an unknown worker name or a bad
-routing setting, 78 (`EX_CONFIG`) for no worker, no route or no sandbox; nothing has been done. `resume` makes the same
+routing setting, 78 (`EX_CONFIG`) for no worker, egress rules that do not load or no sandbox; nothing has been done. `resume` makes the same
 worker, routing and route checks. The kernel then asks every ranked worker whether it can run (a missing CLI, no
 Seatbelt) and stops before spending anything when no worker can take the plan or execute role.
 
@@ -321,14 +322,14 @@ and only the orchestrator takes them (`Bus::take_return`, once each).
 `tape.rs`, `scope.rs`, `recovery.rs`, `epoch.rs` and `ensure.rs`. `crates/pipeline-coding` (L3): `phases.rs` (the
 coding phases), `research.rs` and `audit.rs`. `crates/cordata-orchestrator`: `dispatch.rs` and `bandit.rs`,
 `knowledge.rs`, `synthesizer.rs`, and re-exports of the above. `crates/worker-cli`: `cli.rs` (one streaming contract),
-`claude.rs`, `agy.rs`, `scope.rs` (the Seatbelt write scope) and `vault.rs` (the vault gate); the profile's denials and
+`claude.rs`, `agy.rs`, `scope.rs` (the Seatbelt write scope) and `egress.rs` (the worker's route: the run's proxy, or direct); the profile's denials and
 composition are `crates/sandbox-seatbelt`, shared with the chat engine. `crates/isolation-cow` holds the clonefile
 waves and `crates/harness-checkpoints` the checkpoint store. The `ollama` worker is `crates/worker-native`
 (`apps/cordata-run/src/native_worker.rs` re-exports it): it drives `harness-core` and answers the engine's approvals for
 the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
 `crates/pipeline-coding` also holds `lead.rs` (the lead's hand-in) and `artifacts.rs` (`plan.md`, `walkthrough.md`).
 `apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `preflight.rs` (the checks before a run starts),
-`review.rs` (`review`, `land`, `reject`), `routing.rs` (the execute phase's route hook), `learn.rs` (`cordata learn`: the adoption log and its revert), `egress.rs` (the run's allow-only proxy for `orchestrator.egress`), `remote_run.rs` (`run --remote`, `receive-bundle`, the published result and `remote pull`), `show.rs` (show, export, evolve), `direction.rs`,
+`review.rs` (`review`, `land`, `reject`), `routing.rs` (the execute phase's route hook), `learn.rs` (`cordata learn`: the adoption log and its revert), `egress.rs` (the run's allow-only proxies, one per CLI family), `remote_run.rs` (`run --remote`, `receive-bundle`, the published result and `remote pull`), `show.rs` (show, export, evolve), `direction.rs`,
 `display.rs` (`events.ndjson`) and `detach.rs` (the detached run's log, `caffeinate`, the notification, `attach` and
 `attach --json`), `idle.rs` (the box's idle rule and the runner lock), `serve_ssh.rs` (the box's login-shell allowlist)
 and `remote.rs` (`cordata remote`: the laptop's side of an EC2 box). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and

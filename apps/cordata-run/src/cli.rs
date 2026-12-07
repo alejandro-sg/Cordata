@@ -55,7 +55,7 @@ pub struct RunArgs {
 /// Exit status of `run`/`resume` when no worker can run (`EX_CONFIG`): nothing has been done at that point.
 pub const NO_NATIVE_WORKER: i32 = 78;
 
-/// Exit status of `run`/`resume` when the coding CLIs have no egress (no vault, no `--allow-direct`): also `EX_CONFIG`.
+/// Exit status of `run`/`resume` when the coding CLIs' egress rules do not load: also `EX_CONFIG`.
 pub const NO_EGRESS: i32 = 78;
 
 /// How a run is stopped from outside while it runs.
@@ -90,8 +90,8 @@ pub struct StartedRun {
     home: PathBuf,
     started: std::time::Instant,
     runner: crate::idle::RunnerMarker,
-    /// This run's egress proxy (`orchestrator.egress`), served for as long as the run is.
-    _proxy: Option<crate::egress::RunProxy>,
+    /// This run's egress proxies, one per CLI family, served for as long as the run is.
+    _proxy: crate::egress::RunRoute,
 }
 
 impl StartedRun {
@@ -310,15 +310,15 @@ pub(crate) fn resolve_dispatch_mode(
     }
 }
 
-pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<StartedRun, i32> {
+pub fn start_run(args: RunArgs, environ: HashMap<String, String>) -> Result<StartedRun, i32> {
     let started = std::time::Instant::now();
     cordata_orchestrator::synthesizer::sweep(std::time::Duration::from_secs(24 * 3600), None);
     let cwd = std::fs::canonicalize(&args.cwd).unwrap_or_else(|_| args.cwd.clone());
     let settings = settings_for(&cwd);
     if args.allow_direct {
-        environ.insert("CORDATA_VAULT_DIRECT".into(), "1".into());
+        eprintln!("cordata run: {}", cordata_doctor::DIRECT_WARNING);
     }
-    let requested = match crate::preflight::check(args.workers.as_deref(), &settings, &environ) {
+    let requested = match crate::preflight::check(args.workers.as_deref(), &settings, &environ, args.allow_direct) {
         Ok(ready) => ready.families,
         Err(refused) => {
             eprintln!("cordata run: {}", refused.reason);
@@ -354,7 +354,7 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
         eprintln!("cordata run: {e}");
         2
     })?;
-    let proxy = match config::egress(&settings, &environ) {
+    let proxy = match config::egress(&settings, &requested, args.allow_direct) {
         Ok(proxy) => proxy,
         Err(reason) => {
             eprintln!("cordata run: {reason}");
@@ -371,8 +371,6 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
         &environ,
     );
     notes.extend(dropped);
-    let (specs, refusing) = config::runnable_specs(specs, proxy.is_some());
-    notes.extend(refusing);
     if specs.is_empty() {
         eprintln!("cordata-run: no worker can run here: {}", notes.join("; "));
         return Err(NO_EGRESS);
@@ -394,11 +392,7 @@ pub fn start_run(args: RunArgs, mut environ: HashMap<String, String>) -> Result<
     let runner = crate::idle::RunnerMarker::new(&home, &run_id);
     let control_file = machine::artifacts_dir(&home, &run_id).join("control.ndjson");
     let config = run_args_to_config(&args, config::run_config(&settings));
-    let workers = config::workers(
-        &settings,
-        &environ,
-        proxy.as_ref().map(|p| p.egress.clone()),
-    );
+    let workers = config::workers(&settings, &environ, &proxy);
     let lam = config::setting_f64(&settings, "orchestrator.lambda", 0.3);
     let mu = config::setting_f64(&settings, "orchestrator.mu", 0.5);
     if !args.json {
@@ -525,13 +519,6 @@ pub fn status_cmd(as_json: bool, live: bool) -> i32 {
     if let Some(report) = report {
         data["live"] = report;
     }
-    let mut shunt = cordata_shunt::state::state(
-        &cwd,
-        harness_security::env::cordata_home().as_deref(),
-        harness_security::env::user_home().as_deref(),
-    );
-    shunt["orchestrated"] = serde_json::json!(config::setting_bool(&settings, "shunt.enabled", false));
-    data["shunt"] = shunt;
     if as_json {
         println!(
             "{}",

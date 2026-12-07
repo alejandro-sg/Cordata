@@ -23,7 +23,7 @@
     {"name": "an env lookup", "input": "API_KEY = os.environ[\"API_KEY\"]"},
     {"name": "a url in a diff", "input": "+    let url = \"https://example.com/path?x=1\";"},
     {"name": "plain code", "input": "fn parse(input: &str) -> Result<Ast, Error> {\n    tokenize(input)?.parse()\n}"},
-    {"name": "a vault placeholder", "input": "OPENAI_API_KEY=__openai_api_key__"},
+    {"name": "a credential placeholder", "input": "OPENAI_API_KEY=__openai_api_key__"},
     {"name": "a git sha", "input": "commit 9dc51f7a8b3c4d5e6f708192a3b4c5d6e7f80912"}
   ]
 }

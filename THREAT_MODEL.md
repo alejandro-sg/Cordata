@@ -130,15 +130,14 @@ credential-shaped token, and `--history` scans every blob.
 - **Unix sockets** only in its project, mDNSResponder's for name lookups, and its own run's bus; the shared temporary
   folders' sockets (tmux, IDEs, launchd's per-login ones) are shut;
 - **a scrubbed environment** and no provider key;
-- **a network route you chose**: `orchestrator.egress`'s own allow-only proxy (below), an Agent Vault proxy
-  (`vault.enabled`), or a direct route that you allow knowingly (`--allow-direct`, `vault.allowDirect`); with none the
-  run is refused before it starts;
+- **one network route**: the run's own allow-only proxy per CLI family (below), holding each worker to its family's
+  hosts plus what `orchestrator.egress` adds; a direct route only for a run started with `--allow-direct`, which warns;
 - **H-09 egress rules on macOS** (`sandbox_seatbelt::egress`, harness RFC M9c): Seatbelt cannot match a hostname
   (a `remote ip` host must be `*` or `localhost`), so a rule set compiles to the offline profile plus one route to the
   egress proxy, and the proxy decides each host with the same matcher. The offline profile's open loopback is taken
   away (with a TCP proxy only its port stays), and the route may not name a socket every profile shuts (DNS, Docker,
-  launchd). A rule set that ties or does not parse loads nothing, on macOS and on the box. `cordata run` uses it when
-  `orchestrator.egress` lists rules: the run's proxy holds its port on `127.0.0.1` and `[::1]` (the route matches
+  launchd). A rule set that ties or does not parse loads nothing, on macOS and on the box. `cordata run` uses it for every
+  run without `--allow-direct`: the run's proxy holds its port on `127.0.0.1` and `[::1]` (the route matches
   both), and the worker's Unix sockets under the temporary folders shut too (a tmux server or IDE there would run
   commands outside the sandbox), leaving the project's and the run's bus;
 - **checkpoints** before each step in a shadow git repository, and copy-on-write sandboxes for parallel waves, harvested
