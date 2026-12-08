@@ -15,7 +15,6 @@ Index and operational invariants for coding agents working on Cordata. Keep this
 | `make cli` | Symlinks `cordata` binary to `~/.local/bin/cordata` |
 | `make skill` | Links the Claude Code skill `skills/cordata` (plan in Claude, build with `cordata run --plan`) into `~/.claude/skills` |
 | `make tui-test` | Runs the Rust tests of the whole workspace (one root workspace: `crates/`, `apps/`) |
-| `cargo run -p harness-bench -- --check bench/baseline.json` | Hermetic token and repo-map baseline (scripted provider, synthetic fixtures); `--write` re-records it |
 | `cordata doctor` | Checks the built binaries, `cordata` on PATH, the `claude`, `agy` and `grok` CLIs, Ollama, the chat model's key, ripgrep, git, `orchestrator.pools`, the run's network route, settings, user hooks, the kill switch and stale docs. `cordata run` checks the Seatbelt sandbox itself before it starts |
 | `cordata doctor --docs` | Lists `ARCHITECTURE.md` / `docs/*.md` sections whose `<!-- covers: paths @ rev -->` files changed since review; `--stamp` marks them reviewed at HEAD, `--suggest` proposes `covers:` paths for unmarked sections from the repo map |
 | `make secrets` | Scans workspace for exposed API keys, tokens, or credentials (`cordata-secrets`) |
@@ -27,8 +26,8 @@ Index and operational invariants for coding agents working on Cordata. Keep this
 
 ## 2. Invariants & Persistent Gotchas
 
-1. **Rust only**: the agent, orchestrator, ledger and checkpoints are Rust (`crates/`, `apps/`). No Python, no Discord, no daemon (exceptions: the per-run egress proxy `harness-egress` for the coding workers, which lives as long as its run, and the ntfy server on a Cordata box). `proto/` holds only a shared test fixture.
-2. **Zero Plaintext Secrets**: Never write API keys or tokens into `.env`, code, or tests. Keys reside in the laptop's Keychain (`make key`, `scripts/store-key.sh`), or in memory or `systemd-creds` on a Cordata box, pushed from that Keychain.
+1. **Rust only**: the agent, orchestrator, ledger and checkpoints are Rust (`crates/`, `apps/`). No Python, no Discord, no daemon (exceptions: the per-run egress proxy `harness-egress` for the coding workers, which lives as long as its run). `proto/` holds only a shared test fixture.
+2. **Zero Plaintext Secrets**: Never write API keys or tokens into `.env`, code, or tests. Keys reside in the Keychain (`make key`, `scripts/store-key.sh`).
 3. **No Unfenced File Reads**: Files over 1,200 lines are read as an outline first (`OUTLINE_LINES`, `crates/harness-core/src/tool.rs`). Tool output over 6,000 characters is offloaded to `~/.cordata/offloaded/` (`DEFAULT_OFFLOAD_CHARS`, `crates/harness-context/src/offload.rs`). Colocated self-contained pods under 1,200 lines are preferred for maximum LLM attention locality.
 4. **Hermetic Testing**: `cargo test` must pass offline with no model and no provider key. Tests that need a real CLI or sandbox skip when it is absent.
 5. **No Hallucinated Binary Behavior**: Use the `rea` MCP server (`inspect_macho`, `inspect_signature`) to verify native arm64 Mach-O binaries, load commands, and entitlements. Do not decompile whole multi-hundred-megabyte binaries with Hopper (`search_strings` times out at 330s).

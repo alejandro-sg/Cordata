@@ -8,8 +8,7 @@ resume, forget, model and mode switches, cancel, shutdown), `AppEvent`, the perm
 (`policy`), saved sessions (`history`) and the native engine (`native/`). It is not an outside entry point: no crate
 outside this workspace builds on it.
 
-**Sandbox**: the engine picks `SeatbeltSandbox` on macOS (cargo feature `mac`, default) or `LinuxSandbox` on Linux
-(`linux`), and fails closed when no platform sandbox is enabled.
+**Sandbox**: the engine picks `SeatbeltSandbox` on macOS (cargo feature `mac`, default) and fails closed elsewhere.
 
 ## Seams inside the workspace
 
@@ -19,13 +18,11 @@ These traits are how the workspace's own crates plug into each other; each has a
 |---|---|---|
 | A tool | `Tool` (`spec`, `kind`, `plan`) | `harness-core` (the built-ins are `harness-tools`) |
 | A model provider | `Provider` | `harness-core`, `harness-providers` |
-| Running commands confined | `Sandbox` | `harness-sandbox` (`sandbox-seatbelt`, `sandbox-linux`) |
+| Running commands confined | `Sandbox` | `harness-sandbox` (`sandbox-seatbelt`) |
 | Copying trees cheaply | `CowCopy` | `harness-sandbox` (`isolation-cow`) |
 | Authenticating a local socket peer | `PeerAuth` | `harness-sandbox` |
 | Fetching a secret | `CredentialSource` | `harness-security` |
 | Storing sessions or runs | `SessionStore` / `RunStore` | `harness-store` (`store-sqlite`) |
 | A CLI agent | `Dialect` + `LineParser` | `worker-cli` |
-| Reaching a run elsewhere | `Transport` (`StreamTransport`, `SshStdio`) | `harness-orchestra`, `remote-ssh` |
-| An EC2 box | `Ec2Api` (`Ec2Provisioner`) | `remote-ec2` |
 | Notifying the person | `Notifier` | `harness-notify` |
 | Watching a run | `Observer` | `harness-orchestra` |

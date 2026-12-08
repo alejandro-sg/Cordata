@@ -4,7 +4,7 @@
 use super::*;
 
 #[allow(clippy::too_many_arguments)]
-pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, max_usd: Option<f64>, allow_weaker: bool, direction: Option<String>, redo_step: Option<String>, as_json: bool, foreground: bool) -> i32 {
+pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, max_usd: Option<f64>, allow_weaker: bool, direction: Option<String>, redo_step: Option<String>, as_json: bool) -> i32 {
     let started = std::time::Instant::now();
     let environ: HashMap<String, String> = harness_security::env::vars();
     if allow_direct {
@@ -44,15 +44,9 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         return 2;
     }
     if machine::TERMINAL.contains(&record.state.as_str()) {
-        let code = finish(&record, as_json, "");
-        if foreground {
-            disable_run_unit(run_id);
-            return 0;
-        }
-        return code;
+        return finish(&record, as_json, "");
     }
     let cwd = PathBuf::from(&record.cwd);
-    let goal = record.goal.clone();
     let settings = settings_for(&cwd);
     let mut run_config = config::run_config(&settings);
     if let Some(then) = &record.config {
@@ -89,14 +83,13 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         Err(e) => { eprintln!("cordata-run: {e}"); return 2; }
     };
     // The lock is taken before anything is touched or bound, so two resumes started together cannot both drive the run.
-    let runner = match crate::idle::RunnerMarker::acquire(&home, run_id) {
+    let runner = match crate::runner::RunnerMarker::acquire(&home, run_id) {
         Ok(runner) => runner,
-        Err(crate::idle::NotRunner::AlreadyRunning) => {
+        Err(crate::runner::NotRunner::AlreadyRunning) => {
             eprintln!("cordata-run: {run_id} already has a running process");
-            // Under its unit, another live runner is not a failure to restart (that would burn the start limit).
-            return if foreground { 0 } else { 1 };
+            return 1;
         }
-        Err(crate::idle::NotRunner::Unusable(why)) => {
+        Err(crate::runner::NotRunner::Unusable(why)) => {
             eprintln!("cordata-run: cannot lock {run_id} ({why}); not resuming it unlocked");
             return 1;
         }
@@ -162,39 +155,9 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
         let _ = record_tx.send(machine.record.clone());
     });
 
-    let box_home = home.clone();
-    let (code, settled) = StartedRun { run_id: run_id.to_owned(), handle, events_file, record_rx, interrupt_tx: Some(interrupt_tx), ledger, checkpoints, home, started, runner, _proxy: proxy }
+    let (code, _) = StartedRun { run_id: run_id.to_owned(), handle, events_file, record_rx, interrupt_tx: Some(interrupt_tx), ledger, checkpoints, home, started, runner, _proxy: proxy }
         .finish_stream_state(as_json, true)
         .await;
-    // A run that came in as a bundle (R2) publishes its result for `cordata remote pull`; agents never push.
-    if matches!(settled.as_deref(), Some("done" | "to_review")) {
-        match crate::remote_run::publish_result(&box_home, run_id, &goal) {
-            Ok(Some(commit)) => eprintln!("cordata-run: {run_id} published as refs/cordata/runs/{run_id} ({commit})"),
-            Ok(None) => {}
-            Err(e) => eprintln!("cordata-run: {run_id} finished but its result was not published: {e}"),
-        }
-    }
-    if foreground && let Some(state) = settled.as_deref() {
-        if machine::TERMINAL.contains(&state) {
-            disable_run_unit(run_id);
-        }
-        // Under systemd `Restart=on-failure`, exit 0 when the run cleanly settled or parked so only crashes restart.
-        if machine::TERMINAL.contains(&state) || crate::idle::IDLE_STATES.contains(&state) {
-            return 0;
-        }
-    }
     code
 }
 
-fn disable_run_unit(run_id: &str) {
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("NOTIFY_SOCKET").is_some() {
-        let _ = std::process::Command::new("systemctl")
-            .args(["--user", "disable", &format!("cordata-run@{run_id}.service")])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-    let _ = run_id;
-}

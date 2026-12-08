@@ -6,7 +6,6 @@
 //! `target/`, not a release profile) stays silent unless `CORDATA_NOTIFY=on`, so test runs never fill
 //! Notification Center. `CORDATA_NOTIFY=off` silences every backend here.
 
-pub mod ntfy;
 
 use harness_ui_model::Notification;
 

@@ -58,8 +58,6 @@ Cordata — AI Coding Assistant & Autonomous Orchestrator
   cordata answer RUN_ID "TEXT"     Answer a question from a blocked step
   cordata attach RUN_ID            Follow a detached run (cordata run --detach) until it stops
   cordata board RUN_ID [--upto N]  The run as a team: lanes, members, posts, waits, stalls (--json)
-  cordata remote init|start|status|pull|destroy  A Cordata box on EC2: cost first, then your yes
-  cordata export RUN_ID            A run as OpenTelemetry GenAI spans (JSON)
   cordata doctor                   Check the CLIs, providers and settings Cordata leans on
   cordata statusline               Claude Code's statusLine command (records Claude's usage for routing)
   cordata tui [OPTIONS]            The terminal client with its own options
@@ -73,7 +71,7 @@ fi
 
 case "${1:-}" in
   doctor) bin="$(built cordata-doctor)"; shift; exec "$bin" "$@" ;;
-  run|status|show|review|land|reject|board|resume|pause|stop|answer|attach|export|remote|relay|statusline) exec "$(built cordata-run)" "$@" ;;
+  run|status|show|review|land|reject|board|resume|pause|stop|answer|attach|relay|statusline) exec "$(built cordata-run)" "$@" ;;
   tui|chat) shift; exec "$(built acp-tui)" "$@" ;;
   ""|-*) exec "$(built acp-tui)" "$@" ;;
   *)

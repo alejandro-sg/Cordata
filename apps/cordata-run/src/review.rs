@@ -81,7 +81,7 @@ pub fn review_text(record: &RunRecord, mine: &[String], others: &[String], stat:
     match handed_off(record) {
         Some(h) if h.get("landed").is_some() => out.push(format!("landed as {}", h["landed"].as_str().unwrap_or("?"))),
         Some(_) => out.push(format!("rejected; cordata reject {id} --undo puts the files back")),
-        None if crate::idle::EXECUTING.contains(&record.state.as_str()) => out.push(format!("still running ({}): cordata attach {id} waits for it; land or reject once it stops", record.state)),
+        None if crate::runner::EXECUTING.contains(&record.state.as_str()) => out.push(format!("still running ({}): cordata attach {id} waits for it; land or reject once it stops", record.state)),
         None => out.push(format!("land: cordata land {id} (commit as \"{}\") · reject: cordata reject {id} (restore the checkpoint)", commit_subject(&record.goal))),
     }
     out.join("\n")
@@ -231,7 +231,7 @@ pub fn reject_cmd(run_id: &str, undo: bool) -> i32 {
         Err(code) => return code,
     };
     let home = cordata_home(&harness_security::env::vars());
-    if crate::idle::EXECUTING.contains(&loaded.record.state.as_str()) && crate::idle::runner_alive(&home, run_id) == Some(true) {
+    if crate::runner::EXECUTING.contains(&loaded.record.state.as_str()) && crate::runner::runner_alive(&home, run_id) == Some(true) {
         eprintln!("cordata reject: {run_id} is still running; stop it first: cordata stop {run_id}");
         return 1;
     }

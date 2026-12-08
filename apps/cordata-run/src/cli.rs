@@ -91,7 +91,7 @@ pub struct StartedRun {
     checkpoints: Arc<GitCheckpoints>,
     home: PathBuf,
     started: std::time::Instant,
-    runner: crate::idle::RunnerMarker,
+    runner: crate::runner::RunnerMarker,
     /// This run's egress proxies, one per CLI family, served for as long as the run is.
     _proxy: crate::egress::RunRoute,
 }
@@ -415,7 +415,7 @@ pub fn start_run(args: RunArgs, environ: HashMap<String, String>) -> Result<Star
         .unwrap_or_else(|| format!("run-{}", machine::short_id()));
     let events_file = events_path(&home, &run_id);
     // Kept on StartedRun across finish_stream so runner.pid stays alive for the whole run (R4).
-    let runner = crate::idle::RunnerMarker::new(&home, &run_id);
+    let runner = crate::runner::RunnerMarker::new(&home, &run_id);
     let control_file = machine::artifacts_dir(&home, &run_id).join("control.ndjson");
     let config = run_args_to_config(&args, config::run_config(&settings));
     let workers = config::workers(&settings, &environ, &proxy);

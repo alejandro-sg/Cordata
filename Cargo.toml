@@ -1,14 +1,14 @@
 # One workspace for Cordata (harness RFC M1a): library crates under crates/, hosts and tools under apps/.
 #
 #   crates/  harness, harness-*, cordata-guard, cordata-orchestrator, cordata-view, isolation-cow, peer-bus,
-#            pipeline-coding, remote-ec2, remote-ssh, sandbox-linux, sandbox-seatbelt, store-sqlite, worker-*
+#            pipeline-coding, sandbox-seatbelt, store-sqlite, worker-*
 #   apps/    cordata-run, acp-tui, cordata-doctor,
 #            cordata-quota, cordata-theme
 [workspace]
 resolver = "3"
 members = [
     "crates/harness", "crates/cordata-guard",
-    "crates/cordata-orchestrator", "crates/harness-repomap", "crates/remote-ec2", "crates/remote-ssh", "crates/harness-review", "crates/harness-routing", "crates/cordata-view", "crates/harness-bench", "crates/harness-checkpoints", "crates/harness-context", "crates/harness-egress", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-notify", "crates/harness-ui-model", "crates/harness-tools", "crates/isolation-cow", "crates/peer-bus", "crates/pipeline-coding", "crates/sandbox-linux", "crates/sandbox-seatbelt", "crates/store-sqlite", "crates/worker-cli", "crates/worker-native",
+    "crates/cordata-orchestrator", "crates/harness-repomap", "crates/harness-review", "crates/harness-routing", "crates/cordata-view", "crates/harness-checkpoints", "crates/harness-context", "crates/harness-egress", "crates/harness-core", "crates/harness-mcp", "crates/harness-orchestra", "crates/harness-protocol", "crates/harness-providers", "crates/harness-sandbox", "crates/harness-security", "crates/harness-store", "crates/harness-notify", "crates/harness-ui-model", "crates/harness-tools", "crates/isolation-cow", "crates/peer-bus", "crates/pipeline-coding", "crates/sandbox-seatbelt", "crates/store-sqlite", "crates/worker-cli", "crates/worker-native",
     "apps/acp-tui", "apps/cordata-doctor", "apps/cordata-quota", "apps/cordata-run", "apps/cordata-theme",
 ]
 
@@ -46,10 +46,6 @@ tree-sitter-go = "0.23"
 # Optional semantic layer of the repo map: static Model2Vec embeddings, loaded from a local folder only (no hub client).
 model2vec-rs = { version = "0.4", default-features = false, features = ["fancy-regex", "local-only"] }
 toml = "0.8"
-# The EC2 provisioner's AWS adapter (crates/remote-ec2, feature `aws`; harness RFC R1). Laptop only.
-aws-config = { version = "1.13", default-features = false, features = ["rt-tokio", "default-https-client", "behavior-version-latest", "sso"] }
-aws-credential-types = "1.3"
-aws-sdk-ec2 = { version = "1.283", default-features = false, features = ["rt-tokio", "default-https-client", "behavior-version-latest"] }
 serde_yaml = "0.9"
 # Checkpoint store keys: the shadow repository directory is the first 16 hex chars of the project path's SHA-1.
 sha1 = "0.10"

@@ -85,9 +85,6 @@ enum Command {
         /// detach run into background session (setsid) so it survives terminal closure
         #[arg(long)]
         detach: bool,
-        /// run on a box instead (default name `box`): the project goes over as a git bundle; `cordata remote pull` brings the result back
-        #[arg(long, value_name = "BOX", num_args = 0..=1, default_missing_value = "box")]
-        remote: Option<String>,
     },
     /// pool headroom, recent runs and handoffs
     Status {
@@ -169,38 +166,6 @@ enum Command {
         redo_step: Option<String>,
         #[arg(long)]
         json: bool,
-        /// started by its systemd unit: say READY=1 and WATCHDOG=1 to $NOTIFY_SOCKET while resuming (remote box)
-        #[arg(long)]
-        foreground: bool,
-    },
-    /// the login shell of a box: runs only status, show, attach, board, answer, pause, stop, pull and receive-bundle (`ssh box -- …`)
-    #[command(name = "serve-ssh", hide = true)]
-    ServeSsh {
-        #[arg(short = 'c')]
-        command: Option<String>,
-    },
-    /// a box's idle rule: exit 0 when nothing has kept the box up for --idle-min minutes (the root timer then stops it)
-    #[command(name = "idle-check", hide = true)]
-    IdleCheck {
-        #[arg(long, default_value_t = 15)]
-        idle_min: u32,
-        #[arg(long, default_value_t = 30)]
-        parked_min: u32,
-        /// only decide (the timer's form); the check never stops anything itself
-        #[arg(long)]
-        decide_only: bool,
-    },
-    /// write a box's systemd units (first boot, as root, into the given folders)
-    #[command(name = "install-box", hide = true)]
-    InstallBox {
-        #[arg(long, default_value_t = 15)]
-        idle_min: u32,
-        #[arg(long)]
-        system_dir: PathBuf,
-        #[arg(long)]
-        user_dir: PathBuf,
-        #[arg(long, default_value = "/usr/local/bin/cordata-run")]
-        cordata_run: String,
     },
     /// pause a running run at its next safe point
     Pause {
@@ -227,11 +192,6 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// a Cordata box on EC2: init (cost first, then your yes), start, status, pull, destroy
-    Remote {
-        #[command(subcommand)]
-        command: cordata_run::remote::RemoteCommand,
-    },
     /// Claude Code's statusLine command: records Claude's usage windows for routing, notifies at 80 % and 95 %
     Statusline,
     /// the status line's old name (`relay statusline`), still in existing ~/.claude/settings.json files
@@ -239,13 +199,6 @@ enum Command {
     Relay {
         #[command(subcommand)]
         command: RelayCommand,
-    },
-    /// export a run as OpenTelemetry GenAI spans
-    Export {
-        #[arg(value_parser = run_id_arg)]
-        run_id: String,
-        #[arg(long)]
-        otlp: bool,
     },
 }
 
@@ -258,107 +211,7 @@ enum RelayCommand {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     harness::policy::enforce_cordata_home();
-    // As a box's login shell (R2, Q27), sshd and Tailscale SSH start this binary as `cordata-run -c COMMAND`, or as
-    // `-cordata-run` for an interactive login: both go to the allowlist, before anything else is parsed.
-    let argv: Vec<String> = std::env::args().collect();
-    if argv.len() == 3 && argv[1] == "-c" {
-        return ExitCode::from(
-            u8::try_from(cordata_run::serve_ssh::serve_ssh_cmd(Some(&argv[2]))).unwrap_or(1),
-        );
-    }
-    if argv.first().is_some_and(|a| a.starts_with('-')) {
-        return ExitCode::from(
-            u8::try_from(cordata_run::serve_ssh::serve_ssh_cmd(None)).unwrap_or(1),
-        );
-    }
     let code = match Cli::parse().command {
-        Command::Run {
-            remote: Some(host),
-            goal,
-            plan,
-            cwd,
-            run_id,
-            workers,
-            dispatch,
-            allow_direct,
-            max_usd,
-            max_rounds,
-            max_parallel,
-            no_harden,
-            review_plan,
-            no_research,
-            no_conformance,
-            no_tier2,
-            no_step_check,
-            no_screen,
-            json,
-            land,
-            detach,
-            ..
-        } => {
-            let ignored: Vec<&str> = [
-                (workers.is_some(), "--workers"),
-                (dispatch.is_some(), "--dispatch"),
-                (allow_direct, "--allow-direct"),
-                (max_usd.is_some(), "--max-usd"),
-                (max_rounds.is_some(), "--max-rounds"),
-                (max_parallel.is_some(), "--max-parallel"),
-                (no_harden, "--no-harden"),
-                (review_plan, "--review-plan"),
-                (no_research, "--no-research"),
-                (no_conformance, "--no-conformance"),
-                (no_tier2, "--no-tier2"),
-                (no_step_check, "--no-step-check"),
-                (no_screen, "--no-screen"),
-                (json, "--json"),
-                (land.is_some(), "--land"),
-                (detach, "--detach"),
-            ]
-            .into_iter()
-            .filter_map(|(set, flag)| set.then_some(flag))
-            .collect();
-            if !ignored.is_empty() {
-                eprintln!(
-                    "cordata run --remote: note: {} apply to local runs only and are ignored on the box",
-                    ignored.join(", ")
-                );
-            }
-            if plan.is_some() {
-                eprintln!("cordata run --remote: --plan is for local runs only");
-                return ExitCode::from(2);
-            }
-            let goal = goal.unwrap_or_default();
-            let cwd = cwd
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-            let id = run_id
-                .unwrap_or_else(|| format!("run-{}", cordata_orchestrator::machine::short_id()));
-            match cordata_run::remote_run::send(
-                &cordata_run::remote_run::Ssh::default(),
-                &host,
-                &cwd,
-                &goal,
-                &id,
-            ) {
-                Ok(sent) => {
-                    println!("{} started on {host} from {}", sent.run, sent.commit);
-                    if !sent.left_behind.is_empty() {
-                        println!("  Left on this machine: {}", sent.left_behind.join(", "));
-                    }
-                    println!("  ssh {host} -- attach {}   watch it", sent.run);
-                    println!(
-                        "  cordata remote pull {} --name {host}   its result, as the branch cordata/{}",
-                        sent.run, sent.run
-                    );
-                    0
-                }
-                Err(e) => {
-                    eprintln!(
-                        "cordata run --remote: {e} (is the box up? `cordata remote start --name {host}`)"
-                    );
-                    1
-                }
-            }
-        }
         Command::Run {
             goal,
             plan,
@@ -382,7 +235,6 @@ async fn main() -> ExitCode {
             session_id,
             land,
             detach,
-            remote: None,
         } => {
             let project = cwd.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             // A given plan is checked here, before a run starts or detaches, so its problems reach the caller.
@@ -515,8 +367,6 @@ async fn main() -> ExitCode {
             };
             cordata_run::statusline::main(&home)
         }
-        Command::Remote { command } => cordata_run::remote::remote_cmd(command).await,
-        Command::Export { run_id, otlp } => show::export_cmd(&run_id, otlp),
         Command::Board { run_id, upto, json } => cordata_run::board::board_cmd(&run_id, upto, json),
         Command::Review { run_id, stat } => cordata_run::review::review_cmd(&run_id, stat),
         Command::Land { run_id } => cordata_run::review::land_cmd(&run_id),
@@ -530,41 +380,7 @@ async fn main() -> ExitCode {
             direction,
             redo_step,
             json,
-            foreground,
         } => {
-            if foreground && let Some(socket) = remote_ssh::notify::socket_from_env() {
-                // READY means the process is up with valid arguments; a run that fails to load exits non-zero, which
-                // systemd sees and restarts.
-                let _ = remote_ssh::notify::ready(&socket);
-                if let Some(every) = remote_ssh::notify::watchdog_every() {
-                    // The watchdog catches a hung runtime, not a quiet worker: a task on the run's own runtime beats a
-                    // heartbeat, and a separate thread says WATCHDOG=1 only while that heartbeat is fresh.
-                    let beat = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-                    let start = std::time::Instant::now();
-                    let beater = beat.clone();
-                    tokio::spawn(async move {
-                        let mut tick =
-                            tokio::time::interval(std::time::Duration::from_secs(5).min(every));
-                        loop {
-                            tick.tick().await;
-                            beater.store(
-                                start.elapsed().as_millis() as u64,
-                                std::sync::atomic::Ordering::Relaxed,
-                            );
-                        }
-                    });
-                    std::thread::spawn(move || {
-                        loop {
-                            std::thread::sleep(every);
-                            let age = start.elapsed().as_millis() as u64
-                                - beat.load(std::sync::atomic::Ordering::Relaxed);
-                            if age < every.as_millis() as u64 + 5_000 {
-                                let _ = remote_ssh::notify::alive(&socket);
-                            }
-                        }
-                    });
-                }
-            }
             cli::resume(
                 &run_id,
                 workers,
@@ -574,25 +390,9 @@ async fn main() -> ExitCode {
                 direction,
                 redo_step,
                 json,
-                foreground,
             )
             .await
         }
-        Command::ServeSsh { command } => cordata_run::serve_ssh::serve_ssh_cmd(command.as_deref()),
-        Command::IdleCheck {
-            idle_min,
-            parked_min,
-            decide_only: _,
-        } => cordata_run::idle::idle_check_cmd(cordata_run::idle::IdleConfig {
-            idle_min: f64::from(idle_min),
-            parked_min: f64::from(parked_min),
-        }),
-        Command::InstallBox {
-            idle_min,
-            system_dir,
-            user_dir,
-            cordata_run,
-        } => cordata_run::idle::install_box_cmd(idle_min, &system_dir, &user_dir, &cordata_run),
         Command::Pause { run_id } => control_cmd(&run_id, "pause"),
         Command::Stop { run_id } => control_cmd(&run_id, "cancel"),
         Command::Answer { run_id, text } => {
@@ -605,7 +405,6 @@ async fn main() -> ExitCode {
                 Some(text),
                 None,
                 false,
-                false,
             )
             .await
         }
@@ -616,7 +415,7 @@ async fn main() -> ExitCode {
 /// A run id names a directory under `~/.cordata/orchestrator`: letters, digits, `-` and `_` only, so it cannot
 /// point anywhere else.
 fn run_id_arg(id: &str) -> Result<String, String> {
-    if cordata_run::serve_ssh::valid_run_id(id) {
+    if (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         Ok(id.to_owned())
     } else {
         Err("a run id uses only letters, digits, '-' and '_'".into())

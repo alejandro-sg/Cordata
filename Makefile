@@ -1,4 +1,4 @@
-.PHONY: install check check-offline tui tui-build tui-test key check-key secrets hooks verify bench install-cli cli skill
+.PHONY: install check check-offline tui tui-build tui-test key check-key secrets hooks verify install-cli cli skill
 
 # One workspace (Cargo.toml at the root, harness RFC M1a); `tui-test` tests all of it, so a new crate is in it the day
 # it is added.
@@ -24,12 +24,12 @@ check-offline:
 tui:
 	@cargo run -q -p acp-tui -- $(ARGS)
 
-# Only the packages that ship a binary `cordata` runs: a whole-workspace build also links the bench
-# tool, and lets one binary's features leak into the others.
+# Only the packages that ship a binary `cordata` runs: a whole-workspace build also links test-only
+# code, and lets one binary's features leak into the others.
 BIN_PKGS := -p acp-tui -p cordata-run -p cordata-doctor -p peer-bus -p cordata-guard
 
 tui-build:
-	@cargo build --release $(BIN_PKGS) --features cordata-run/aws
+	@cargo build --release $(BIN_PKGS)
 
 tui-test:
 	@cargo test $(TUI_PKGS)
@@ -52,10 +52,6 @@ hooks:
 
 verify:
 	@scripts/verify.sh $(ARGS)
-
-# Release-build timings of the hot paths (scripts/bench.sh): redaction, frame draw, session save, MCP start, cold start.
-bench:
-	@scripts/bench.sh
 
 # Put `cordata` on your PATH (a symlink in ~/.local/bin)
 install-cli cli:

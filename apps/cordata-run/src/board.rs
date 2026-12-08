@@ -2,7 +2,7 @@
 //! `harness-ui-model` from the run's plan and its `events.ndjson`. Nothing here decides a state.
 //!
 //! Fail closed: an event line that does not parse, or a post of an unknown kind, is an error, not a skipped line.
-//! For live local runs (without `--upto`), [`crate::idle::runner_alive`] reports whether `<run>/runner.pid` is alive so
+//! For live local runs (without `--upto`), [`crate::runner::runner_alive`] reports whether `<run>/runner.pid` is alive so
 //! running steps show as moving rather than unknown; missing records stay unknown and remote runs never inspect local PIDs.
 
 use std::path::PathBuf;
@@ -63,7 +63,7 @@ pub fn board_cmd(run_id: &str, upto: Option<u64>, as_json: bool) -> i32 {
         Some(n) => replay(run_id, &plan, quiet, &events, n),
         None => {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs_f64());
-            let alive = if is_remote { None } else { crate::idle::runner_alive(&home, run_id) };
+            let alive = if is_remote { None } else { crate::runner::runner_alive(&home, run_id) };
             replay(run_id, &plan, quiet, &events, u64::MAX).map(|mut b| {
                 b.report_runner(alive, now);
                 b

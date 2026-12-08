@@ -27,38 +27,7 @@ cordata resume <run_id>   # continue a paused or interrupted run (refused if you
                           # unless you pass --allow-weaker-guards; other changed settings are recorded as a warning)
 ```
 
-On a Cordata box (remote mode, harness RFC R2-R4) the same binary is also the login
-shell and the idle check:
-
-```bash
-cordata-run -c "status --json"        # what `ssh box -- status --json` runs: only status, show, attach, board, answer,
-                                      # pause, stop, pull and receive-bundle pass (`serve-ssh`); `answer RUN ASK TEXT` needs the
-                                      # question's ask id; `receive-bundle RUN` reads a goal line and a git bundle on stdin
-cordata-run idle-check --decide-only  # exit 0 when nothing kept the box up for 15 min (the root timer then powers off)
-cordata-run install-box --system-dir … --user-dir …   # first boot: the run, target and idle units
-```
-
-From the laptop, `cordata remote` manages the box (built with the `aws` feature by `make tui-build`; AWS credentials
-from the Keychain pair or `--sso-profile` only):
-
-```bash
-cordata remote init --security-group sg-… --binaries-url https://… --binaries-sha256 …   # shows the cost, asks, launches
-cordata remote start      # starts a stopped box, waits for it on the tailnet; its runs come back from their units
-cordata remote status     # running / stopped and today's cost line (a lower bound: the box's own stops are not reported)
-cordata remote destroy    # asks; refused while `status --json`'s `open_runs` lists any run, unless --force
-cordata run --remote -- "goal"   # the project as a git bundle (HEAD plus a WIP snapshot of tracked edits) to the box
-cordata remote pull RUN   # the box's result into the local branch cordata/RUN; you review and merge it yourself
-```
-
-The box record is kept as `remote_box` events in `state.db`. The one-time Tailscale key is read from the Keychain
-(`cordata-tailscale-authkey`) only after the yes. On the box, `receive-bundle` takes the bundle into the mirror as `refs/cordata/in/RUN`, checks it out in its own
-worktree, saves a fresh run record and starts `cordata-run@RUN` (which resumes it, and comes back after a reboot). When
-the run settles done or to review, the box commits the worktree and publishes `refs/cordata/runs/RUN` on top of what
-came in, through the worktree's git folder as recorded at checkout, with no hooks or fsmonitor (a worker can rewrite
-the worktree's `.git`). A receive that fails part way leaves no worktree or ref, and its record settles failed; nothing is pushed anywhere, and no git credential is on the box. Not built yet: pushing secrets into the box
-(a box whose runs need one is refused at `start`).
-
-`idle-check` caps every box-keeping condition. A run's runner holds an exclusive `flock` on `runner.lock` for as long as its process lives (the kernel drops it on any death, so a recycled pid never looks alive, and a second `resume` is refused, as is one whose lock file cannot be used or whose record changed between its read and the lock); `runner.pid` is cleared only when the run settles cleanly, so a crashed runner stays visible and counts as idle. A run with no recorded progress (record update or step event) for 4 h stops keeping the box up even behind a live runner. `attach --json` clients age out 30 min after their last control command. `cordata-run@.service` has no `RuntimeMaxSec` (systemd counts it as a failure and `Restart=on-failure` would loop); `resume --foreground` exits 0 once settled or parked, or when another runner already drives the run, so only unexpected crashes restart, and SIGTERM (power-off, `systemctl stop`) leaves the run as last saved, not terminal, with its unit still enabled, so it resumes at the next boot (Ctrl+C still cancels).
+A run's runner holds an exclusive `flock` on `runner.lock` for as long as its process lives (the kernel drops it on any death, so a recycled pid never looks alive, and a second `resume` is refused, as is one whose lock file cannot be used or whose record changed between its read and the lock); `runner.pid` is cleared only when the run settles cleanly, so a crashed runner stays visible.
 
 A run needs no network setting: each coding CLI family gets an allow-only proxy the run serves, holding it to its own
 hosts (Claude Code `api.anthropic.com`, `claude.ai`, `platform.claude.com`; agy `*.googleapis.com`, all on 443), plus
@@ -86,8 +55,7 @@ first).
 
 `cordata show <run_id> --step <id>` prints that step's tape, the scrubbed, size-capped event log each worker attempt writes
 to `~/.cordata/orchestrator/<run_id>/steps/<step>-<attempt>.ndjson`; add `--attempt N` for an earlier attempt and
-`--follow` to tail it while the step runs. `show <run_id> --timeline` draws the run as a waterfall of spans, and
-`cordata export <run_id> --otlp` writes the run as OpenTelemetry GenAI spans (a local file; Cordata sends nothing).
+`--follow` to tail it while the step runs. `show <run_id> --timeline` draws the run as a waterfall of spans.
 
 `run --land review` finishes the run in `to_review` instead of `done`, with the work left in the project for you to read
 (the default, `--land all`, is the old behavior). `run --detach` prints the run id and starts the run in its own session (`setsid`), with console output in
@@ -97,9 +65,7 @@ events, `events.ndjson`, scrubbed and capped at 16 MiB, as NDJSON after a `Hello
 within 10 s, and `ControlCommand` lines it writes to stdin go to the run's control file), and a macOS notification says when it
 finishes, needs you (`paused`, `usage_low`), is ready to review or stops (from a release build; a debug or test build
 stays silent unless `CORDATA_NOTIFY=on`, `harness-notify`). The notification names only the run id and
-state. A phone push (ntfy, R3) also goes out when `CORDATA_NTFY_SERVER` (an `https://` URL) and `CORDATA_NTFY_TOPIC`
-are set and the unit carries the access token as the systemd credential `ntfy-token`; the token is never read from
-the environment. `cordata pause|stop <run_id>` write one control line for a run that exists and has not ended.
+state. `cordata pause|stop <run_id>` write one control line for a run that exists and has not ended.
 `cordata resume` picks up a run whose process is gone. Keep Antigravity to attended runs: Google does not support
 unattended background use on consumer plans. `--session-id` ties a run
 to the chat thread that started it (`/run` in the chat passes it).
@@ -317,7 +283,7 @@ A stall is one of three rules with its reason and the event seqs that prove it: 
 `quiet_after_s`), `UpstreamFailed` (a dependency failed), `RunnerGone` (the host reports no runner and nothing happened
 for `quiet_after_s`). Asking the person, paused, waiting on a running step and a plan awaiting approval are not
 stalls. A post's text never changes a state; done comes only from `step_result`. An unknown event or post kind is an
-error; without a runner report (`runner.pid` locally; remote runs report from the box) a running step shows as unknown, never moving. `--upto N` replays: the
+error; without a runner report (`runner.pid`) a running step shows as unknown, never moving. `--upto N` replays: the
 board at seq N is the same reducer stopped there.
 
 ### Telling the person it is blocked (one way)
@@ -357,10 +323,9 @@ waves and `crates/harness-checkpoints` the checkpoint store. The `ollama` worker
 the step (edits inside the step's files, offline commands only for roles that change files, nothing else).
 `crates/pipeline-coding` also holds `lead.rs` (the lead's hand-in) and `artifacts.rs` (`plan.md`, `walkthrough.md`).
 `apps/cordata-run` is the command: `cli.rs` (run), `cli/resume.rs`, `preflight.rs` (the checks before a run starts),
-`review.rs` (`review`, `land`, `reject`), `routing.rs` (the execute phase's route hook), `egress.rs` (the run's allow-only proxies, one per CLI family), `remote_run.rs` (`run --remote`, `receive-bundle`, the published result and `remote pull`), `show.rs` (show, export), `direction.rs`,
+`review.rs` (`review`, `land`, `reject`), `routing.rs` (the execute phase's route hook), `egress.rs` (the run's allow-only proxies, one per CLI family), `show.rs`, `statusline.rs` (Claude Code's status line), `proc.rs` (bounded child processes), `direction.rs`,
 `display.rs` (`events.ndjson`) and `detach.rs` (the detached run's log, `caffeinate`, the notification, `attach` and
-`attach --json`), `idle.rs` (the box's idle rule and the runner lock), `serve_ssh.rs` (the box's login-shell allowlist)
-and `remote.rs` (`cordata remote`: the laptop's side of an EC2 box). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and
+`attach --json`) and `runner.rs` (the runner lock). `apps/cordata-quota` holds the quota pools, `crates/store-sqlite` the run records, events and
 handoffs.
 
 ## What a project teaches

@@ -42,8 +42,8 @@ pub fn status_data(ledger: &Ledger, limit: usize) -> Value {
                 run["progress"] = progress;
             }
             // A run in a working state whose process is gone has stopped, whatever its record says.
-            if crate::idle::EXECUTING.contains(&r.state.as_str())
-                && let Some(alive) = crate::idle::runner_alive(&home, &r.run_id)
+            if crate::runner::EXECUTING.contains(&r.state.as_str())
+                && let Some(alive) = crate::runner::runner_alive(&home, &r.run_id)
             {
                 run["runner_alive"] = json!(alive);
             }

@@ -1,4 +1,4 @@
-//! `show` and `export` inspection subcommands for `cordata-run`.
+//! `show` inspection subcommand for `cordata-run`.
 
 use cordata_orchestrator::machine;
 use harness_orchestra::plan::Plan;
@@ -278,69 +278,6 @@ pub fn show_timeline(run_id: &str, as_json: bool) -> i32 {
         let count = span.get("event_count").and_then(Value::as_i64).unwrap_or(0);
         println!("    ├─ ▷ {name:<24} ({dur:5.2}s) [{status}] {count} events");
     }
-    0
-}
-
-pub fn export_cmd(run_id: &str, _otlp: bool) -> i32 {
-    let home = cordata_home(&harness_security::env::vars());
-    let art_dir = machine::artifacts_dir(&home, run_id);
-    let trace_id = harness_orchestra::tape::trace_id_for_run(run_id);
-    let root_span_id = trace_id[..16].to_string();
-
-    let mut otlp_spans = Vec::new();
-    otlp_spans.push(json!({
-        "traceId": trace_id,
-        "spanId": root_span_id,
-        "name": "invoke_agent",
-        "kind": 1,
-        "attributes": [
-            {"key": "gen_ai.system", "value": {"stringValue": "cordata"}},
-            {"key": "gen_ai.operation.name", "value": {"stringValue": "orchestrator_run"}},
-        ]
-    }));
-
-    let steps_dir = art_dir.join("steps");
-    if let Ok(entries) = std::fs::read_dir(&steps_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("ndjson")
-                && let Ok(events) = harness_orchestra::tape::read_tape(&path)
-            {
-                for ev in events {
-                    let kind = ev.get("kind").and_then(Value::as_str).unwrap_or("");
-                    let span_id = ev.get("span_id").and_then(Value::as_str).unwrap_or(&root_span_id);
-                    if matches!(kind, "tool_use" | "result" | "prompt") {
-                        otlp_spans.push(json!({
-                            "traceId": trace_id,
-                            "spanId": span_id,
-                            "parentSpanId": root_span_id,
-                            "name": format!("execute_{kind}"),
-                            "kind": 3,
-                            "attributes": [
-                                {"key": "gen_ai.system", "value": {"stringValue": "cordata"}},
-                                {"key": "gen_ai.event.kind", "value": {"stringValue": kind}},
-                            ]
-                        }));
-                    }
-                }
-            }
-        }
-    }
-
-    let otlp = json!({
-        "resourceSpans": [{
-            "resource": {
-                "attributes": [
-                    {"key": "service.name", "value": {"stringValue": "cordata"}}
-                ]
-            },
-            "scopeSpans": [{
-                "scope": {"name": "cordata-orchestrator", "version": "0.5.0"},
-                "spans": otlp_spans
-            }]
-        }]
-    });
-    println!("{}", serde_json::to_string_pretty(&otlp).unwrap());
     0
 }
 

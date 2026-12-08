@@ -1,7 +1,7 @@
 # Threat Model
 
 What Cordata defends against, where the boundaries are, and what it does not cover. Cordata is one developer's tool
-that runs locally on your Mac (with optional self-stopping EC2 remote mode over Tailscale SSH): the only network
+that runs locally on your Mac: the only network
 traffic is to the model providers and the coding CLIs you configure.
 
 ## What is trusted
@@ -136,7 +136,7 @@ credential-shaped token, and `--history` scans every blob.
   (a `remote ip` host must be `*` or `localhost`), so a rule set compiles to the offline profile plus one route to the
   egress proxy, and the proxy decides each host with the same matcher. The offline profile's open loopback is taken
   away (with a TCP proxy only its port stays), and the route may not name a socket every profile shuts (DNS, Docker,
-  launchd). A rule set that ties or does not parse loads nothing, on macOS and on the box. `cordata run` uses it for every
+  launchd). A rule set that ties or does not parse loads nothing. `cordata run` uses it for every
   run without `--allow-direct`: the run's proxy holds its port on `127.0.0.1` and `[::1]` (the route matches
   both), and the worker's Unix sockets under the temporary folders shut too (a tmux server or IDE there would run
   commands outside the sandbox), leaving the project's and the run's bus;
@@ -190,8 +190,7 @@ sandbox as `run_command` (if the sandbox cannot be applied, they do not run). Li
 project MCP server it runs only as approved: an `mcp.approved` entry pins the folder and a SHA-256 of the file and of
 every file a hook command names by path, so a change to any of them holds it back. Code those scripts reach indirectly
 (a sourced file, a program on `PATH`) is not pinned, but stays confined by the sandbox. The approval is checked again before every hook call, so an edit mid-session blocks the next call. A hook runs in its own process group, and the whole group is killed after its timeout (default 30 s). Your own `~/.cordata/hooks.json` needs no approval and runs unconfined,
-with your rights: it is trusted like your shell. `cordata doctor` lists every command it names ("user hooks"), and it never
-runs on a remote box.
+with your rights: it is trusted like your shell. `cordata doctor` lists every command it names ("user hooks").
 
 ## Saved sessions
 

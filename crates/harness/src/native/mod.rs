@@ -1,5 +1,5 @@
 //! L3 wiring for the in-process agent: connects [`harness_core::drive`] to `harness-providers`, `harness-tools`,
-//! `harness-mcp`, platform sandboxes (`sandbox-seatbelt` / `sandbox-linux`), and `HooksRegistry` (harness RFC M4c).
+//! `harness-mcp`, the platform sandbox (`sandbox-seatbelt`), and `HooksRegistry` (harness RFC M4c).
 
 pub mod mcp;
 
@@ -33,18 +33,14 @@ impl Sandbox for UnavailableSandbox {
     }
 }
 
-/// Selects the compiled platform sandbox (`sandbox-seatbelt` on macOS, `sandbox-linux` on Linux), failing closed when
+/// Selects the compiled platform sandbox (`sandbox-seatbelt` on macOS), failing closed when
 /// none applies.
 pub(crate) fn default_sandbox() -> Arc<dyn Sandbox> {
     #[cfg(all(target_os = "macos", feature = "mac"))]
     {
         Arc::new(sandbox_seatbelt::SeatbeltSandbox)
     }
-    #[cfg(all(target_os = "linux", feature = "linux"))]
-    {
-        Arc::new(sandbox_linux::LinuxSandbox::default())
-    }
-    #[cfg(not(any(all(target_os = "macos", feature = "mac"), all(target_os = "linux", feature = "linux"))))]
+    #[cfg(not(all(target_os = "macos", feature = "mac")))]
     {
         Arc::new(UnavailableSandbox)
     }

@@ -54,7 +54,7 @@ pub fn notify(title: &str, body: &str) {
     let _ = harness_notify::Osascript.notify(&harness_ui_model::Notification { title: title.to_owned(), body: body.to_owned() });
 }
 
-/// Called when a detached or box-hosted run stops.
+/// Called when a detached run stops.
 pub fn announce(run_id: &str, state: &str) {
     if !stopped(state) {
         return;
@@ -62,29 +62,6 @@ pub fn announce(run_id: &str, state: &str) {
     if std::env::var_os(DETACHED_ENV).is_some() {
         let (title, body) = outcome_message(run_id, state);
         notify(&title, &body);
-    }
-    // Optional phone push via `harness-notify::ntfy` (R3, R-05: minimal payload, token on stdin). The server and topic
-    // are not secret; the access token is (AGENTS.md invariant 2): it comes only from the unit's systemd credentials
-    // (`LoadCredential=ntfy-token`), never from the environment, which every child of this process would inherit.
-    use harness_security::credentials::{CredentialSource as _, CredentialUri, SystemdCredentials};
-    let (Ok(server), Ok(topic)) = (std::env::var("CORDATA_NTFY_SERVER"), std::env::var("CORDATA_NTFY_TOPIC")) else { return };
-    let Some(token) = SystemdCredentials::from_process().and_then(|c| c.get(&CredentialUri::Named(NTFY_TOKEN_CREDENTIAL.into())).ok()) else { return };
-    let target = harness_notify::ntfy::Target { server, topic };
-    if let Ok(pub_req) = harness_notify::ntfy::publish(&target, run_id, ntfy_state(state), "cordata", true) {
-        let _ = harness_notify::ntfy::send_with("curl", &pub_req, token.expose());
-    }
-}
-
-/// The systemd credential name that holds the ntfy access token on a box.
-pub const NTFY_TOKEN_CREDENTIAL: &str = "ntfy-token";
-
-/// The state a phone push names for a run that stopped in `state` (one of `harness_notify::ntfy::STATES`).
-pub fn ntfy_state(state: &str) -> &'static str {
-    match state {
-        "done" => "done",
-        "to_review" => "to_review",
-        "paused" | "usage_low" | "awaiting_secrets" => "needs_you",
-        _ => "failed",
     }
 }
 
@@ -106,8 +83,6 @@ pub fn keep_awake(pid: u32) {
 pub fn attach(run_id: &str) -> i32 {
     let environ: std::collections::HashMap<String, String> = harness_security::env::vars();
     let home = crate::cli::cordata_home(&environ);
-    // An attached client keeps a box up (R4 idle rule) for as long as it is here.
-    let _attached = crate::idle::AttachMarker::new(&home);
     let log = log_path(&home, run_id);
     let events = crate::display::events_path(&home, run_id);
     // A run started in another terminal (not --detach) has no console log: its recorded events are followed instead.
@@ -186,8 +161,6 @@ pub async fn attach_json(run_id: &str) -> i32 {
 
     let environ = harness_security::env::vars();
     let home = crate::cli::cordata_home(&environ);
-    let _attached = crate::idle::AttachMarker::new(&home);
-    let mark = _attached.path();
     let art_dir = machine::artifacts_dir(&home, run_id);
     let events_file = crate::display::events_path(&home, run_id);
 
@@ -237,10 +210,6 @@ pub async fn attach_json(run_id: &str) -> i32 {
             }
             match decode_ndjson_line::<ControlCommand>(trimmed) {
                 Ok(cmd) => {
-                    // Only genuine post-handshake control commands mark the attached client as active (R4).
-                    if let Some(mark) = &mark {
-                        crate::idle::touch(mark);
-                    }
                     let _ = crate::controls::send_command(&art_for_stdin, cmd);
                 }
                 Err(e) => eprintln!("cordata-run attach: invalid control command: {e}"),
@@ -317,16 +286,6 @@ pub async fn attach_json(run_id: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Every stopped state maps to a state an ntfy message may name, and a run waiting on secrets needs you.
-    #[test]
-    fn every_stopped_state_has_an_ntfy_state() {
-        for state in TERMINAL.iter().copied().chain(["paused", "to_review", "usage_low", "awaiting_secrets"]) {
-            assert!(stopped(state));
-            assert!(harness_notify::ntfy::STATES.contains(&ntfy_state(state)), "{state}");
-        }
-        assert_eq!(ntfy_state("awaiting_secrets"), "needs_you");
-    }
 
     #[test]
     fn a_detached_reexec_keeps_the_goal_after_the_separator() {

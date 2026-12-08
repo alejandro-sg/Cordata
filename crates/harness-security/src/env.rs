@@ -94,11 +94,6 @@ pub fn project_key(project: &Path) -> String {
     format!("{hash:016x}")
 }
 
-/// `$CREDENTIALS_DIRECTORY` (systemd `LoadCredential=` / `systemd-creds`), when set and not empty. The only read of it.
-pub fn credentials_directory() -> Option<PathBuf> {
-    std::env::var_os("CREDENTIALS_DIRECTORY").filter(|d| !d.is_empty()).map(PathBuf::from)
-}
-
 /// `$HOME`, when set and not empty.
 pub fn user_home() -> Option<PathBuf> {
     std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
