@@ -1,4 +1,4 @@
-.PHONY: install check check-offline tui tui-build tui-test key check-key secrets hooks verify bench install-cli cli
+.PHONY: install check check-offline tui tui-build tui-test key check-key secrets hooks verify bench install-cli cli skill
 
 # One workspace (Cargo.toml at the root, harness RFC M1a); `tui-test` tests all of it, so a new crate is in it the day
 # it is added.
@@ -60,3 +60,9 @@ bench:
 # Put `cordata` on your PATH (a symlink in ~/.local/bin)
 install-cli cli:
 	@scripts/install-cli.sh
+
+# The Claude Code skill that drives `cordata run --plan` (skills/cordata): linked into ~/.claude/skills.
+skill:
+	@mkdir -p "$$HOME/.claude/skills"
+	@ln -sfn "$(CURDIR)/skills/cordata" "$$HOME/.claude/skills/cordata"
+	@echo "linked ~/.claude/skills/cordata -> $(CURDIR)/skills/cordata"

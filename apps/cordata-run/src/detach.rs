@@ -115,9 +115,16 @@ pub fn attach(run_id: &str) -> i32 {
     let mut last_usage = String::new();
     let mut pos = 0u64;
     let mut idle_after_stop = 0;
+    let mut starting = 0;
     loop {
         let state = store_sqlite::SqliteStore::open_default().ok().and_then(|s| machine::load(&s, run_id)).map(|r| r.state);
         let Some(state) = state else {
+            // A run just started with --detach has its log before its record: wait for the record, not refuse.
+            if log.exists() && starting < STARTING_WAIT {
+                starting += 1;
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
             eprintln!("no run {run_id}");
             return 2;
         };
@@ -148,13 +155,13 @@ pub fn attach(run_id: &str) -> i32 {
             }
         } else if pos == 0 && !via_events && !log.exists() && stopped(&state) {
             println!("{run_id}: {state} (no console log: it was not started with --detach)");
-            return i32::from(state != "done");
+            return i32::from(!matches!(state.as_str(), "done" | "to_review"));
         }
         if stopped(&state) && !grew {
             // One more quiet pass after the state changes, so the last lines the run printed are not cut off.
             idle_after_stop += 1;
             if idle_after_stop >= 2 {
-                return i32::from(state != "done");
+                return i32::from(!matches!(state.as_str(), "done" | "to_review"));
             }
         } else {
             idle_after_stop = 0;
@@ -166,6 +173,9 @@ pub fn attach(run_id: &str) -> i32 {
 /// Longest line a peer may send to `attach --json`.
 const ATTACH_MAX_LINE: usize = 64 * 1024;
 /// How long `attach --json` waits for the peer's `Hello` before refusing.
+/// Seconds `attach` waits for a just-detached run's record before saying there is no such run.
+const STARTING_WAIT: u32 = 30;
+
 const ATTACH_HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// `cordata attach RUN_ID --json`: live NDJSON push stream starting with `Hello`, reading optional `Hello` +
@@ -242,8 +252,8 @@ pub async fn attach_json(run_id: &str) -> i32 {
     let load_state = || store_sqlite::SqliteStore::open_default().ok().and_then(|s| machine::load(&s, run_id)).map(|r| r.state);
     let mut state = load_state();
     if state.is_none() && art_dir.exists() {
-        for _ in 0..40 {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+        for _ in 0..STARTING_WAIT * 4 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
             state = load_state();
             if state.is_some() {
                 break;

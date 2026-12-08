@@ -119,6 +119,12 @@ has built anything, and the plan with each step's expected behavior is printed a
 audit is held the same way, so every plan is read before it is built. The window shows such a run as "plan awaits you",
 with each step's expected behavior under its name and an Approve and build button in place of Resume.
 
+`run --plan FILE` builds a plan the caller wrote (the JSON a planner would give: `goal`, `steps`, `acceptance_criteria`)
+instead of asking a planner. It is checked before the run starts or detaches, by the same rules as a planner's draft,
+and refused with every problem (exit 2). The run skips research and never replans: a plan that does not work out stops
+the run with the reasons, for the caller to plan again. The goal argument defaults to the plan's own. This is how Claude
+Code leads a run: it plans and reviews, Cordata builds (`skills/cordata/SKILL.md`, linked by `make skill`).
+
 Set `orchestrator.pools` to your real plans so handoffs happen at the right moment. The defaults are conservative caps:
 
 ```json

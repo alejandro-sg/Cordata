@@ -12,9 +12,8 @@ pub mod egress;
 pub mod idle;
 pub mod native_worker;
 pub mod preflight;
-pub use cordata_relay::proc;
+pub mod proc;
 pub mod receipt;
-pub use cordata_relay as relay;
 pub mod remote;
 pub mod remote_run;
 pub mod review;
@@ -22,6 +21,7 @@ pub mod roster;
 pub mod routing;
 pub mod serve_ssh;
 pub mod show;
+pub mod statusline;
 pub mod live;
 pub mod status;
 

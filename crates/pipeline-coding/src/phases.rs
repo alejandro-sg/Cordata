@@ -31,6 +31,8 @@ const RESEARCHERS: usize = 2;
 const RESEARCH_DEADLINE: f64 = 1.5;
 /// Below this many seconds left, research is not started.
 const MIN_RESEARCH_S: f64 = 30.0;
+/// The planner a run records when the caller wrote the plan (`cordata run --plan`).
+pub const GIVEN_PLANNER: &str = "given";
 
 pub const PLAN_BRIEF: &str = "Plan the work below for this project. Steps must be small and ordered; each lists exactly the files it may create or change (file_scope, project-relative). Give every step `depends_on`: the step_ids of earlier steps whose result it needs, `[]` when it needs none. Steps run at the same time on different assistants unless one depends on the other, so make steps independent wherever their file_scopes are disjoint and neither needs the other's result; never let two steps that do not depend on each other share a file. Acceptance criteria must be checkable without judgement: a command or test with its expected exit code, a file that must exist or must not change, or 'path::regex'. To require that something is gone, use the regex_absent type ('path::regex', where path is a file or a directory): it passes when nothing there matches or the path no longer exists; never use regex_match on a file the plan deletes. Every verifier command must exit 0 exactly when the work is right: a bare grep for text that should be absent exits 1 on success, so write `! grep ...` or use regex_absent, and never end a command with `; echo ...` or `|| true`. Prefer the project's own test command as a criterion. For every step also give `behavior` (what a person can observe once the step is done, in plain words, no file names) and `because` (the problem it removes).";
 
@@ -216,6 +218,9 @@ impl<'a> CodingPipeline<'a> {
     }
 
     async fn plan_phase(&mut self, kernel: &mut Kernel<'_>, feedback: &[String]) -> bool {
+        if let Some(draft) = kernel.config.plan_draft.clone() {
+            return self.given_plan(kernel, &draft, feedback).await;
+        }
         let mut prompt = format!("{PLAN_BRIEF}\n\nThe work:\n{}", kernel.record.goal);
         let learned = self.lesson_brief();
         if !learned.is_empty() {
@@ -290,6 +295,39 @@ impl<'a> CodingPipeline<'a> {
         }
         kernel.record.reason = format!("no usable plan: {}", if problems.is_empty() { "no planner has quota left".to_owned() } else { problems.join("; ") });
         false
+    }
+
+    /// The caller's own plan (`cordata run --plan`): validated like a planner's draft, never replanned here. A plan that
+    /// did not work out stops the run with the reasons, for the caller to plan again.
+    async fn given_plan(&mut self, kernel: &mut Kernel<'_>, draft: &Value, feedback: &[String]) -> bool {
+        if !feedback.is_empty() || kernel.record.replans > 0 {
+            kernel.record.reason = format!("the given plan did not work out; plan again: {}", feedback.iter().take(10).cloned().collect::<Vec<_>>().join("; "));
+            return false;
+        }
+        let options = Options { max_usd: kernel.config.max_usd, max_tokens: kernel.config.max_tokens, plan_id: None, version: 1 };
+        let drafted = match plan::from_draft(draft, &kernel.project, options, None) {
+            Ok(plan) => self.screened_plan(kernel, plan).await,
+            Err(refused) => Err(refused),
+        };
+        match drafted {
+            Ok(plan) => {
+                let (id, steps) = (plan.plan_id.clone(), plan.steps.len());
+                kernel.plan = Some(plan);
+                kernel.record.planner = Some(GIVEN_PLANNER.into());
+                if kernel.config.review_plan {
+                    kernel.record.resume_state = Some("execute".into());
+                    kernel.record.reason = "the plan awaits approval: read plan.md, then resume the run to build it".into();
+                    self.transition(kernel, "paused", json!({"reason": "plan_review", "plan_id": id, "steps": steps, "planner": GIVEN_PLANNER, "resume": "execute"}));
+                } else {
+                    self.transition(kernel, "execute", json!({"plan_id": id, "steps": steps, "planner": GIVEN_PLANNER}));
+                }
+                true
+            }
+            Err(PlanError { problems }) => {
+                kernel.record.reason = format!("the given plan was refused: {}", problems.join("; "));
+                false
+            }
+        }
     }
 
     async fn execute_phase(&mut self, kernel: &mut Kernel<'_>, extra_prompt: &str, steps: Option<Vec<Step>>) -> ExecResult {
@@ -766,7 +804,7 @@ impl PhasePipeline for CodingPipeline<'_> {
     fn initial_state(&self, record: &RunRecord, config: &RunConfig) -> String {
         if record.plan.is_some() {
             record.state.clone()
-        } else if (record.history.is_empty() && config.research) || record.state == "research" {
+        } else if (record.history.is_empty() && config.research && config.plan_draft.is_none()) || record.state == "research" {
             "research".to_owned()
         } else {
             "plan".to_owned()

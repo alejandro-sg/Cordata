@@ -389,6 +389,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_ollama_model_in_the_roster_has_a_price() {
+        for (family, model, ..) in ROSTER {
+            if family == "ollama" {
+                assert!(worker_native::price::rates(model).is_some(), "{model} has no row in worker-native's price table");
+            }
+        }
+    }
+
+    #[test]
     fn workers_may_be_a_comma_string_or_a_list() {
         let of = |v: Value| enabled_families(&Settings::from_value(serde_json::json!({"orchestrator": {"workers": v}})));
         assert_eq!(of(serde_json::json!("claude_code, antigravity")), ["claude_code", "antigravity"]);

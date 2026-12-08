@@ -1,4 +1,5 @@
-//! `cordata relay statusline`: Claude Code's `statusLine` command (decision 14).
+//! `cordata statusline` (also `cordata relay statusline`, the line older installs wrote): Claude Code's `statusLine`
+//! command, which keeps Claude's usage windows fresh for the orchestrator's routing.
 //!
 //! Claude runs it once a session starts and after each assistant message (debounced 300 ms; a newer update cancels a
 //! running one), with a JSON document on stdin. This reads `rate_limits` and the session fields only, records the
@@ -16,7 +17,11 @@ use cordata_quota::forecast::{self, Forecast};
 use harness_ui_model::Notification;
 use serde_json::{Value, json};
 
-use super::{Session, relay_dir};
+/// Where the status line keeps its chained command (`chain.json`) and the notices it sent (`notified.json`). The
+/// folder keeps its old name so an existing chain and notice marks carry over.
+pub fn state_dir(home: &Path) -> std::path::PathBuf {
+    home.join("relay")
+}
 
 /// The pool the status line meters.
 pub const POOL: &str = "claude_code";
@@ -25,8 +30,6 @@ pub const LEVELS: [f64; 2] = [0.80, 0.95];
 /// A reading equal to the last one is not stored again within this many seconds.
 const SAME_READING: f64 = 300.0;
 const CHAIN_TIMEOUT: Duration = Duration::from_secs(3);
-/// `git rev-parse HEAD` on a session's first update: a stalled folder must not stall the status line.
-const GIT_TIMEOUT: Duration = Duration::from_secs(1);
 /// The most of a chained command's output the line keeps.
 const CHAIN_MAX_BYTES: u64 = 64 << 10;
 const MAX_INPUT: u64 = 1 << 20;
@@ -82,7 +85,7 @@ pub fn owed(windows: &[Window], sent: &mut BTreeMap<String, f64>) -> Vec<Notific
         let gist = if level >= LEVELS[1] { "Claude is almost out" } else { "Claude is running low" };
         out.push(Notification {
             title: "Cordata".into(),
-            body: format!("{gist}: {} window at {pct}%{eta}. `cordata relay` continues this session in agy or grok.", short(&w.name)),
+            body: format!("{gist}: {} window at {pct}%{eta}. Give Cordata runs more low-complexity steps for agy and Ollama.", short(&w.name)),
         });
     }
     out
@@ -114,30 +117,8 @@ fn record(ledger: &Ledger, quota: &Value, now: f64) {
     }
 }
 
-fn touch_session(home: &Path, doc: &Value, now: f64) {
-    let Some(id) = doc.get("session_id").and_then(Value::as_str).and_then(super::safe_id) else { return };
-    let text = |p: &str| doc.pointer(p).and_then(Value::as_str).unwrap_or("").to_owned();
-    let cwd = Some(text("/workspace/current_dir")).filter(|c| !c.is_empty()).unwrap_or_else(|| text("/cwd"));
-    let known = super::load_session(home, id);
-    if known.is_none() {
-        super::prune_sessions(home, super::SESSION_KEEP);
-    }
-    let mut session = known.unwrap_or_else(|| Session {
-        session_id: id.to_owned(),
-        first_seen: now,
-        base_head: super::git(Path::new(&cwd), &["rev-parse", "HEAD"], GIT_TIMEOUT).map(|h| h.trim().to_owned()),
-        ..Default::default()
-    });
-    session.cwd = cwd;
-    session.project_dir = text("/workspace/project_dir");
-    session.transcript_path = text("/transcript_path");
-    session.model = text("/model/id");
-    session.last_seen = now;
-    let _ = super::save_session(home, &session);
-}
-
 fn load_sent(home: &Path) -> BTreeMap<String, f64> {
-    std::fs::read_to_string(relay_dir(home).join("notified.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    std::fs::read_to_string(state_dir(home).join("notified.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 /// Forget notifications whose window has reset (`window@resets_at`, `resets_at` before `now`). True if any went.
@@ -155,8 +136,8 @@ struct NotifyLock(std::fs::File);
 impl NotifyLock {
     fn take(home: &Path) -> Option<Self> {
         use std::os::fd::AsRawFd as _;
-        let _ = std::fs::create_dir_all(relay_dir(home));
-        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(relay_dir(home).join("notified.lock")).ok()?;
+        let _ = std::fs::create_dir_all(state_dir(home));
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(state_dir(home).join("notified.lock")).ok()?;
         for _ in 0..10 {
             // SAFETY: `flock` on a descriptor this `File` owns.
             if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
@@ -181,13 +162,20 @@ fn notify_owed(home: &Path, windows: &[Window], notifier: &dyn harness_notify::N
         notifier.notify(n);
     }
     if pruned || !notes.is_empty() {
-        let _ = super::write_atomic(&relay_dir(home).join("notified.json"), &serde_json::to_vec(&json!(sent)).expect("serializes"));
+        let _ = write_atomic(&state_dir(home).join("notified.json"), &serde_json::to_vec(&json!(sent)).expect("serializes"));
     }
 }
 
-/// The chained status-line command `install` kept (`chain.json`), if any.
+/// Write `bytes` to `path` through a temporary file and a rename, so a reader never sees half a file.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// The chained status-line command `relay install` kept (`chain.json`), if any.
 pub fn chain_command(home: &Path) -> Option<String> {
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(relay_dir(home).join("chain.json")).ok()?).ok()?;
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(state_dir(home).join("chain.json")).ok()?).ok()?;
     doc.get("command").and_then(Value::as_str).filter(|c| !c.trim().is_empty()).map(str::to_owned)
 }
 
@@ -203,7 +191,6 @@ pub fn render(input: &str, home: &Path, ledger: Option<&Ledger>, notifier: &dyn 
     let chained = chained.trim_end();
     let Ok(doc) = serde_json::from_str::<Value>(input) else { return chained.to_owned() };
     let now = ledger.map_or_else(harness_checkpoints::now, Ledger::now);
-    touch_session(home, &doc, now);
     let Some((ledger, quota)) = ledger.zip(cordata_quota::signals::claude_statusline(&doc)) else { return chained.to_owned() };
     record(ledger, &quota, now);
     let windows = windows(ledger, &quota, now);
@@ -267,14 +254,11 @@ mod tests {
         assert_eq!(last, "5h 85% ~15m");
         let notes = caught.0.lock().unwrap().clone();
         assert_eq!(notes.len(), 1, "80 % once, not on every update");
-        assert!(notes[0].body.contains("cordata relay"), "{}", notes[0].body);
+        assert!(notes[0].body.contains("agy and Ollama"), "{}", notes[0].body);
         // 95 % notifies again; a repeat does not.
         render(&doc(96.0, "s1", &cwd), home.path(), Some(&ledger), &caught, false);
         render(&doc(96.0, "s1", &cwd), home.path(), Some(&ledger), &caught, false);
         assert_eq!(caught.0.lock().unwrap().len(), 2);
-        let session = super::super::load_session(home.path(), "s1").unwrap();
-        assert_eq!((session.cwd.as_str(), session.model.as_str()), (cwd.as_str(), "claude-opus-5-5"));
-        assert_eq!(session.first_seen, 900_000.0);
     }
 
     #[test]
@@ -327,8 +311,8 @@ mod tests {
     #[test]
     fn the_chained_command_runs_first_with_the_same_stdin() {
         let home = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(relay_dir(home.path())).unwrap();
-        std::fs::write(relay_dir(home.path()).join("chain.json"), json!({"command": "printf '[badge] '; wc -c | tr -d ' '"}).to_string()).unwrap();
+        std::fs::create_dir_all(state_dir(home.path())).unwrap();
+        std::fs::write(state_dir(home.path()).join("chain.json"), json!({"command": "printf '[badge] '; wc -c | tr -d ' '"}).to_string()).unwrap();
         let input = json!({"session_id": "s3"}).to_string();
         let out = render(&input, home.path(), None, &harness_notify::Silent, false);
         assert_eq!(out, format!("[badge] {}", input.len()));
@@ -337,8 +321,8 @@ mod tests {
     #[test]
     fn a_chain_that_backgrounds_a_child_cannot_hang_the_line() {
         let home = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(relay_dir(home.path())).unwrap();
-        std::fs::write(relay_dir(home.path()).join("chain.json"), json!({"command": "sleep 30 & printf badge"}).to_string()).unwrap();
+        std::fs::create_dir_all(state_dir(home.path())).unwrap();
+        std::fs::write(state_dir(home.path()).join("chain.json"), json!({"command": "sleep 30 & printf badge"}).to_string()).unwrap();
         let started = std::time::Instant::now();
         let out = render(&json!({"session_id": "s4"}).to_string(), home.path(), None, &harness_notify::Silent, false);
         assert_eq!(out, "");

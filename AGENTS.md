@@ -13,11 +13,13 @@ Index and operational invariants for coding agents working on Cordata. Keep this
 | `make check` | clippy `-D warnings` on the whole workspace (`--all-targets`) and `cargo deny check` (fetches the advisory database) |
 | `make check-offline` | The same clippy and `cargo deny --frozen check bans licenses sources` |
 | `make cli` | Symlinks `cordata` binary to `~/.local/bin/cordata` |
+| `make skill` | Links the Claude Code skill `skills/cordata` (plan in Claude, build with `cordata run --plan`) into `~/.claude/skills` |
 | `make tui-test` | Runs the Rust tests of the whole workspace (one root workspace: `crates/`, `apps/`) |
 | `cargo run -p harness-bench -- --check bench/baseline.json` | Hermetic token and repo-map baseline (scripted provider, synthetic fixtures); `--write` re-records it |
 | `cordata doctor` | Checks the built binaries, `cordata` on PATH, the `claude`, `agy` and `grok` CLIs, Ollama, the chat model's key, ripgrep, git, `orchestrator.pools`, the run's network route, settings, user hooks, the kill switch and stale docs. `cordata run` checks the Seatbelt sandbox itself before it starts |
 | `cordata doctor --docs` | Lists `ARCHITECTURE.md` / `docs/*.md` sections whose `<!-- covers: paths @ rev -->` files changed since review; `--stamp` marks them reviewed at HEAD, `--suggest` proposes `covers:` paths for unmarked sections from the repo map |
 | `make secrets` | Scans workspace for exposed API keys, tokens, or credentials (`cordata-secrets`) |
+| `cordata run --plan FILE` | Build the caller's JSON plan (goal, steps, acceptance_criteria) instead of asking a planner: no research, no replan; a bad plan exits 2 with every problem |
 | `cordata review RUN_ID [--stat]` | A finished run's diff, each step's worker and result, failing checks and cost |
 | `cordata land RUN_ID` / `cordata reject RUN_ID [--undo]` | Commit only the files inside the run's plan scopes / restore them from the run's start checkpoint (`--undo` reverses a reject) |
 

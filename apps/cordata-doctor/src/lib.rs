@@ -225,7 +225,7 @@ const USER_ONLY_PREFIXES: &[&str] = &[
     "chat.writable",
     "chat.mode",
     "mcp.",
-    // `relay.targets` names the programs `cordata relay` starts, so a repository's own settings cannot.
+    // `relay.targets` named the programs the removed relay started; still refused from a repository, should an old one set it.
     "relay.",
 ];
 

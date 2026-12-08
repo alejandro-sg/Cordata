@@ -81,6 +81,7 @@ pub fn review_text(record: &RunRecord, mine: &[String], others: &[String], stat:
     match handed_off(record) {
         Some(h) if h.get("landed").is_some() => out.push(format!("landed as {}", h["landed"].as_str().unwrap_or("?"))),
         Some(_) => out.push(format!("rejected; cordata reject {id} --undo puts the files back")),
+        None if crate::idle::EXECUTING.contains(&record.state.as_str()) => out.push(format!("still running ({}): cordata attach {id} waits for it; land or reject once it stops", record.state)),
         None => out.push(format!("land: cordata land {id} (commit as \"{}\") · reject: cordata reject {id} (restore the checkpoint)", commit_subject(&record.goal))),
     }
     out.join("\n")
@@ -321,6 +322,10 @@ mod tests {
         ] {
             assert!(text.contains(want), "missing {want:?} in\n{text}");
         }
+        let mut running = r.clone();
+        running.state = "execute".into();
+        let text = review_text(&running, &mine, &others, "", None);
+        assert!(text.contains("still running (execute): cordata attach run-r waits for it") && !text.contains("land: cordata land"), "{text}");
     }
 
     #[test]

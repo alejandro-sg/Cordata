@@ -20,7 +20,6 @@ aws = ["remote-ec2/aws"]
 
 [dependencies]
 # The relay (statusline, install, handoff) and the bounded child-process runner, re-exported as `relay` and `proc`.
-cordata-relay = { path = "../cordata-relay" }
 harness-notify = { path = "../../crates/harness-notify" }
 harness-ui-model = { path = "../../crates/harness-ui-model" }
 harness-security = { path = "../../crates/harness-security" }

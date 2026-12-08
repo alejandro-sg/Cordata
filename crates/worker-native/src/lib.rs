@@ -5,6 +5,9 @@
 //! confinement sandbox; this worker answers its approval prompts for the step: edits only inside the step's
 //! files, offline commands only for roles that change files, nothing else.
 
+pub mod price;
+
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -217,6 +220,9 @@ impl Worker for NativeWorker {
                 return r;
             }
             let (mut text, mut requests, mut denied) = (String::new(), 0i64, Vec::<String>::new());
+            // Ollama Cloud bills per token; local Ollama is free. Rounded like the CLI workers' cost.
+            let priced = self.provider.as_deref() == Some("ollama_cloud");
+            let mut unpriced = false;
 
             let outcome: Result<(), String> = match (self.factory)(&model_spec) {
                 Err(error) => Err(format!("could not start the native agent: {error}")),
@@ -316,6 +322,16 @@ impl Worker for NativeWorker {
                                         requests += 1;
                                         r.tokens_in += u.input as i64;
                                         r.tokens_out += u.output as i64;
+                                        if priced {
+                                            match price::cost(&model, u.input, u.cached, u.output) {
+                                                Some(usd) => r.cost_usd += usd,
+                                                None if !unpriced => {
+                                                    unpriced = true;
+                                                    events(WorkerEvent { event_type: "note".into(), payload: json!({"note": format!("no Ollama price for {model}: this step's cost is not counted")}) });
+                                                }
+                                                None => {}
+                                            }
+                                        }
                                     }
                                     Some(AppEvent::ToolCallStarted(call)) => {
                                         let detail = call.raw_input.as_ref().and_then(|i| i.get("path").or_else(|| i.get("cmd"))).and_then(Value::as_str).unwrap_or("").to_owned();
@@ -378,6 +394,7 @@ impl Worker for NativeWorker {
             r.raw_output = text.chars().take(20_000).collect();
             r.denied = denied;
             r.requests = requests.max(1);
+            r.cost_usd = (r.cost_usd * 1e6).round() / 1e6;
             r.exit_code = i32::from(r.status != "completed");
             r.duration_s = (started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
             if r.status != "completed" {

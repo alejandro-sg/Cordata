@@ -1,6 +1,6 @@
 # Shunt + multi-provider orchestrator
 
-> **The shunt is removed** (S5–S8, decisions 7 and 8). Measured on real runs, the shunt saved nothing (workers read slices with offset and limit, and the hook allowed every read). The pools, signal parsers, worker guards, floor and relay below stay.
+> **The shunt is removed** (S5–S8, decisions 7 and 8). Measured on real runs, the shunt saved nothing (workers read slices with offset and limit, and the hook allowed every read). The pools, signal parsers, worker guards and floor below stay. The relay is removed too; its status line is now `cordata statusline` (`relay statusline` still works).
 
 Branch `exp/shunt-orchestrator`. As reviewed on 2026-12-05, `HEAD` is `3ad47ab` (`docs(s0)`), its parent is `f909b3a` (`harness-rfc/agy-next`), and `git merge-base HEAD f909b3a` is `f909b3a`. Decision 1 is done. Do not run `git branch -f`. `main` stays where it is.
 

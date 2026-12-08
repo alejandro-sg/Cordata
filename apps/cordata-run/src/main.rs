@@ -19,8 +19,12 @@ struct Cli {
 enum Command {
     /// run an orchestrated coding task
     Run {
-        /// task goal / instructions
-        goal: String,
+        /// task goal / instructions (default with --plan: the plan's own goal)
+        #[arg(required_unless_present = "plan")]
+        goal: Option<String>,
+        /// build this plan (JSON: goal, steps, acceptance_criteria) instead of asking a planner; no research, no replan
+        #[arg(long, value_name = "FILE")]
+        plan: Option<PathBuf>,
         /// the project to work in (default: the current directory)
         #[arg(long)]
         cwd: Option<PathBuf>,
@@ -228,24 +232,13 @@ enum Command {
         #[command(subcommand)]
         command: cordata_run::remote::RemoteCommand,
     },
-    /// carry an interactive claude session to agy or grok when its usage nears the limit (`relay install` first)
+    /// Claude Code's statusLine command: records Claude's usage windows for routing, notifies at 80 % and 95 %
+    Statusline,
+    /// the status line's old name (`relay statusline`), still in existing ~/.claude/settings.json files
+    #[command(hide = true)]
     Relay {
         #[command(subcommand)]
-        command: Option<RelayCommand>,
-        /// agy-claude, agy-gemini, grok or a `relay.targets` name (default: the first open pool with an installed CLI)
-        #[arg(long)]
-        to: Option<String>,
-        /// a line for the next CLI, after Cordata's instructions
-        #[arg(long)]
-        note: Option<String>,
-        /// a recorded session id (default: the newest one in --cwd)
-        #[arg(long)]
-        session: Option<String>,
-        #[arg(long)]
-        cwd: Option<PathBuf>,
-        /// print the brief and the command instead of starting it
-        #[arg(long)]
-        print: bool,
+        command: RelayCommand,
     },
     /// export a run as OpenTelemetry GenAI spans
     Export {
@@ -258,20 +251,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum RelayCommand {
-    /// Claude Code's statusLine command: records the usage windows and notifies at 80 % and 95 %
     Statusline,
-    /// set statusLine in ~/.claude/settings.json after showing the change; the old command keeps running first
-    Install {
-        /// a command to run first instead of the one already there
-        #[arg(long)]
-        chain: Option<String>,
-        #[arg(long)]
-        yes: bool,
-        #[arg(long)]
-        print: bool,
-        #[arg(long)]
-        remove: bool,
-    },
 }
 
 // The machine's futures borrow the SQLite-backed ledger, so they are not `Send`: a current-thread runtime.
@@ -295,6 +275,7 @@ async fn main() -> ExitCode {
         Command::Run {
             remote: Some(host),
             goal,
+            plan,
             cwd,
             run_id,
             workers,
@@ -342,6 +323,11 @@ async fn main() -> ExitCode {
                     ignored.join(", ")
                 );
             }
+            if plan.is_some() {
+                eprintln!("cordata run --remote: --plan is for local runs only");
+                return ExitCode::from(2);
+            }
+            let goal = goal.unwrap_or_default();
             let cwd = cwd
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             let id = run_id
@@ -375,6 +361,7 @@ async fn main() -> ExitCode {
         }
         Command::Run {
             goal,
+            plan,
             cwd,
             workers,
             dispatch,
@@ -397,13 +384,24 @@ async fn main() -> ExitCode {
             detach,
             remote: None,
         } => {
+            let project = cwd.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            // A given plan is checked here, before a run starts or detaches, so its problems reach the caller.
+            let plan_draft = match plan.as_deref().map(|p| cli::load_plan(p, &project)).transpose() {
+                Ok(draft) => draft,
+                Err(problems) => {
+                    eprintln!("cordata run --plan: {problems}");
+                    return ExitCode::from(2);
+                }
+            };
+            let goal = goal
+                .or_else(|| plan_draft.as_ref().and_then(|d| d.get("goal")).and_then(|g| g.as_str()).map(str::to_owned))
+                .unwrap_or_default();
             if detach {
                 // The checks run here first, so a refusal reaches the person, not only the detached run's log.
                 let environ = harness_security::env::vars();
                 if allow_direct {
                     eprintln!("cordata run: {}", cordata_doctor::DIRECT_WARNING);
                 }
-                let project = cwd.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
                 if let Err(refused) = cordata_run::preflight::check(workers.as_deref(), &cli::settings_for(&project), &environ, allow_direct) {
                     eprintln!("cordata run: {}", refused.reason);
                     return ExitCode::from(u8::try_from(refused.code).unwrap_or(1));
@@ -469,6 +467,7 @@ async fn main() -> ExitCode {
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             cli::run(RunArgs {
                 goal,
+                plan_draft,
                 cwd,
                 workers,
                 dispatch,
@@ -508,25 +507,13 @@ async fn main() -> ExitCode {
                 detach::attach(&run_id)
             }
         }
-        Command::Relay { command, to, note, session, cwd, print } => {
+        Command::Statusline | Command::Relay { command: RelayCommand::Statusline } => {
             // Only an absolute home: a relative `.cordata` would be the repository's, and the status line runs its
             // chained command on every Claude update.
             let Some(home) = harness_security::env::cordata_home().filter(|h| h.is_absolute()) else {
-                if !matches!(command, Some(RelayCommand::Statusline)) {
-                    eprintln!("cordata relay: no home folder (HOME is not set)");
-                }
                 return ExitCode::from(1);
             };
-            match command {
-                Some(RelayCommand::Statusline) => cordata_run::relay::statusline::main(&home),
-                Some(RelayCommand::Install { chain, yes, print, remove }) => {
-                    cordata_run::relay::install::main(&home, cordata_run::relay::install::Options { chain, yes, print, remove })
-                }
-                None => {
-                    let cwd = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-                    cordata_run::relay::handoff::main(&home, cordata_run::relay::handoff::Options { cwd, session, to, note, print })
-                }
-            }
+            cordata_run::statusline::main(&home)
         }
         Command::Remote { command } => cordata_run::remote::remote_cmd(command).await,
         Command::Export { run_id, otlp } => show::export_cmd(&run_id, otlp),
@@ -696,8 +683,8 @@ mod tests {
             panic!("a run")
         };
         assert_eq!(
-            (goal.as_str(), cwd.as_deref(), detach),
-            ("--publish $(id)", Some(std::path::Path::new("/p")), true)
+            (goal.as_deref(), cwd.as_deref(), detach),
+            (Some("--publish $(id)"), Some(std::path::Path::new("/p")), true)
         );
     }
 }

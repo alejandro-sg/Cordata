@@ -30,6 +30,8 @@ use crate::status;
 #[derive(Debug, Clone, Default)]
 pub struct RunArgs {
     pub goal: String,
+    /// The caller's plan (`--plan FILE`), already checked by [`load_plan`].
+    pub plan_draft: Option<Value>,
     pub cwd: PathBuf,
     pub workers: Option<String>,
     pub dispatch: Option<String>,
@@ -203,7 +205,31 @@ pub fn run_args_to_config(args: &RunArgs, base: RunConfig) -> RunConfig {
     if let Some(v) = &args.land {
         c.land = v.clone();
     }
+    if let Some(draft) = &args.plan_draft {
+        c.plan_draft = Some(draft.clone());
+        c.research = false;
+        c.max_replans = 0;
+    }
     c
+}
+
+/// Largest plan file `--plan` reads.
+const MAX_PLAN_BYTES: u64 = 1 << 20;
+
+/// Reads and checks a plan file for `cordata run --plan`: the plan as JSON, or every reason it would be refused.
+pub fn load_plan(path: &Path, project: &Path) -> Result<Value, String> {
+    let size = std::fs::metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?.len();
+    if size > MAX_PLAN_BYTES {
+        return Err(format!("{} is {size} bytes; a plan is at most {MAX_PLAN_BYTES}", path.display()));
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let draft: Value = serde_json::from_str(&text).map_err(|e| format!("{} is not JSON: {e}", path.display()))?;
+    let root = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+    let problems = harness_orchestra::plan::problems(&draft, &root.to_string_lossy(), None);
+    if !problems.is_empty() {
+        return Err(format!("the plan is refused:\n- {}", problems.join("\n- ")));
+    }
+    Ok(draft)
 }
 
 fn logged_outcomes(ledger: &Ledger) -> Vec<cordata_orchestrator::dispatch::Logged> {

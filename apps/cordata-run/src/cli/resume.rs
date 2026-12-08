@@ -58,6 +58,9 @@ pub async fn resume(run_id: &str, workers: Option<String>, allow_direct: bool, m
     if let Some(then) = &record.config {
         (run_config.max_usd, run_config.max_rounds) = (then.max_usd, then.max_rounds);
         run_config.max_usd_explicit |= then.max_usd_explicit;
+        if then.plan_draft.is_some() {
+            (run_config.plan_draft, run_config.research, run_config.max_replans) = (then.plan_draft.clone(), false, 0);
+        }
     }
     if let Some(v) = max_usd { run_config.max_usd = v; run_config.max_usd_explicit = true; }
     let drift = machine::config_drift(&record, &run_config);

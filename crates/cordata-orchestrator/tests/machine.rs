@@ -768,3 +768,41 @@ async fn research_tries_the_first_researcher_and_one_fallback_then_plans_without
     assert_eq!(states(&record)[..2], ["research".to_owned(), "plan".to_owned()]);
     assert!(record.warnings.iter().any(|w| w.starts_with("research skipped: no usable planner produced a brief")), "{:?}", record.warnings);
 }
+
+#[tokio::test]
+async fn a_given_plan_is_built_without_research_or_a_planner() {
+    let mut r = rig(Script { audits: [accept()].into(), ..Default::default() });
+    let project = r.project.to_string_lossy().into_owned();
+    let given = RunConfig { research: true, plan_draft: Some(draft(&["a", "b"])), max_replans: 0, ..config() };
+    let record = {
+        let world = r.world(None, Some(&FakeResearch), None);
+        let mut m = Machine::new("write the files", &project, given, world, Some("run-given"), None, None);
+        m.run().await;
+        m.record.clone()
+    };
+    assert_eq!(record.state, "done", "{}", record.reason);
+    assert_eq!(states(&record), ["plan", "execute", "harden", "audit", "done"]);
+    assert_eq!(record.planner.as_deref(), Some(pipeline_coding::phases::GIVEN_PLANNER));
+    assert_eq!(r.read("calc/a.txt").unwrap(), "ok a");
+    let labels: Vec<String> = r.script.lock().unwrap().prompts.iter().map(|p| p.0.clone()).collect();
+    assert!(!labels.iter().any(|l| l == "plan" || l == "research"), "no model planned or researched: {labels:?}");
+}
+
+#[tokio::test]
+async fn a_given_plan_that_is_refused_stops_the_run_with_the_reasons() {
+    let mut r = rig(Script::default());
+    let project = r.project.to_string_lossy().into_owned();
+    let mut bad = draft(&["a"]);
+    bad["acceptance_criteria"] = json!([]);
+    let given = RunConfig { plan_draft: Some(bad), max_replans: 0, ..config() };
+    let record = {
+        let world = r.world(None, None, None);
+        let mut m = Machine::new("g", &project, given, world, Some("run-given-bad"), None, None);
+        m.run().await;
+        m.record.clone()
+    };
+    assert_eq!(record.state, "failed");
+    assert!(record.reason.contains("the given plan was refused") && record.reason.contains("acceptance_criteria"), "{}", record.reason);
+    let labels: Vec<String> = r.script.lock().unwrap().prompts.iter().map(|p| p.0.clone()).collect();
+    assert!(labels.is_empty(), "no worker ran: {labels:?}");
+}

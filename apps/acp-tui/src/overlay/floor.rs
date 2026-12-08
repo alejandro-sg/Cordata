@@ -468,7 +468,7 @@ impl Floor {
             let text = match src {
                 Source::NoCap => "  ∞   local models, no cap".to_owned(),
                 _ if pool_id == "grok_build" => "  ·   weekly pool, size unpublished: no remaining-pool signal".to_owned(),
-                _ if pool_id == "claude_code" => "  ·   windows arrive from a run or `cordata relay install`; none yet".to_owned(),
+                _ if pool_id == "claude_code" => "  ·   windows arrive from a run or Claude Code's status line (`cordata statusline`); none yet".to_owned(),
                 _ => "  ·   no remaining-quota signal yet".to_owned(),
             };
             lines.push(vec![Span::styled(text, dim())]);

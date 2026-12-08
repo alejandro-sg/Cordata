@@ -86,6 +86,10 @@ pub struct RunConfig {
     /// (`claude_code:opus`, `claude_code`). `None`: the strongest usable candidate that can run commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,
+    /// A plan written by the caller (`cordata run --plan FILE`): the run builds it instead of asking a planner, skips
+    /// research, and never replans (a plan that does not work out stops the run, for the caller to replan).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_draft: Option<Value>,
 }
 
 impl Default for RunConfig {
@@ -116,6 +120,7 @@ impl Default for RunConfig {
             quiet_after_s: 600.0,
             max_usd_explicit: false,
             lead: None,
+            plan_draft: None,
         }
     }
 }
