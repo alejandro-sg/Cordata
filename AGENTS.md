@@ -72,5 +72,6 @@ Only read these documents when their specific domain is relevant:
 | Threat Model & Sandbox | [THREAT_MODEL.md](THREAT_MODEL.md) |
 | Configuration & Settings | [docs/settings.md](docs/settings.md) |
 | Multi-Agent Orchestrator | [docs/orchestrator.md](docs/orchestrator.md) |
+| What comes after the v0 trial | [docs/roadmap.md](docs/roadmap.md) |
 | TUI & Command Deck | [apps/acp-tui/README.md](apps/acp-tui/README.md) |
 | Harness Facade & Seams | [docs/harness.md](docs/harness.md) |
